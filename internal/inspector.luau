@@ -850,22 +850,30 @@ local function startComponentScrub(binding)
 	pcall(function() scrubInput:SetMouseCursor("ResizeEW") end)
 end
 
-local function componentScrubMove(x, y, screenWidth)
+local function componentScrubMove(x, y, screenWidth, rawDeltaX)
 	local scrub = activeComponentScrub
 	if not scrub then return end
+	local positionDx = x - scrub.lastX
+	local dx = type(rawDeltaX) == "number" and rawDeltaX or positionDx
+	if dx ~= dx or math.abs(dx) > 1000000 then
+		dx = positionDx
+	end
 	if scrub.pendingWarpX then
-		local warped = math.abs(x - scrub.pendingWarpX) <= 3
-		scrub.pendingWarpX = nil
-		if warped then
-			scrub.lastX = x
+		local targetX = scrub.pendingWarpX
+		-- Some platforms send the old-side event after the warp. Ignore it
+		-- without corrupting the new-side cursor position.
+		if screenWidth > 0 and math.abs(x - targetX) > screenWidth * 0.5
+			and math.abs(dx - positionDx) > math.max(32, screenWidth * 0.1) then
 			return
 		end
+		scrub.pendingWarpX = nil
+		-- SDL may report the full screen-wide warp as a motion delta.
+		-- Preserve any real movement that happened in the same event.
+		if screenWidth > 0 and math.abs(dx - positionDx) > screenWidth * 0.5 then
+			dx = positionDx
+		end
 	end
-	local dx = x - scrub.lastX
 	scrub.lastX = x
-	-- Warp-generated events can arrive late; never interpret an entire screen
-	-- jump as user movement.
-	if screenWidth > 0 and math.abs(dx) > screenWidth * 0.5 then return end
 	if math.abs(dx) > 0 then
 		local factor = 1
 		if scrubInput:IsKeyDown(Enum.KeyCode.LeftShift) or scrubInput:IsKeyDown(Enum.KeyCode.RightShift) then
@@ -888,11 +896,15 @@ local function componentScrubMove(x, y, screenWidth)
 		scrub.dragged = true
 	end
 
-	if screenWidth > 32 then
+	if screenWidth > 64 then
 		local nextX
-		if dx > 0 and x >= screenWidth - 6 then
+		-- Warp before a fast-moving pointer can escape the SDL window.
+		-- The guard grows with the real motion delta instead of depending
+		-- on a tiny 5-pixel zone that rapid movement can skip entirely.
+		local edgeGuard = math.min(screenWidth * 0.30, math.max(24, math.abs(dx) * 2))
+		if dx > 0 and x >= screenWidth - edgeGuard then
 			nextX = 8
-		elseif dx < 0 and x <= 5 then
+		elseif dx < 0 and x <= edgeGuard then
 			nextX = screenWidth - 9
 		end
 		if nextX then
@@ -910,7 +922,7 @@ end
 scrubInput.InputChanged:Connect(function(input)
 	if activeComponentScrub and input.UserInputType == Enum.UserInputType.MouseMovement then
 		local bounds = workspace:GetWindowDimensions()
-		componentScrubMove(input.Position.X, input.Position.Y, bounds.X)
+		componentScrubMove(input.Position.X, input.Position.Y, bounds.X, input.Delta.X)
 	end
 end)
 scrubInput.InputEnded:Connect(function(input)

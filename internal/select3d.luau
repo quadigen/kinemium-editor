@@ -59,70 +59,113 @@ editor_ui.mountSceneHelper(highlight)
 
 local hud = nil
 
-local HUD_HEIGHT = 22
+local HUD_HEIGHT = 26
 local HUD_Z = 5900
+local HUD_GAP = 6
+local HUD_GRID_WIDTH = 112
 
 local HUD_HINTS = {
-	{ key = "vertical", text = "Shift: vertical" },
-	{ key = "snapToggle", text = "Ctrl: invert grid" },
-	{ key = "rotate", text = "R: rotate 90" },
-	{ key = "cancel", text = "Esc: cancel" },
+	{ key = "Shift", text = "height" },
+	{ key = "Ctrl", text = "invert grid" },
+	{ key = "R", text = "rotate" },
+	{ key = "Esc", text = "cancel" },
 }
 
 local function createHud()
-	local tokens = editor_ui.tokens
 	local colors = tokens.color
+	local overlay = viewport.GetOverlay()
 
 	local bar = editor_ui.frame(
-		editor_ui.widgetOverlay(),
-		UDim2.new(0.5, 0, 1, -12),
-		UDim2.fromOffset(0, HUD_HEIGHT + 8),
-		colors.panelRaised,
-		tokens.radius.md
+		overlay,
+		UDim2.new(0.5, 0, 1, -40),
+		UDim2.fromOffset(0, HUD_HEIGHT),
+		colors.panelRaised
 	)
 	bar.Name = "SelectionToolHud"
 	bar.AnchorPoint = Vector2.new(0.5, 1)
-	bar.BackgroundTransparency = 0.1
+	bar.BackgroundTransparency = 1
 	bar.AutomaticSize = Enum.AutomaticSize.X
 	bar.ZIndex = HUD_Z
 	bar.Visible = false
-	pcall(function()
-		bar.InputSink = false
-	end)
-	editor_ui.stroke(bar, colors.borderStrong, 1, 0.25)
+	bar.Active = false
+	bar.InputSink = false
 
 	editor_ui.create("UIListLayout", {
 		FillDirection = Enum.FillDirection.Horizontal,
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		VerticalAlignment = Enum.VerticalAlignment.Center,
-		Padding = UDim.new(0, 14),
+		Padding = UDim.new(0, HUD_GAP),
 	}, bar)
 
-	editor_ui.create("UIPadding", {
-		PaddingLeft = UDim.new(0, 12),
-		PaddingRight = UDim.new(0, 12),
-	}, bar)
+	local function pill(width, order)
+		local frame = editor_ui.frame(
+			bar,
+			UDim2.fromOffset(0, 0),
+			UDim2.fromOffset(width, HUD_HEIGHT),
+			colors.panelRaised,
+			tokens.radius.md
+		)
+		frame.LayoutOrder = order
+		frame.ZIndex = HUD_Z
+		frame.BackgroundTransparency = 0.1
+		frame.Active = false
+		frame.InputSink = false
+		editor_ui.stroke(frame, colors.borderStrong, 1, 0.25)
+		return frame
+	end
 
+	local gridPill = pill(HUD_GRID_WIDTH, 1)
 	local snapLabel = editor_ui.label(
-		bar,
+		gridPill,
 		"",
-		UDim2.fromOffset(0, 0),
-		UDim2.fromOffset(160, HUD_HEIGHT),
+		UDim2.fromOffset(8, 0),
+		UDim2.new(1, -16, 1, 0),
 		tokens.type.caption,
 		colors.text
 	)
-	snapLabel.LayoutOrder = 1
-	local hintsLabel = editor_ui.label(
-		bar,
-		"Shift: height  |  Ctrl: invert grid  |  R: rotate  |  Esc: cancel",
-		UDim2.fromOffset(0, 0),
-		UDim2.fromOffset(400, HUD_HEIGHT),
-		tokens.type.caption,
-		colors.subtext
-	)
-	hintsLabel.LayoutOrder = 2
+	snapLabel.ZIndex = HUD_Z + 1
 
-	return { bar = bar, snap = snapLabel }
+	local hints = {}
+	for index, hint in ipairs(HUD_HINTS) do
+		local keyWidth = math.max(24, #hint.key * 7 + 12)
+		local width = keyWidth + #hint.text * 6 + 24
+		local frame = pill(width, index + 1)
+
+		local keycap = editor_ui.frame(
+			frame,
+			UDim2.fromOffset(5, 4),
+			UDim2.fromOffset(keyWidth, HUD_HEIGHT - 8),
+			colors.input,
+			tokens.radius.sm
+		)
+		keycap.ZIndex = HUD_Z + 1
+		keycap.Active = false
+		keycap.InputSink = false
+
+		local keyLabel = editor_ui.label(
+			keycap,
+			hint.key,
+			UDim2.fromOffset(0, 0),
+			UDim2.fromScale(1, 1),
+			tokens.type.caption,
+			colors.text
+		)
+		keyLabel.TextXAlignment = Enum.TextXAlignment.Center
+		keyLabel.ZIndex = HUD_Z + 2
+
+		local actionLabel = editor_ui.label(
+			frame,
+			hint.text,
+			UDim2.fromOffset(keyWidth + 12, 0),
+			UDim2.new(1, -keyWidth - 16, 1, 0),
+			tokens.type.caption,
+			colors.subtext
+		)
+		actionLabel.ZIndex = HUD_Z + 1
+		hints[index] = { frame = frame, width = width }
+	end
+
+	return { bar = bar, snap = snapLabel, hints = hints, overlay = overlay, width = -1 }
 end
 
 local function updateHud()
@@ -134,13 +177,24 @@ local function updateHud()
 		hud = result
 	end
 
-	if not state.moveMode then
+	if not state.moveMode or not viewport.IsSceneVisible() then
 		hud.bar.Visible = false
 		return
 	end
 
 	local grid = GRID_SIZES[state.gridIndex]
 	hud.snap.Text = state.snapEnabled and ("Grid: " .. grid .. " studs") or "Grid: off"
+
+	local available = math.max(0, hud.overlay.AbsoluteSize.X - 24)
+	local occupied = HUD_GRID_WIDTH
+	for _, hint in ipairs(hud.hints) do
+		local fits = occupied + HUD_GAP + hint.width <= available
+		hint.frame.Visible = fits
+		if fits then
+			occupied += HUD_GAP + hint.width
+		end
+	end
+	hud.width = hud.overlay.AbsoluteSize.X
 	hud.bar.Visible = true
 end
 
@@ -997,6 +1051,13 @@ local function setMoveMode(enabled: boolean)
 end
 
 RunService.RenderStepped:Connect(function(dt)
+	if hud and state.moveMode then
+		local visible = viewport.IsSceneVisible()
+		if hud.width ~= hud.overlay.AbsoluteSize.X or hud.bar.Visible ~= visible then
+			updateHud()
+		end
+	end
+
 	if drag.active then
 		if
 			not editor_ui.isAlive(drag.grabbed)
