@@ -4,7 +4,7 @@ end
 
 local UI = require("@internal/editor_ui")
 local Preferences = require("@internal/preferences")
-local ThemeService = game:GetService("EditorThemeService")
+local ThemeService = game:GetService("StudioThemeService")
 local UserInputService = game:GetService("UserInputService")
 
 local radius = UI.tokens.radius.sm

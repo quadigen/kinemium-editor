@@ -17,8 +17,8 @@ local EditorCategory = require("@internal/topbar_Editor")
 local menuBarController
 local user = require("@internal/user")
 
-local EditorThemeService = game:GetService("EditorThemeService")
-local theme = EditorThemeService.SelectedTheme
+local StudioThemeService = game:GetService("StudioThemeService")
+local theme = StudioThemeService.SelectedTheme
 
 local root = UI.widgetOverlay()
 
@@ -708,7 +708,7 @@ do
 end
 
 local function refreshTheme()
-	local selectedTheme = EditorThemeService.SelectedTheme
+	local selectedTheme = StudioThemeService.SelectedTheme
 
 	local themeChanged = selectedTheme ~= lastTheme
 

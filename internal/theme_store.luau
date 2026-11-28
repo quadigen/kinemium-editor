@@ -2,7 +2,7 @@
 -- Only data tokens are imported; no executable code or arbitrary asset paths.
 return function(UI)
 	local Http = game:GetService("HttpService")
-	local Editor = game:GetService("Editor")
+	local Editor = game:GetService("StudioThemeService")
 	local STORAGE_KEY = "Editor.customThemes.v1"
 	local FORMAT = "kinemium-theme"
 	local VERSION = 1

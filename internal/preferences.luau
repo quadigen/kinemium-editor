@@ -1,4 +1,4 @@
-local Editor = game:GetService("Editor")
+local Editor = game:GetService("StudioThemeService")
 
 local defaults = {
 	theme = "Dark",

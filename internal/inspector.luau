@@ -5,8 +5,8 @@ end
 
 local UI = require("@internal/editor_ui")
 
-local EditorThemeService = game:GetService("EditorThemeService")
-local theme = EditorThemeService.SelectedTheme
+local StudioThemeService = game:GetService("StudioThemeService")
+local theme = StudioThemeService.SelectedTheme
 local Selection = game:GetService("Selection")
 local PlaytestTree = require("@internal/playtest_tree")
 local CollectionService = game:GetService("CollectionService")
@@ -140,7 +140,7 @@ local panel, content = UI.window(
 	{ managedLayout = true }
 )
 panel:GetPropertyChangedSignal("Visible"):Connect(function()
-	EditorThemeService:SetDockWindowVisible("Inspector", panel.Visible)
+	StudioThemeService:SetDockWindowVisible("Inspector", panel.Visible)
 end)
 Preferences.observe("showProperties", function(value)
 	panel.Visible = value
@@ -2628,7 +2628,7 @@ renderer.Pool.new("2d", function()
 	local dragging = docker.Update(panel, "Inspector")
 
 	if not dragging then
-		local coordinates = EditorThemeService.SelectedTheme.InspectorCoordinates
+		local coordinates = StudioThemeService.SelectedTheme.InspectorCoordinates
 		UI.applyWindowLayout(panel, coordinates.Position, coordinates.Size)
 	end
 

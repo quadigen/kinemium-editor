@@ -243,7 +243,7 @@ local function buildCategories()
 			sections = {},
 		},
 		{
-			name = "Editor",
+			name = "StudioThemeService",
 			icon = ICONS.editor or ICONS.general,
 			description = "Code editing, formatting, and scripting preferences.",
 			sections = {
@@ -356,7 +356,7 @@ local function buildCategories()
 		},
 
 		{
-			name = "Editor",
+			name = "StudioThemeService",
 			icon = ICONS.Editor or ICONS.general,
 			description = "Workspace layout, panels, and viewport behavior.",
 			sections = {

@@ -11,8 +11,8 @@ local UIEditor = require("@internal/ui_editor")
 local MultiTransform = require("@internal/multi_transform")
 local picker = require("@internal/picker")
 
-local EditorThemeService = game:GetService("EditorThemeService")
-local theme = EditorThemeService.SelectedTheme
+local StudioThemeService = game:GetService("StudioThemeService")
+local theme = StudioThemeService.SelectedTheme
 local ProfilerService = game:GetService("ProfilerService")
 local TextService = game:GetService("TextService")
 local Selection = game:GetService("Selection")
@@ -867,7 +867,7 @@ renderer.Pool.new("2d", function()
 		updateGizmos()
 	end
 
-	theme = EditorThemeService.SelectedTheme
+	theme = StudioThemeService.SelectedTheme
 
 	local coordinates = theme.ViewportCoordinates
 	UI.applyWindowLayout(panel, coordinates.Position, coordinates.Size)

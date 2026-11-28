@@ -1,6 +1,6 @@
 local UserInputService = game:GetService("UserInputService")
-local Editor = game:GetService("Editor")
-local ThemeService = game:GetService("EditorThemeService")
+local Editor = game:GetService("StudioThemeService")
+local ThemeService = game:GetService("StudioThemeService")
 local HttpService = game:GetService("HttpService")
 
 return function(ctx)

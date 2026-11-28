@@ -61,22 +61,44 @@ function Tools.mappings()
 		local current = Sync.status()
 		UI.forgetButtons(scroll)
 		UI.clear(scroll)
-		summary.Text = message or ((current.paused and "Paused" or current.error and "Needs attention" or "Active") .. "  /  " .. #mappings .. " mappings  /  " .. current.conflicts .. " conflicts")
+		summary.Text = message
+			or (
+				(current.paused and "Paused" or current.error and "Needs attention" or "Active")
+				.. "  /  "
+				.. #mappings
+				.. " mappings  /  "
+				.. current.conflicts
+				.. " conflicts"
+			)
 		local records = {}
 		local chosen
 		for index, entry in ipairs(mappings) do
 			local target = destination(entry)
-			local row, label, record = UI.button(scroll, target, UDim2.fromOffset(0, (index - 1) * rowHeight), UDim2.new(1, -6, 0, rowHeight - tokens.space.xs), function()
-				select(entry)
-				for item, button in pairs(records) do
-					UI.setButtonState(button, item == entry and "selected" or nil)
-				end
-			end, { icon = "builtin://icons/Folder.svg", textSize = tokens.type.small })
+			local row, label, record = UI.button(
+				scroll,
+				target,
+				UDim2.fromOffset(0, (index - 1) * rowHeight),
+				UDim2.new(1, -6, 0, rowHeight - tokens.space.xs),
+				function()
+					select(entry)
+					for item, button in pairs(records) do
+						UI.setButtonState(button, item == entry and "selected" or nil)
+					end
+				end,
+				{ icon = "builtin://icons/Folder.svg", textSize = tokens.type.small }
+			)
 			label.TextTruncate = Enum.TextTruncate.AtEnd
 			label.TextYAlignment = Enum.TextYAlignment.Top
 			label.Position = UDim2.fromOffset(28, 3)
 			label.Size = UDim2.new(1, -36, 0, tokens.type.small + 4)
-			local source = UI.label(row, entry.path, UDim2.fromOffset(28, tokens.type.small + 7), UDim2.new(1, -36, 0, tokens.type.caption + 4), tokens.type.caption, colors.muted)
+			local source = UI.label(
+				row,
+				entry.path,
+				UDim2.fromOffset(28, tokens.type.small + 7),
+				UDim2.new(1, -36, 0, tokens.type.caption + 4),
+				tokens.type.caption,
+				colors.muted
+			)
 			source.TextTruncate = Enum.TextTruncate.AtEnd
 			records[entry] = record
 			if selected and target == destination(selected) then
@@ -109,32 +131,60 @@ function Tools.mappings()
 		buttonLayout = "horizontal",
 		buttons = {
 			{ id = "close", text = "Close", role = "secondary" },
-			{ id = "remove", text = "Remove", role = "danger", callback = function()
-				local entry = selected
-				if entry then
-					UI.confirm("Remove mapping?", destination(entry) .. " will stop syncing. Existing files and instances will be kept.", function()
-						apply(entry, nil)
-					end)
-				end
-				return false
-			end },
-			{ id = "apply", text = "Apply", role = "primary", callback = function()
-				local entry = selected
-				local path = pathInput.Text:match("^%s*(.-)%s*$")
-				if entry and path ~= "" and path ~= entry.path then
-					UI.confirm("Change source directory?", destination(entry) .. " will sync with " .. path .. ". Existing files remain on disk; unmapped scripts may be exported to the new directory.", function()
-						apply(entry, path)
-					end)
-				elseif path == "" then
-					notify("warning", "Source directory", "Enter an existing project-relative folder.")
-				end
-				return false
-			end },
+			{
+				id = "remove",
+				text = "Remove",
+				role = "danger",
+				callback = function()
+					local entry = selected
+					if entry then
+						UI.confirm(
+							"Remove mapping?",
+							destination(entry) .. " will stop syncing. Existing files and instances will be kept.",
+							function()
+								apply(entry, nil)
+							end
+						)
+					end
+					return false
+				end,
+			},
+			{
+				id = "apply",
+				text = "Apply",
+				role = "primary",
+				callback = function()
+					local entry = selected
+					local path = pathInput.Text:match("^%s*(.-)%s*$")
+					if entry and path ~= "" and path ~= entry.path then
+						UI.confirm(
+							"Change source directory?",
+							destination(entry)
+								.. " will sync with "
+								.. path
+								.. ". Existing files remain on disk; unmapped scripts may be exported to the new directory.",
+							function()
+								apply(entry, path)
+							end
+						)
+					elseif path == "" then
+						notify("warning", "Source directory", "Enter an existing project-relative folder.")
+					end
+					return false
+				end,
+			},
 		},
 		build = function(content, control)
 			controller = control
-			summary = UI.label(content, "", UDim2.fromOffset(0, 0), UDim2.new(1, -36, 0, 24), tokens.type.small, colors.muted)
-			local reload = UI.iconButton(content, "builtin://global-icons/refresh.svg", UDim2.new(1, -28, 0, 0), UDim2.fromOffset(28, 24), refresh)
+			summary =
+				UI.label(content, "", UDim2.fromOffset(0, 0), UDim2.new(1, -36, 0, 24), tokens.type.small, colors.muted)
+			local reload = UI.iconButton(
+				content,
+				"builtin://global-icons/refresh.svg",
+				UDim2.new(1, -28, 0, 0),
+				UDim2.fromOffset(28, 24),
+				refresh
+			)
 			UI.tooltip(reload, "Refresh mappings")
 			scroll = UI.create("ScrollingFrame", {
 				Position = UDim2.fromOffset(0, 32),
@@ -146,7 +196,14 @@ function Tools.mappings()
 				ClipsDescendants = true,
 				Active = true,
 			}, content)
-			UI.label(content, "Source directory (relative to project)", UDim2.new(0, 0, 1, -62), UDim2.new(1, 0, 0, 20), tokens.type.caption, colors.muted)
+			UI.label(
+				content,
+				"Source directory (relative to project)",
+				UDim2.new(0, 0, 1, -62),
+				UDim2.new(1, 0, 0, 20),
+				tokens.type.caption,
+				colors.muted
+			)
 			pathInput = UI.input(content, "Select a mapping", UDim2.new(0, 0, 1, -36), UDim2.new(1, 0, 0, 30))
 			refresh()
 		end,
@@ -226,16 +283,16 @@ function Tools.conflicts(index, refresh)
 				end,
 			},
 			{
-				id = "editor",
+				id = "StudioThemeService",
 				text = "Keep Editor",
 				role = "primary",
 				callback = function()
-					resolve("editor")
+					resolve("StudioThemeService")
 				end,
 			},
 		},
 		build = function(content, controller)
-			sourcePane(content, "Editor", conflict.object, 0)
+			sourcePane(content, "StudioThemeService", conflict.object, 0)
 			sourcePane(content, "Filesystem", conflict.file, 0.5)
 			local function move(nextIndex)
 				controller:Close()

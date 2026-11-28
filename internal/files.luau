@@ -17,9 +17,9 @@ local zip = game:GetService("ZipService")
 local Packages = game:GetService("Packages")
 local util = require("@internal/util")
 
-local EditorThemeService = game:GetService("EditorThemeService")
+local StudioThemeService = game:GetService("StudioThemeService")
 local Selection = game:GetService("Selection")
-local theme = EditorThemeService.SelectedTheme
+local theme = StudioThemeService.SelectedTheme
 
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -2528,12 +2528,20 @@ return function(content, windowControls)
 			table.insert(
 				items,
 				3,
-				{ label = "Resolve to Service", icon = "builtin://icons/ReplicatedStorage.svg", children = serviceItems }
+				{
+					label = "Resolve to Service",
+					icon = "builtin://icons/ReplicatedStorage.svg",
+					children = serviceItems,
+				}
 			)
 			table.insert(
 				items,
 				4,
-				{ label = "Manage Sync Mappings", value = "sync_mappings", icon = "builtin://global-icons/settings.png" }
+				{
+					label = "Manage Sync Mappings",
+					value = "sync_mappings",
+					icon = "builtin://global-icons/settings.png",
+				}
 			)
 		end
 

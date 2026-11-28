@@ -60,7 +60,9 @@ function Tree.setRole(role)
 	nextTree = 0
 	Selection:Set({})
 	Tree.changed:Fire()
-	if wakePolling then wakePolling() end
+	if wakePolling then
+		wakePolling()
+	end
 	return true
 end
 function Tree.cycle()
@@ -78,7 +80,7 @@ function Tree.cycle()
 end
 function Tree.caption()
 	if not Tree.role then
-		return "Editor"
+		return "StudioThemeService"
 	end
 	return service.IsSingleplayer and "Singleplayer" or Tree.role
 end
@@ -188,14 +190,11 @@ local function poll(dt)
 				Tree.copyPending = false
 				if ok and typeof(result) == "buffer" then
 					Tree.clipboard = result
-					UI.toast(
-						"playtest-copy",
-						{
-							type = "success",
-							title = "Instance copied",
-							message = "Switch to Editor and paste to insert " .. request.node.Name .. ".",
-						}
-					)
+					UI.toast("playtest-copy", {
+						type = "success",
+						title = "Instance copied",
+						message = "Switch to Editor and paste to insert " .. request.node.Name .. ".",
+					})
 				else
 					notify(err or result or "Could not copy the live instance.")
 				end
@@ -304,7 +303,9 @@ local function hasWork()
 end
 
 wakePolling = function()
-	if worker or not hasWork() then return end
+	if worker or not hasWork() then
+		return
+	end
 	worker = RunService.Heartbeat:Connect(function(dt)
 		poll(dt)
 		if not hasWork() then

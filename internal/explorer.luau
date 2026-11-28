@@ -11,8 +11,8 @@ local dialog = game:GetService("DialogService")
 local docker = require("@internal/docker")
 local files = require("@internal/files")
 local package_upload = require("@internal/package_upload")
-local EditorThemeService = game:GetService("EditorThemeService")
-local theme = EditorThemeService.SelectedTheme
+local StudioThemeService = game:GetService("StudioThemeService")
+local theme = StudioThemeService.SelectedTheme
 local Selection = game:GetService("Selection")
 local PlaytestTree = require("@internal/playtest_tree")
 local Project = game:GetService("Project")
@@ -34,7 +34,7 @@ local panel, tabContent, _, windowControls =
 	})
 panel.Parent = gui
 panel:GetPropertyChangedSignal("Visible"):Connect(function()
-	EditorThemeService:SetDockWindowVisible("Explorer", panel.Visible)
+	StudioThemeService:SetDockWindowVisible("Explorer", panel.Visible)
 end)
 Preferences.observe("showExplorer", function(value)
 	panel.Visible = value
@@ -2093,7 +2093,7 @@ end)
 renderer.Pool.new("2d", function()
 	local dragging = docker.Update(panel, "Explorer")
 	if not dragging then
-		local coordinates = EditorThemeService.SelectedTheme.ExplorerCoordinates
+		local coordinates = StudioThemeService.SelectedTheme.ExplorerCoordinates
 		UI.applyWindowLayout(panel, coordinates.Position, coordinates.Size)
 	end
 
