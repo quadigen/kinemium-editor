@@ -11,8 +11,8 @@ local dialog = game:GetService("DialogService")
 local docker = require("@internal/docker")
 local files = require("@internal/files")
 local package_upload = require("@internal/package_upload")
-local StudioThemeService = game:GetService("StudioThemeService")
-local theme = StudioThemeService.SelectedTheme
+local EditorThemeService = game:GetService("EditorThemeService")
+local theme = EditorThemeService.SelectedTheme
 local Selection = game:GetService("Selection")
 local PlaytestTree = require("@internal/playtest_tree")
 local Project = game:GetService("Project")
@@ -34,7 +34,7 @@ local panel, tabContent, _, windowControls =
 	})
 panel.Parent = gui
 panel:GetPropertyChangedSignal("Visible"):Connect(function()
-	StudioThemeService:SetDockWindowVisible("Explorer", panel.Visible)
+	EditorThemeService:SetDockWindowVisible("Explorer", panel.Visible)
 end)
 Preferences.observe("showExplorer", function(value)
 	panel.Visible = value
@@ -484,7 +484,7 @@ end
 requestModelRefresh = invalidateTree
 
 -- Quick reversible filter: "All" reveals engine services, "Core" restores
--- the focused game-authoring tree. Persist the choice in Studio settings.
+-- the focused game-authoring tree. Persist the choice in Editor settings.
 local serviceButton, serviceLabel = UI.button(
 	content,
 	showAllServices and "Core" or "All",
@@ -503,7 +503,9 @@ local serviceButton, serviceLabel = UI.button(
 )
 UI.tooltip(serviceButton, "Toggle essential / all Explorer services", { placement = "below" })
 Preferences.observe("showAllExplorerServices", function(value)
-	if showAllServices == value then return end
+	if showAllServices == value then
+		return
+	end
 	showAllServices = value
 	serviceLabel.Text = value and "Core" or "All"
 	invalidateTree()
@@ -511,7 +513,7 @@ end)
 
 local fallbackIcons = {
 	Chat = "ChatService",
-	TestService = "StudioService",
+	TestService = "EditorService",
 }
 local function iconPathFor(instance)
 	return "builtin://icons/" .. (fallbackIcons[instance.ClassName] or instance.ClassName) .. ".svg"
@@ -1191,7 +1193,9 @@ local function groupInstances(sources)
 			table.insert(roots, object)
 		end
 	end
-	if #roots == 0 then return end
+	if #roots == 0 then
+		return
+	end
 
 	local destination = roots[1].Parent
 	while destination ~= nil and destination ~= game do
@@ -1202,7 +1206,9 @@ local function groupInstances(sources)
 				break
 			end
 		end
-		if shared then break end
+		if shared then
+			break
+		end
 		destination = destination.Parent
 	end
 	if destination == nil or destination == game then
@@ -1276,7 +1282,9 @@ local function ungroupInstances(sources)
 			end
 		end
 	end
-	if #models == 0 then return end
+	if #models == 0 then
+		return
+	end
 	local previousSelection = table.clone(Selection:Get() or {})
 	local function applyUngroup()
 		for _, entry in ipairs(models) do
@@ -2085,7 +2093,7 @@ end)
 renderer.Pool.new("2d", function()
 	local dragging = docker.Update(panel, "Explorer")
 	if not dragging then
-		local coordinates = StudioThemeService.SelectedTheme.ExplorerCoordinates
+		local coordinates = EditorThemeService.SelectedTheme.ExplorerCoordinates
 		UI.applyWindowLayout(panel, coordinates.Position, coordinates.Size)
 	end
 

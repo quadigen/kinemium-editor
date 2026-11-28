@@ -5,8 +5,8 @@ end
 
 local UI = require("@internal/editor_ui")
 
-local StudioThemeService = game:GetService("StudioThemeService")
-local theme = StudioThemeService.SelectedTheme
+local EditorThemeService = game:GetService("EditorThemeService")
+local theme = EditorThemeService.SelectedTheme
 local Selection = game:GetService("Selection")
 local PlaytestTree = require("@internal/playtest_tree")
 local CollectionService = game:GetService("CollectionService")
@@ -132,10 +132,15 @@ local readonlyProperties = {
 	SelectedText = true,
 }
 
-local panel, content =
-	UI.window("Inspector", theme.InspectorCoordinates.Position, theme.InspectorCoordinates.Size, "Inspector", { managedLayout = true })
+local panel, content = UI.window(
+	"Inspector",
+	theme.InspectorCoordinates.Position,
+	theme.InspectorCoordinates.Size,
+	"Inspector",
+	{ managedLayout = true }
+)
 panel:GetPropertyChangedSignal("Visible"):Connect(function()
-	StudioThemeService:SetDockWindowVisible("Inspector", panel.Visible)
+	EditorThemeService:SetDockWindowVisible("Inspector", panel.Visible)
 end)
 Preferences.observe("showProperties", function(value)
 	panel.Visible = value
@@ -520,9 +525,16 @@ local function buildStructure(object, searchQuery)
 					uniform = true,
 					datatype = "__uniform",
 					category = "Uniforms",
-					removable = value ~= nil and not (object:IsA("MaterialVariant") and (name == "baseColor" or name == "roughness" or name == "metallic")),
+					removable = value ~= nil
+						and not (
+							object:IsA("MaterialVariant")
+							and (name == "baseColor" or name == "roughness" or name == "metallic")
+						),
 				})
-				table.insert(pieces, propertyName .. ":" .. tostring(definitions[name]) .. ":" .. tostring(value ~= nil))
+				table.insert(
+					pieces,
+					propertyName .. ":" .. tostring(definitions[name]) .. ":" .. tostring(value ~= nil)
+				)
 			end
 		end
 		if searchQuery == "" then
@@ -793,19 +805,33 @@ local scrubBindings = setmetatable({}, { __mode = "k" })
 local activeComponentScrub
 
 local function componentScrubStep(label, datatype)
-	if label == "S" or label == "XS" or label == "YS" then return 0.01, false end
-	if label == "O" or label == "XO" or label == "YO" then return 1, true end
-	if label == "R" or label == "G" or label == "B" then return 1, true end
-	if label == "RX" or label == "RY" or label == "RZ" then return 0.5, false end
-	if datatype == "Vector2int16" or datatype == "Vector3int16" then return 1, true end
+	if label == "S" or label == "XS" or label == "YS" then
+		return 0.01, false
+	end
+	if label == "O" or label == "XO" or label == "YO" then
+		return 1, true
+	end
+	if label == "R" or label == "G" or label == "B" then
+		return 1, true
+	end
+	if label == "RX" or label == "RY" or label == "RZ" then
+		return 0.5, false
+	end
+	if datatype == "Vector2int16" or datatype == "Vector3int16" then
+		return 1, true
+	end
 	return 0.1, false
 end
 
 local function finishComponentScrub(cancel)
 	local scrub = activeComponentScrub
-	if not scrub then return end
+	if not scrub then
+		return
+	end
 	activeComponentScrub = nil
-	pcall(function() scrubInput:SetMouseCursor("Default") end)
+	pcall(function()
+		scrubInput:SetMouseCursor("Default")
+	end)
 
 	local binding = scrub.binding
 	binding.suppressClick = scrub.dragged
@@ -828,12 +854,20 @@ local function finishComponentScrub(cancel)
 end
 
 local function startComponentScrub(binding)
-	if activeComponentScrub then finishComponentScrub(false) end
-	if not binding.builder or not UI.isAlive(binding.field) then return end
+	if activeComponentScrub then
+		finishComponentScrub(false)
+	end
+	if not binding.builder or not UI.isAlive(binding.field) then
+		return
+	end
 	local initial = tonumber(binding.field.Text)
-	if initial == nil then return end
+	if initial == nil then
+		return
+	end
 	local before = propertyValue(binding.object, binding.propertyName)
-	if before == nil then return end
+	if before == nil then
+		return
+	end
 	local step, integer = componentScrubStep(binding.label, typeof(before))
 	binding.suppressClick = false
 	activeComponentScrub = {
@@ -847,12 +881,16 @@ local function startComponentScrub(binding)
 		pendingWarpX = nil,
 		dragged = false,
 	}
-	pcall(function() scrubInput:SetMouseCursor("ResizeEW") end)
+	pcall(function()
+		scrubInput:SetMouseCursor("ResizeEW")
+	end)
 end
 
 local function componentScrubMove(x, y, screenWidth, rawDeltaX)
 	local scrub = activeComponentScrub
-	if not scrub then return end
+	if not scrub then
+		return
+	end
 	local positionDx = x - scrub.lastX
 	local dx = type(rawDeltaX) == "number" and rawDeltaX or positionDx
 	if dx ~= dx or math.abs(dx) > 1000000 then
@@ -862,8 +900,11 @@ local function componentScrubMove(x, y, screenWidth, rawDeltaX)
 		local targetX = scrub.pendingWarpX
 		-- Some platforms send the old-side event after the warp. Ignore it
 		-- without corrupting the new-side cursor position.
-		if screenWidth > 0 and math.abs(x - targetX) > screenWidth * 0.5
-			and math.abs(dx - positionDx) > math.max(32, screenWidth * 0.1) then
+		if
+			screenWidth > 0
+			and math.abs(x - targetX) > screenWidth * 0.5
+			and math.abs(dx - positionDx) > math.max(32, screenWidth * 0.1)
+		then
 			return
 		end
 		scrub.pendingWarpX = nil
@@ -936,8 +977,13 @@ scrubInput.InputBegan:Connect(function(input)
 	end
 end)
 scrubRunService.RenderStepped:Connect(function()
-	if activeComponentScrub and (not UI.isAlive(activeComponentScrub.binding.field)
-		or not scrubInput:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)) then
+	if
+		activeComponentScrub
+		and (
+			not UI.isAlive(activeComponentScrub.binding.field)
+			or not scrubInput:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+		)
+	then
 		finishComponentScrub(not UI.isAlive(activeComponentScrub.binding.field))
 	end
 end)
@@ -1801,12 +1847,20 @@ registerAdapter("Color3", {
 		UI.stroke(swatch, tokens.color.borderStrong, 1, 0)
 
 		if readonlyProperties[property.name] then
-			local field = readonlyField(row, string.format("%d, %d, %d", rgbChannel(value.R), rgbChannel(value.G), rgbChannel(value.B)))
+			local field = readonlyField(
+				row,
+				string.format("%d, %d, %d", rgbChannel(value.R), rgbChannel(value.G), rgbChannel(value.B))
+			)
 
 			return {
 				refresh = function(newValue)
 					if not field:IsFocused() then
-						field.Text = string.format("%d, %d, %d", rgbChannel(newValue.R), rgbChannel(newValue.G), rgbChannel(newValue.B))
+						field.Text = string.format(
+							"%d, %d, %d",
+							rgbChannel(newValue.R),
+							rgbChannel(newValue.G),
+							rgbChannel(newValue.B)
+						)
 					end
 
 					swatch.BackgroundColor3 = newValue
@@ -1863,7 +1917,11 @@ registerAdapter("Color3", {
 		)
 
 		local refreshFields = componentController({ rField, gField, bField }, function(newValue)
-			return { formatNumber(rgbChannel(newValue.R)), formatNumber(rgbChannel(newValue.G)), formatNumber(rgbChannel(newValue.B)) }
+			return {
+				formatNumber(rgbChannel(newValue.R)),
+				formatNumber(rgbChannel(newValue.G)),
+				formatNumber(rgbChannel(newValue.B)),
+			}
 		end).refresh
 
 		return {
@@ -2104,7 +2162,9 @@ registerAdapter("NumberRange", {
 
 				local maximum = parseComponent(maxField.Text)
 
-				if minimum == nil or maximum == nil then return nil end
+				if minimum == nil or maximum == nil then
+					return nil
+				end
 				if minimum > maximum then
 					if activeComponentScrub and activeComponentScrub.binding.field == minField then
 						minimum = maximum
@@ -2160,7 +2220,9 @@ registerAdapter("Rect", {
 		watchComponentFields(fields, object, property.name, function()
 			local a, b = tonumber(minX.Text), tonumber(minY.Text)
 			local c, d = tonumber(maxX.Text), tonumber(maxY.Text)
-			if not a or not b or not c or not d then return nil end
+			if not a or not b or not c or not d then
+				return nil
+			end
 			return Rect.new(a, b, c, d)
 		end)
 		return componentController(fields, function(nextValue)
@@ -2566,7 +2628,7 @@ renderer.Pool.new("2d", function()
 	local dragging = docker.Update(panel, "Inspector")
 
 	if not dragging then
-		local coordinates = StudioThemeService.SelectedTheme.InspectorCoordinates
+		local coordinates = EditorThemeService.SelectedTheme.InspectorCoordinates
 		UI.applyWindowLayout(panel, coordinates.Position, coordinates.Size)
 	end
 

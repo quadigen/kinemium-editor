@@ -385,12 +385,27 @@ local function setHover(part: BasePart?)
 end
 
 local GIZMO_ADORNMENT_NAMES = { "ViewportHandles", "ViewportArcHandles" }
+local gizmoPointerCaptured = false
 
-local function gizmoCapturesMouse()
+local function gizmoCapturesMouse(point: Vector2?): boolean
+	if gizmoPointerCaptured then
+		return true
+	end
+	point = point or UserInputService:GetMouseLocation()
 	for _, name in ipairs(GIZMO_ADORNMENT_NAMES) do
-		local adornment = workspace:FindFirstChild(name)
-		if adornment and adornment.Visible and (adornment.Hovered or adornment.Dragging) then
-			return true
+		local adornment = editor_ui.findSceneHelper(name)
+		if adornment and adornment.Visible then
+			if adornment.Dragging then
+				return true
+			end
+			local success, hit = pcall(function()
+				return adornment:HitTest(point.X, point.Y)
+			end)
+			if success then
+				if hit then return true end
+			elseif adornment.Hovered then
+				return true
+			end
 		end
 	end
 	return false
@@ -594,7 +609,7 @@ local gizmo = {
 
 local function gizmoDragging(): boolean
 	for _, name in ipairs(GIZMO_ADORNMENT_NAMES) do
-		local adornment = workspace:FindFirstChild(name)
+		local adornment = editor_ui.findSceneHelper(name)
 		if adornment and adornment.Visible and adornment.Dragging then
 			return true
 		end
@@ -1051,6 +1066,9 @@ local function setMoveMode(enabled: boolean)
 end
 
 RunService.RenderStepped:Connect(function(dt)
+	if gizmoPointerCaptured and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+		gizmoPointerCaptured = false
+	end
 	if hud and state.moveMode then
 		local visible = viewport.IsSceneVisible()
 		if hud.width ~= hud.overlay.AbsoluteSize.X or hud.bar.Visible ~= visible then
@@ -1181,13 +1199,19 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	end
 
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		local point = Vector2.new(input.Position.X, input.Position.Y)
 		if picker.isActive() then
-			if canUseViewport() then
-				picker.queueViewportPick(pickPart(true))
+			if canUseViewport(point) then
+				picker.queueViewportPick(pickPart(true, point))
 			end
 			return
 		end
-		if not canUseViewport() or gizmoCapturesMouse() then
+		if not canUseViewport(point) then
+			return
+		end
+		if gizmoCapturesMouse(point) then
+			gizmoPointerCaptured = true
+			drag.pending = false
 			return
 		end
 		local tool = viewport.GetSelectionTool()
@@ -1196,7 +1220,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
 			return
 		end
 
-		local target = pickPart()
+		local target = pickPart(false, point)
 		handleClick(target)
 
 		if state.moveMode and target and isSelected(target) then
@@ -1285,6 +1309,7 @@ end
 UserInputService.InputEnded:Connect(function(input, processed)
 	hoverDirty = true
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		gizmoPointerCaptured = false
 		if drag.active then
 			endDrag(true)
 		else

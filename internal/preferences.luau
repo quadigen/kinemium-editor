@@ -1,4 +1,4 @@
-local Studio = game:GetService("Studio")
+local Editor = game:GetService("Editor")
 
 local defaults = {
 	theme = "Dark",
@@ -72,14 +72,14 @@ local defaults = {
 	profilerEnabled = false,
 }
 
-local Preferences = { Changed = Studio.SettingChanged }
+local Preferences = { Changed = Editor.SettingChanged }
 
 function Preferences.get(key)
 	local default = defaults[key]
 	if string.sub(key, 1, 5) == "dock." or (key == "lastProject" or key == "sessionProject") then
 		default = ""
 	end
-	local value = Studio:GetSetting(key, default)
+	local value = Editor:GetSetting(key, default)
 	if type(value) == type(default) then
 		return value
 	end
@@ -87,7 +87,7 @@ function Preferences.get(key)
 end
 
 function Preferences.set(key, value)
-	Studio:SetSetting(key, value)
+	Editor:SetSetting(key, value)
 end
 
 function Preferences.observe(key, callback)
@@ -97,7 +97,7 @@ function Preferences.observe(key, callback)
 		end
 	end
 	update(key)
-	return Studio.SettingChanged:Connect(update)
+	return Editor.SettingChanged:Connect(update)
 end
 
 return Preferences

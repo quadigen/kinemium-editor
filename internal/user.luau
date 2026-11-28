@@ -71,7 +71,7 @@ local function buildCategories()
 		{
 			name = "General",
 			icon = ICONS.general,
-			description = "Studio appearance, behavior, and preferences.",
+			description = "Editor appearance, behavior, and preferences.",
 			sections = {
 				{
 					title = "Appearance",
@@ -80,7 +80,7 @@ local function buildCategories()
 							kind = "dropdown",
 							key = "language",
 							title = "Interface Language",
-							description = "Choose the language used throughout Studio.",
+							description = "Choose the language used throughout Editor.",
 							items = UI.getLanguages(),
 							width = 152,
 						},
@@ -95,8 +95,18 @@ local function buildCategories()
 							kind = "dropdown",
 							key = "appearanceFont",
 							title = "Interface Font",
-							description = "Override the theme font across Studio. Theme Default follows the preset.",
-							items = { "Theme Default", "Montserrat", "Roboto", "Source Sans 3", "Nunito", "Ubuntu", "Arimo", "Google Sans Code", "Roboto Mono" },
+							description = "Override the theme font across Editor. Theme Default follows the preset.",
+							items = {
+								"Theme Default",
+								"Montserrat",
+								"Roboto",
+								"Source Sans 3",
+								"Nunito",
+								"Ubuntu",
+								"Arimo",
+								"Google Sans Code",
+								"Roboto Mono",
+							},
 						},
 						{
 							kind = "dropdown",
@@ -135,7 +145,7 @@ local function buildCategories()
 							kind = "dropdown",
 							key = "pageZoom",
 							title = "UI Scale",
-							description = "Adjust the scale of Studio's interface.",
+							description = "Adjust the scale of Editor's interface.",
 							items = { "75%", "90%", "100%", "110%", "125%", "150%", "200%" },
 							width = 110,
 						},
@@ -143,7 +153,7 @@ local function buildCategories()
 							kind = "dropdown",
 							key = "resolution",
 							title = "Window Resolution",
-							description = "Set the size of the Studio window. Automatic uses the startup size.",
+							description = "Set the size of the Editor window. Automatic uses the startup size.",
 							items = {
 								"Automatic",
 								"800 × 600",
@@ -165,7 +175,7 @@ local function buildCategories()
 							kind = "switch",
 							key = "restoreSession",
 							title = "Restore Previous Session",
-							description = "Restore the previous workspace when Studio starts.",
+							description = "Restore the previous workspace when Editor starts.",
 						},
 						{
 							kind = "switch",
@@ -184,7 +194,7 @@ local function buildCategories()
 							kind = "switch",
 							key = "confirmExit",
 							title = "Confirm Before Exiting",
-							description = "Ask before closing Studio with unsaved changes.",
+							description = "Ask before closing Editor with unsaved changes.",
 						},
 						{
 							kind = "switch",
@@ -228,7 +238,7 @@ local function buildCategories()
 		{
 			name = "Themes",
 			icon = "builtin://icons/Settings.svg",
-			description = "Design, save, import, and share complete Studio themes.",
+			description = "Design, save, import, and share complete Editor themes.",
 			themeEditor = true,
 			sections = {},
 		},
@@ -346,8 +356,8 @@ local function buildCategories()
 		},
 
 		{
-			name = "Studio",
-			icon = ICONS.studio or ICONS.general,
+			name = "Editor",
+			icon = ICONS.Editor or ICONS.general,
 			description = "Workspace layout, panels, and viewport behavior.",
 			sections = {
 				{
@@ -597,7 +607,7 @@ local function buildCategories()
 			description = "Version and project information.",
 			sections = {
 				{
-					title = "Kinemium Studio",
+					title = "Kinemium Editor",
 					rows = {
 						{
 							kind = "value",
@@ -608,7 +618,7 @@ local function buildCategories()
 						{
 							kind = "value",
 							title = "Application",
-							value = "Kinemium Studio",
+							value = "Kinemium Editor",
 							valueWidth = 180,
 						},
 					},
@@ -690,7 +700,7 @@ return function(parent, createProfileButton)
 		local categories = buildCategories()
 
 		-- Sidebar groups (like Obsidian's "Options" / "Core plugins" headings)
-		local OPTION_CATEGORIES = { General = true, Themes = true, Editor = true, Studio = true, Projects = true }
+		local OPTION_CATEGORIES = { General = true, Themes = true, Editor = true, Editor = true, Projects = true }
 
 		local function groupOf(category)
 			return category.group or (OPTION_CATEGORIES[category.name] and "Options" or "Advanced")
@@ -905,8 +915,12 @@ return function(parent, createProfileButton)
 			end
 
 			if row.kind == "dropdown" then
-				if row.key == "theme" then row.items = UI.getThemes() end
-				if row.key == "language" then row.items = UI.getLanguages() end
+				if row.key == "theme" then
+					row.items = UI.getThemes()
+				end
+				if row.key == "language" then
+					row.items = UI.getLanguages()
+				end
 				local enabled = row.disabledKey == nil or not Preferences.get(row.disabledKey)
 
 				local dropdown
@@ -1071,7 +1085,11 @@ return function(parent, createProfileButton)
 			local groupVisible = {}
 
 			for _, nav in ipairs(navItems) do
-				local matches = query == "" or (string.find(string.lower(nav.category.name), query, 1, true) ~= nil or string.find(string.lower(UI.translate(nav.category.name)), query, 1, true) ~= nil)
+				local matches = query == ""
+					or (
+						string.find(string.lower(nav.category.name), query, 1, true) ~= nil
+						or string.find(string.lower(UI.translate(nav.category.name)), query, 1, true) ~= nil
+					)
 
 				nav.button.Visible = matches
 

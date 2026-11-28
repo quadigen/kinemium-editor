@@ -8,11 +8,11 @@ local project_manager = require("@internal/projects")
 local plugin_marketplace = require("@internal/marketplace")
 local credits_page = require("@internal/credits")
 local user = require("@internal/user")
-local Studio = game:GetService("Studio")
+local Editor = game:GetService("Editor")
 local RunService = game:GetService("RunService")
 local Window = game:GetService("Window")
 local Profiler = game:GetService("ProfilerService")
-local ThemeService = game:GetService("StudioThemeService")
+local ThemeService = game:GetService("EditorThemeService")
 local pluginService = game:GetService("Plugin")
 local UserInputService = game:GetService("UserInputService")
 local topbar = require("@internal/topbar")
@@ -67,7 +67,7 @@ windowReady = RunService.Heartbeat:Connect(function()
 	Preferences.observe("resolution", function(value)
 		local width, height = string.match(value, "^(%d+) × (%d+)$")
 		if not Window:SetResolution(tonumber(width) or startupSize.X, tonumber(height) or startupSize.Y) then
-			UI.toast("window-resolution", { type = "error", title = "Could not resize the Studio window" })
+			UI.toast("window-resolution", { type = "error", title = "Could not resize the Editor window" })
 		end
 	end)
 end)
@@ -121,7 +121,7 @@ ensureMarketplace = plugin_marketplace(windowControls.pages.Marketplace, windowC
 credits_page(windowControls.pages.Credits, windowControls, gui)
 user(windowControls.pages.Settings, false)
 
-local SignalPipe = Studio.Pipe :: RBXScriptSignal
+local SignalPipe = Editor.Pipe :: RBXScriptSignal
 local windowIndex = {}
 local pluginActions = {}
 local pluginDockWindows = {}

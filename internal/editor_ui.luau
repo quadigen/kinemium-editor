@@ -217,7 +217,11 @@ UI.tokens = {
 	space = { xs = 3, sm = 5, md = 8, lg = 12 },
 	radius = { xs = 3, sm = 4, md = 6 },
 	type = { caption = 11, small = 12, body = 13, title = 14 },
-	font = { family = "builtin://fonts/Montserrat-Regular.ttf", weight = Enum.FontWeight.Regular, style = Enum.FontStyle.Normal },
+	font = {
+		family = "builtin://fonts/Montserrat-Regular.ttf",
+		weight = Enum.FontWeight.Regular,
+		style = Enum.FontStyle.Normal,
+	},
 	window = {
 		backgroundImage = "",
 		backgroundImageTransparency = 0.18,
@@ -231,8 +235,8 @@ local function themedFont(font)
 		return nil
 	end
 
-	local ok, face = pcall(Font.new, font.family,
-		font.weight or Enum.FontWeight.Regular, font.style or Enum.FontStyle.Normal)
+	local ok, face =
+		pcall(Font.new, font.family, font.weight or Enum.FontWeight.Regular, font.style or Enum.FontStyle.Normal)
 
 	return ok and face or nil
 end
@@ -257,8 +261,7 @@ local function fontFaceKey(face)
 	local styleOk, style = pcall(function()
 		return face.Style
 	end)
-	return tostring(family) .. "|" .. tostring(weightOk and weight or "")
-		.. "|" .. tostring(styleOk and style or "")
+	return tostring(family) .. "|" .. tostring(weightOk and weight or "") .. "|" .. tostring(styleOk and style or "")
 end
 
 local function isAlive(instance)
@@ -429,7 +432,11 @@ do
 				md = theme.CornerRadius or 6,
 			},
 			type = { caption = 11, small = 12, body = 13, title = 14 },
-			font = { family = "builtin://fonts/Montserrat-Regular.ttf", weight = Enum.FontWeight.Regular, style = Enum.FontStyle.Normal },
+			font = {
+				family = "builtin://fonts/Montserrat-Regular.ttf",
+				weight = Enum.FontWeight.Regular,
+				style = Enum.FontStyle.Normal,
+			},
 			-- Keep the fallback stable across theme switches: never inherit the
 			-- currently active theme's window image into a different preset.
 			window = {
@@ -803,11 +810,24 @@ do
 
 	local THEME_APPEARANCE = {
 		Dark = { font = "Montserrat", radius = { xs = 3, sm = 4, md = 6 }, space = { xs = 3, sm = 5, md = 8, lg = 12 } },
-		Light = { font = "Source Sans 3", radius = { xs = 4, sm = 6, md = 9 }, space = { xs = 3, sm = 6, md = 9, lg = 13 } },
+		Light = {
+			font = "Source Sans 3",
+			radius = { xs = 4, sm = 6, md = 9 },
+			space = { xs = 3, sm = 6, md = 9, lg = 13 },
+		},
 		Blue = { font = "Nunito", radius = { xs = 5, sm = 8, md = 12 }, space = { xs = 4, sm = 6, md = 10, lg = 14 } },
 		Night = { font = "Roboto", radius = { xs = 1, sm = 2, md = 3 }, space = { xs = 2, sm = 4, md = 7, lg = 10 } },
-		["Catppuccin Mocha"] = { font = "Nunito", radius = { xs = 6, sm = 10, md = 14 }, space = { xs = 4, sm = 7, md = 10, lg = 15 } },
-		Void = { font = "Google Sans Code", radius = { xs = 0, sm = 1, md = 2 }, space = { xs = 2, sm = 3, md = 6, lg = 9 }, type = { caption = 10, small = 11, body = 12, title = 13 } },
+		["Catppuccin Mocha"] = {
+			font = "Nunito",
+			radius = { xs = 6, sm = 10, md = 14 },
+			space = { xs = 4, sm = 7, md = 10, lg = 15 },
+		},
+		Void = {
+			font = "Google Sans Code",
+			radius = { xs = 0, sm = 1, md = 2 },
+			space = { xs = 2, sm = 3, md = 6, lg = 9 },
+			type = { caption = 10, small = 11, body = 12, title = 13 },
+		},
 		Red = { font = "Ubuntu", radius = { xs = 2, sm = 3, md = 4 }, space = { xs = 3, sm = 5, md = 7, lg = 11 } },
 	}
 
@@ -1425,7 +1445,8 @@ do
 			return false, "unknown appearance option"
 		end
 		if value ~= "Theme Default" then
-			local options = { font = APPEARANCE_FONTS, corners = CORNER_STYLES, density = DENSITY_STYLES, textSize = TEXT_STYLES }
+			local options =
+				{ font = APPEARANCE_FONTS, corners = CORNER_STYLES, density = DENSITY_STYLES, textSize = TEXT_STYLES }
 			if not options[key][value] then
 				return false, "unknown appearance value"
 			end
@@ -1549,7 +1570,7 @@ end
 function UI.keepSceneHelper(instance)
 	local ok, project, keep = pcall(function()
 		local service = game:GetService("Project")
-		return service, service.KeepEditorSceneHelper
+		return service, service.KeepStudioSceneHelper
 	end)
 	if ok and type(keep) == "function" and keep(project, instance) then
 		return
@@ -1558,34 +1579,35 @@ function UI.keepSceneHelper(instance)
 	instance.CanReplicate = false
 end
 
--- Editor-owned 3D helpers live together in Workspace, but never appear in
+-- Studio-owned 3D helpers live together in Workspace, but never appear in
 -- Explorer or in saved/replicated game content. Keep the exact instance as the
 -- identity: user-created folders with the same name are ordinary game objects.
-local editorSceneFolder
+local StudioSceneFolder
 
-function UI.editorSceneFolder()
-	if not editorSceneFolder or editorSceneFolder.Parent ~= workspace then
-		editorSceneFolder = Instance.new("Folder")
-		editorSceneFolder.Name = "__KinemiumEditorHelpers"
-		UI.keepSceneHelper(editorSceneFolder)
-		editorSceneFolder.Parent = workspace
+function UI.StudioSceneFolder()
+	if not StudioSceneFolder or StudioSceneFolder.Parent ~= workspace then
+		StudioSceneFolder = Instance.new("Folder")
+		StudioSceneFolder.Name = "__KinemiumStudioHelpers"
+		UI.keepSceneHelper(StudioSceneFolder)
+		StudioSceneFolder.Parent = workspace
 	end
-	return editorSceneFolder
+	return StudioSceneFolder
 end
 
-function UI.isEditorSceneObject(instance)
-	return instance ~= nil and editorSceneFolder ~= nil
-		and (instance == editorSceneFolder or instance:IsDescendantOf(editorSceneFolder))
+function UI.isStudioSceneObject(instance)
+	return instance ~= nil
+		and StudioSceneFolder ~= nil
+		and (instance == StudioSceneFolder or instance:IsDescendantOf(StudioSceneFolder))
 end
 
 function UI.mountSceneHelper(instance)
 	UI.keepSceneHelper(instance)
-	instance.Parent = UI.editorSceneFolder()
+	instance.Parent = UI.StudioSceneFolder()
 	return instance
 end
 
 function UI.findSceneHelper(name)
-	return UI.editorSceneFolder():FindFirstChild(name)
+	return UI.StudioSceneFolder():FindFirstChild(name)
 end
 
 function UI.isAlive(gui)
@@ -1895,10 +1917,10 @@ end
 
 UI.history = require("@internal/change_history")
 
-local studioAvailable, Studio = pcall(function()
+local StudioAvailable, Studio = pcall(function()
 	return game:GetService("Studio")
 end)
-if studioAvailable and Studio then
+if StudioAvailable and Studio then
 	-- Restore validated custom themes before applying the selected theme name.
 	require("@internal/theme_store")(UI)
 
@@ -1927,9 +1949,18 @@ if studioAvailable and Studio then
 	end
 
 	if Studio.SettingChanged then
-		shared._studioSettingConn = Studio.SettingChanged:Connect(applyStudioPreference)
+		shared._StudioSettingConn = Studio.SettingChanged:Connect(applyStudioPreference)
 	end
-	for _, key in ipairs({ "reduceMotion", "diagnostics", "theme", "monochrome", "appearanceFont", "appearanceCorners", "appearanceDensity", "appearanceTextSize" }) do
+	for _, key in ipairs({
+		"reduceMotion",
+		"diagnostics",
+		"theme",
+		"monochrome",
+		"appearanceFont",
+		"appearanceCorners",
+		"appearanceDensity",
+		"appearanceTextSize",
+	}) do
 		applyStudioPreference(key)
 	end
 end

@@ -11,13 +11,14 @@ local user = require("@internal/user")
 local size = UDim2.new(0, 600, 0.6, 0)
 local position = UDim2.new(0.5, 0, 0.5, 0)
 
-local MarketplaceWindow, _, _, Marketplace_windowControls = UI.window("Marketplace", position, UDim2.new(0.65, 0, 0.82, 0), "Marketplace", {
-	tabs = {
-		"Marketplace",
-	},
-	selectedTab = "Marketplace",
-	closable = true,
-})
+local MarketplaceWindow, _, _, Marketplace_windowControls =
+	UI.window("Marketplace", position, UDim2.new(0.65, 0, 0.82, 0), "Marketplace", {
+		tabs = {
+			"Marketplace",
+		},
+		selectedTab = "Marketplace",
+		closable = true,
+	})
 MarketplaceWindow.AnchorPoint = Vector2.new(0.5, 0.5)
 MarketplaceWindow.Visible = false
 MarketplaceWindow.Parent = UI.widgetOverlay()
@@ -51,7 +52,7 @@ credits_page(Credits_windowControls.pages.Credits, Credits_windowControls, gui)
 user(Settings_windowControls.pages.Settings, false)
 
 local category = {
-	name = "Studio",
+	name = "Editor",
 	buttons = {
 		{
 			name = "Settings",
@@ -85,14 +86,14 @@ task.defer(function()
 	local topbar = require("@internal/topbar")
 	Preferences.observe("developerMode", function(enabled)
 		if enabled then
-			topbar.AddButton("Studio", {
+			topbar.AddButton("Editor", {
 				name = "Developer Console",
 				callback = function()
 					UI.toggleWindow("Console")
 				end,
 			})
 		else
-			topbar.RemoveButton("Studio", "Developer Console")
+			topbar.RemoveButton("Editor", "Developer Console")
 		end
 	end)
 end)

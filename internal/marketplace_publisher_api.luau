@@ -13,16 +13,25 @@ local PAGE_SIZE = 24
 
 function API.session()
 	local session = MatrixService.Session
-	if type(session) == "table" and type(session.homeserver) == "string" and session.homeserver ~= ""
-		and type(session.accessToken) == "string" and session.accessToken ~= "" then
+	if
+		type(session) == "table"
+		and type(session.homeserver) == "string"
+		and session.homeserver ~= ""
+		and type(session.accessToken) == "string"
+		and session.accessToken ~= ""
+	then
 		return session
 	end
 end
 
 local function checkSession(expected)
 	local current = API.session()
-	if not current or current.homeserver ~= expected.homeserver or current.userId ~= expected.userId
-		or current.accessToken ~= expected.accessToken then
+	if
+		not current
+		or current.homeserver ~= expected.homeserver
+		or current.userId ~= expected.userId
+		or current.accessToken ~= expected.accessToken
+	then
 		error("Your Marketplace session changed. Reopen settings to continue.", 0)
 	end
 end
@@ -113,7 +122,12 @@ function API.setYanked(session, plugin, version, yanked)
 end
 
 function API.setChangelog(session, plugin, version, changelog)
-	request(session, "PUT", versionPath(plugin, version) .. "/changelog", HttpService:JSONEncode({ changelog = changelog }))
+	request(
+		session,
+		"PUT",
+		versionPath(plugin, version) .. "/changelog",
+		HttpService:JSONEncode({ changelog = changelog })
+	)
 end
 
 function API.publishVersion(session, manifest, archivePath, target)
@@ -129,7 +143,7 @@ function API.publishVersion(session, manifest, archivePath, target)
 			contentType = "application/zip",
 		})
 	else
-		-- PublishInstance resolves the engine's API token before the Studio session.
+		-- PublishInstance resolves the engine's API token before the Editor session.
 		if KinemiumService.HasApiToken then
 			error("Choose a ZIP to publish with your signed-in Marketplace account.", 0)
 		end

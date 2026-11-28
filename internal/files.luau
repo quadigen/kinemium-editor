@@ -17,9 +17,9 @@ local zip = game:GetService("ZipService")
 local Packages = game:GetService("Packages")
 local util = require("@internal/util")
 
-local StudioThemeService = game:GetService("StudioThemeService")
+local EditorThemeService = game:GetService("EditorThemeService")
 local Selection = game:GetService("Selection")
-local theme = StudioThemeService.SelectedTheme
+local theme = EditorThemeService.SelectedTheme
 
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
@@ -556,8 +556,12 @@ return function(content, windowControls)
 		return l
 	end
 
-	local searchField =
-		UI.input(content, "Search Files...", UDim2.fromOffset(inset, 6), UDim2.new(1, Sync.available and -102 or -42, 0, UI.metrics.inputHeight))
+	local searchField = UI.input(
+		content,
+		"Search Files...",
+		UDim2.fromOffset(inset, 6),
+		UDim2.new(1, Sync.available and -102 or -42, 0, UI.metrics.inputHeight)
+	)
 
 	local list = createList(content, UDim2.fromOffset(inset, 36), UDim2.new(1, -inset * 2, 1, -42))
 
@@ -2353,7 +2357,11 @@ return function(content, windowControls)
 			end
 			local ok, message = Sync.mapFolder(path, serviceName, asChild, previous)
 			local destination = serviceName .. (asChild and "." .. nameOf(path) or "")
-			toastMessage(ok and "success" or "error", ok and ("Mapped to " .. destination) or "Could not resolve folder", tostring(message))
+			toastMessage(
+				ok and "success" or "error",
+				ok and ("Mapped to " .. destination) or "Could not resolve folder",
+				tostring(message)
+			)
 			if ok then
 				lastHash = ""
 				rebuild()
@@ -2366,7 +2374,12 @@ return function(content, windowControls)
 			if relative:lower() ~= previous:gsub("\\", "/"):lower() then
 				UI.confirm(
 					"Replace source mapping?",
-					serviceName .. " currently maps to " .. previous .. ". Its old files will remain on disk. Existing service scripts may be exported into " .. relative .. ".",
+					serviceName
+						.. " currently maps to "
+						.. previous
+						.. ". Its old files will remain on disk. Existing service scripts may be exported into "
+						.. relative
+						.. ".",
 					apply
 				)
 				return
@@ -2489,10 +2502,14 @@ return function(content, windowControls)
 		if Sync.available and entryIsDirectory(entry) and entry.Path ~= rootPath then
 			local serviceItems = {}
 			local serviceIcons = {
-				Workspace = "Workspace", ReplicatedStorage = "ReplicatedStorage",
-				ServerScriptService = "ServerScriptService", ServerStorage = "ServerStorage",
-				StarterGui = "StarterGui", StarterPlayer = "StarterPlayer",
-				Lighting = "Lighting", SoundService = "SoundService",
+				Workspace = "Workspace",
+				ReplicatedStorage = "ReplicatedStorage",
+				ServerScriptService = "ServerScriptService",
+				ServerStorage = "ServerStorage",
+				StarterGui = "StarterGui",
+				StarterPlayer = "StarterPlayer",
+				Lighting = "Lighting",
+				SoundService = "SoundService",
 			}
 			for _, serviceName in ipairs(Sync.services) do
 				table.insert(serviceItems, {
@@ -2500,12 +2517,24 @@ return function(content, windowControls)
 					icon = "builtin://icons/" .. (serviceIcons[serviceName] or "Folder") .. ".svg",
 					children = {
 						{ label = "Service root", value = "resolve:root:" .. serviceName },
-						{ label = "As named folder", value = "resolve:child:" .. serviceName, icon = "builtin://icons/Folder.svg" },
+						{
+							label = "As named folder",
+							value = "resolve:child:" .. serviceName,
+							icon = "builtin://icons/Folder.svg",
+						},
 					},
 				})
 			end
-			table.insert(items, 3, { label = "Resolve to Service", icon = "builtin://icons/ReplicatedStorage.svg", children = serviceItems })
-			table.insert(items, 4, { label = "Manage Sync Mappings", value = "sync_mappings", icon = "builtin://global-icons/settings.png" })
+			table.insert(
+				items,
+				3,
+				{ label = "Resolve to Service", icon = "builtin://icons/ReplicatedStorage.svg", children = serviceItems }
+			)
+			table.insert(
+				items,
+				4,
+				{ label = "Manage Sync Mappings", value = "sync_mappings", icon = "builtin://global-icons/settings.png" }
+			)
 		end
 
 		contextCustom = {}
@@ -2581,24 +2610,56 @@ return function(content, windowControls)
 
 	if Sync.available then
 		local syncButton = UI.iconButton(
-			content, "builtin://global-icons/refresh.svg", UDim2.new(1, -92, 0, 6),
-			UDim2.fromOffset(26, UI.metrics.inputHeight), SyncTools.syncNow
+			content,
+			"builtin://global-icons/refresh.svg",
+			UDim2.new(1, -92, 0, 6),
+			UDim2.fromOffset(26, UI.metrics.inputHeight),
+			SyncTools.syncNow
 		)
 		syncButton.Name = "SyncNow"
 		UI.tooltip(syncButton, "Sync Now")
 		local syncMenu
 		local settings = UI.iconButton(
-			content, "builtin://global-icons/settings.png", UDim2.new(1, -62, 0, 6),
-			UDim2.fromOffset(26, UI.metrics.inputHeight), function()
+			content,
+			"builtin://global-icons/settings.png",
+			UDim2.new(1, -62, 0, 6),
+			UDim2.fromOffset(26, UI.metrics.inputHeight),
+			function()
 				local state = Sync.status()
 				syncMenu:SetItems({
-					{ label = state.paused and "Source sync paused" or state.error and "Source sync needs attention" or state.active and "Source sync active" or "No active project", enabled = false },
+					{
+						label = state.paused and "Source sync paused"
+							or state.error and "Source sync needs attention"
+							or state.active and "Source sync active"
+							or "No active project",
+						enabled = false,
+					},
 					{ separator = true },
-					{ label = "Sync Now", value = "sync", icon = "builtin://global-icons/refresh.svg", enabled = state.active and not state.paused },
+					{
+						label = "Sync Now",
+						value = "sync",
+						icon = "builtin://global-icons/refresh.svg",
+						enabled = state.active and not state.paused,
+					},
 					{ label = state.paused and "Resume Sync" or "Pause Sync", value = "pause", enabled = state.ready },
-					{ label = "Manage Mappings", value = "mappings", icon = "builtin://global-icons/settings.png", enabled = state.active },
-					{ label = "Sync Conflicts (" .. state.conflicts .. ")", value = "conflicts", icon = "builtin://global-icons/Warning.svg", enabled = state.active },
-					{ label = "Open Project Config", value = "config", icon = "builtin://global-icons/file.svg", enabled = state.active },
+					{
+						label = "Manage Mappings",
+						value = "mappings",
+						icon = "builtin://global-icons/settings.png",
+						enabled = state.active,
+					},
+					{
+						label = "Sync Conflicts (" .. state.conflicts .. ")",
+						value = "conflicts",
+						icon = "builtin://global-icons/Warning.svg",
+						enabled = state.active,
+					},
+					{
+						label = "Open Project Config",
+						value = "config",
+						icon = "builtin://global-icons/file.svg",
+						enabled = state.active,
+					},
 				})
 				local point = UserInputService:GetMouseLocation()
 				syncMenu:Open(UDim2.fromOffset(point.X, point.Y))

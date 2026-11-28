@@ -13,12 +13,12 @@ local modelCategory = require("@internal/topbar_model")
 local testCategory = require("@internal/topbar_test")
 local viewCategory = require("@internal/topbar_view")
 local scriptCategory = require("@internal/topbar_script")
-local studioCategory = require("@internal/topbar_studio")
+local EditorCategory = require("@internal/topbar_Editor")
 local menuBarController
 local user = require("@internal/user")
 
-local StudioThemeService = game:GetService("StudioThemeService")
-local theme = StudioThemeService.SelectedTheme
+local EditorThemeService = game:GetService("EditorThemeService")
+local theme = EditorThemeService.SelectedTheme
 
 local root = UI.widgetOverlay()
 
@@ -71,7 +71,7 @@ local engineCategories = {
 	fileCategory,
 	gameCategory,
 	projectsCategory,
-	studioCategory,
+	EditorCategory,
 }
 
 local toolbarCategories = {
@@ -195,8 +195,8 @@ local function fireRoute(route)
 		return
 	end
 
-	if UI.StudioSystem then
-		UI.StudioSystem:Fire(route)
+	if UI.EditorSystem then
+		UI.EditorSystem:Fire(route)
 		return
 	end
 
@@ -708,7 +708,7 @@ do
 end
 
 local function refreshTheme()
-	local selectedTheme = StudioThemeService.SelectedTheme
+	local selectedTheme = EditorThemeService.SelectedTheme
 
 	local themeChanged = selectedTheme ~= lastTheme
 

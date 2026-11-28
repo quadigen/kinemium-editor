@@ -68,7 +68,7 @@ return function()
 
 		local status = UI.label(
 			page,
-			"Sign in through Studio Settings to use Team.",
+			"Sign in through Editor Settings to use Team.",
 			UDim2.fromOffset(10, 0),
 			UDim2.new(1, -20, 0, 28),
 			UI.tokens.type.small,
@@ -79,7 +79,7 @@ return function()
 		local function call(name, ...)
 			local session = matrix:GetSession()
 			if not session then
-				status.Text = "Sign in through Studio Settings to use Team."
+				status.Text = "Sign in through Editor Settings to use Team."
 				return nil
 			end
 			local invoked, ok, data, meta = pcall(service[name], service, session, ...)

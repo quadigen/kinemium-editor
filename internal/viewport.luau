@@ -11,8 +11,8 @@ local UIEditor = require("@internal/ui_editor")
 local MultiTransform = require("@internal/multi_transform")
 local picker = require("@internal/picker")
 
-local StudioThemeService = game:GetService("StudioThemeService")
-local theme = StudioThemeService.SelectedTheme
+local EditorThemeService = game:GetService("EditorThemeService")
+local theme = EditorThemeService.SelectedTheme
 local ProfilerService = game:GetService("ProfilerService")
 local TextService = game:GetService("TextService")
 local Selection = game:GetService("Selection")
@@ -63,12 +63,7 @@ local function getViewportPosition()
 end
 
 local function getViewportSize()
-	return UDim2.new(
-		panel.Size.X.Scale,
-		panel.Size.X.Offset,
-		panel.Size.Y.Scale,
-		panel.Size.Y.Offset - chromeHeight
-	)
+	return UDim2.new(panel.Size.X.Scale, panel.Size.X.Offset, panel.Size.Y.Scale, panel.Size.Y.Offset - chromeHeight)
 end
 
 local viewportRoot = UI.frame(root, getViewportPosition(), getViewportSize(), tokens.color.canvas)
@@ -164,7 +159,9 @@ if renderer.Dimension == "3D" then
 end
 
 local function refreshMultiProxy(parts)
-	if not multiProxy or handles.Dragging or arcHandles.Dragging then return end
+	if not multiProxy or handles.Dragging or arcHandles.Dragging then
+		return
+	end
 	local center, size = MultiTransform.bounds(parts)
 	if center then
 		multiProxy.CFrame = CFrame.new(center)
@@ -181,8 +178,12 @@ local function updateSelectionBoxes(selected, enabled)
 		for _, instance in ipairs(selected) do
 			if UI.isAlive(instance) then
 				local function addPart(part)
-					if #parts < MAX_SELECTION_BOXES and not seen[part] and part:IsA("BasePart")
-						and UI.isAlive(part) then
+					if
+						#parts < MAX_SELECTION_BOXES
+						and not seen[part]
+						and part:IsA("BasePart")
+						and UI.isAlive(part)
+					then
 						seen[part] = true
 						table.insert(parts, part)
 					end
@@ -191,11 +192,15 @@ local function updateSelectionBoxes(selected, enabled)
 				if #parts < MAX_SELECTION_BOXES then
 					for _, descendant in ipairs(instance:GetDescendants()) do
 						addPart(descendant)
-						if #parts >= MAX_SELECTION_BOXES then break end
+						if #parts >= MAX_SELECTION_BOXES then
+							break
+						end
 					end
 				end
 			end
-			if #parts >= MAX_SELECTION_BOXES then break end
+			if #parts >= MAX_SELECTION_BOXES then
+				break
+			end
 		end
 	end
 	for i = 1, #parts do
@@ -224,7 +229,9 @@ local function updateGizmos()
 	local enabled = is3D and selectionTool == nil
 	local multiParts = if enabled and #selected > 1 then MultiTransform.collect(selected) else {}
 	multiSelectionActive = enabled and #selected > 1 and #multiParts > 1
-	if multiSelectionActive then refreshMultiProxy(multiParts) end
+	if multiSelectionActive then
+		refreshMultiProxy(multiParts)
+	end
 	local adornee
 	if enabled then
 		adornee = if multiSelectionActive then multiProxy else selectedTransformTarget(moving)
@@ -459,8 +466,12 @@ toolControls.Changed:Connect(function(name, value)
 end)
 
 if renderer.Dimension == "3D" then
-	Preferences.observe("moveGridSnap", function() updateGizmos() end)
-	Preferences.observe("moveGridSize", function() updateGizmos() end)
+	Preferences.observe("moveGridSnap", function()
+		updateGizmos()
+	end)
+	Preferences.observe("moveGridSize", function()
+		updateGizmos()
+	end)
 end
 
 local MENU_GAP = 8
@@ -856,7 +867,7 @@ renderer.Pool.new("2d", function()
 		updateGizmos()
 	end
 
-	theme = StudioThemeService.SelectedTheme
+	theme = EditorThemeService.SelectedTheme
 
 	local coordinates = theme.ViewportCoordinates
 	UI.applyWindowLayout(panel, coordinates.Position, coordinates.Size)
@@ -1191,7 +1202,9 @@ renderer.Pool.new("2da", function()
 
 	if absoluteWidth <= 0 or absoluteHeight <= 0 then
 		renderer:SetViewportRect(0, 0, 0, 0)
-		if selectionTool then selectionTool:Update() end
+		if selectionTool then
+			selectionTool:Update()
+		end
 		return
 	end
 
@@ -1201,7 +1214,9 @@ renderer.Pool.new("2da", function()
 
 	if renderHeight <= 0 then
 		renderer:SetViewportRect(0, 0, 0, 0)
-		if selectionTool then selectionTool:Update() end
+		if selectionTool then
+			selectionTool:Update()
+		end
 		return
 	end
 
@@ -1341,8 +1356,12 @@ local API = {
 
 	IsSceneVisible = function()
 		local _, size = getRenderBounds()
-		return panel.Visible and rootOverlay.Enabled and not scriptRoot.Visible and not picker.isActive()
-			and size.X > 0 and size.Y > 0
+		return panel.Visible
+			and rootOverlay.Enabled
+			and not scriptRoot.Visible
+			and not picker.isActive()
+			and size.X > 0
+			and size.Y > 0
 	end,
 
 	SetSelectionTool = function(tool)

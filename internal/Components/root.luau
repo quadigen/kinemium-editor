@@ -13,7 +13,8 @@ return function(ctx)
 			return shared.root
 		end
 
-		local root = UI.create("ScreenGui", { Name = "Studio", DisplayOrder = 1000, IgnoreGuiInset = true }, game.CoreGui)
+		local root =
+			UI.create("ScreenGui", { Name = "Editor", DisplayOrder = 1000, IgnoreGuiInset = true }, game.CoreGui)
 
 		shared.root = root
 

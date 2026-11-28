@@ -1,6 +1,6 @@
 local UserInputService = game:GetService("UserInputService")
-local Studio = game:GetService("Studio")
-local ThemeService = game:GetService("StudioThemeService")
+local Editor = game:GetService("Editor")
+local ThemeService = game:GetService("EditorThemeService")
 local HttpService = game:GetService("HttpService")
 
 return function(ctx)
@@ -11,9 +11,11 @@ return function(ctx)
 
 	function UI.restoreDockResizeState(enabled)
 		table.clear(dockResizeState)
-		if not enabled then return end
+		if not enabled then
+			return
+		end
 
-		local encoded = Studio:GetSetting("dockResizeState", "")
+		local encoded = Editor:GetSetting("dockResizeState", "")
 		local ok, saved = pcall(function()
 			return HttpService:JSONDecode(encoded)
 		end)
@@ -35,7 +37,7 @@ return function(ctx)
 		for key, value in pairs(ThemeService:GetDockResizeState()) do
 			dockResizeState[key] = value
 		end
-		Studio:SetSetting("dockResizeState", HttpService:JSONEncode(dockResizeState))
+		Editor:SetSetting("dockResizeState", HttpService:JSONEncode(dockResizeState))
 	end
 
 	local function dockName(panel)
@@ -49,20 +51,34 @@ return function(ctx)
 	end
 
 	local function encode(position, size)
-		return string.format("%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g",
-			position.X.Scale, position.X.Offset, position.Y.Scale, position.Y.Offset,
-			size.X.Scale, size.X.Offset, size.Y.Scale, size.Y.Offset)
+		return string.format(
+			"%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g",
+			position.X.Scale,
+			position.X.Offset,
+			position.Y.Scale,
+			position.Y.Offset,
+			size.X.Scale,
+			size.X.Offset,
+			size.Y.Scale,
+			size.Y.Offset
+		)
 	end
 
 	local function decode(value)
-		if type(value) ~= "string" then return nil end
+		if type(value) ~= "string" then
+			return nil
+		end
 		local numbers = {}
 		for field in string.gmatch(value, "[^,]+") do
 			local number = tonumber(field)
-			if not number or number ~= number or math.abs(number) > 1000000 then return nil end
+			if not number or number ~= number or math.abs(number) > 1000000 then
+				return nil
+			end
 			table.insert(numbers, number)
 		end
-		if #numbers ~= 8 then return nil end
+		if #numbers ~= 8 then
+			return nil
+		end
 		return {
 			position = UDim2.new(numbers[1], numbers[2], numbers[3], numbers[4]),
 			size = UDim2.new(numbers[5], numbers[6], numbers[7], numbers[8]),
@@ -75,7 +91,9 @@ return function(ctx)
 
 	local function savedLayout(state, mode)
 		if state.saved[mode] == nil then
-			local saved = Studio:GetSetting("restoreLayout", true) and decode(Studio:GetSetting(settingKey(state, mode), "")) or nil
+			local saved = Editor:GetSetting("restoreLayout", true)
+					and decode(Editor:GetSetting(settingKey(state, mode), ""))
+				or nil
 			state.saved[mode] = saved or false
 		end
 		return state.saved[mode]
@@ -88,10 +106,16 @@ return function(ctx)
 			state.mode = mode
 			state.basePosition = position
 			state.baseSize = size
-			if panel:GetAttribute("Dragging") == true then return end
+			if panel:GetAttribute("Dragging") == true then
+				return
+			end
 		end
-		if panel.Position ~= position then panel.Position = position end
-		if panel.Size ~= size then panel.Size = size end
+		if panel.Position ~= position then
+			panel.Position = position
+		end
+		if panel.Size ~= size then
+			panel.Size = size
+		end
 	end
 
 	function UI.restoreFloatingWindow(panel, fallbackSize)
@@ -106,7 +130,9 @@ return function(ctx)
 				return
 			end
 		end
-		if fallbackSize then panel.Size = fallbackSize end
+		if fallbackSize then
+			panel.Size = fallbackSize
+		end
 	end
 
 	function UI.applyWindowBackground(label, source, transparency, scaleType, color)
@@ -190,16 +216,25 @@ return function(ctx)
 				local position, size = panel.AbsolutePosition, panel.AbsoluteSize
 				local x, y = pointer.X - position.X, pointer.Y - position.Y
 				local edge = detector.EdgeThickness
-				state.edges = (x <= edge and 1 or 0) + (size.X - x <= edge and 2 or 0)
-					+ (y <= edge and 4 or 0) + (size.Y - y <= edge and 8 or 0)
+				state.edges = (x <= edge and 1 or 0)
+					+ (size.X - x <= edge and 2 or 0)
+					+ (y <= edge and 4 or 0)
+					+ (size.Y - y <= edge and 8 or 0)
 			end)
 
 			detector.ScaleContinue:Connect(function()
-				if not state.resizing or state.mode == "floating" then return end
+				if not state.resizing or state.mode == "floating" then
+					return
+				end
 
 				local position, size = panel.Position, panel.Size
 				local changed = ThemeService:ResizeDockWindow(
-					dockName(panel), position.X.Offset, position.Y.Offset, size.X.Offset, size.Y.Offset, state.edges
+					dockName(panel),
+					position.X.Offset,
+					position.Y.Offset,
+					size.X.Offset,
+					size.Y.Offset,
+					state.edges
 				)
 				state.dockChanged = state.dockChanged or changed
 				local coordinates = dockCoordinates(panel)
@@ -211,19 +246,25 @@ return function(ctx)
 			detector.ScaleEnd:Connect(function()
 				state.resizing = false
 				if state.mode ~= "floating" then
-					if state.dockChanged then saveDockResizeState() end
+					if state.dockChanged then
+						saveDockResizeState()
+					end
 					return
 				end
-				if panel.Size == state.startSize and panel.Position == state.startPosition then return end
+				if panel.Size == state.startSize and panel.Position == state.startPosition then
+					return
+				end
 
 				local position = UDim2.new()
 				local size = panel.Size
 				state.saved.floating = { position = position, size = size }
-				Studio:SetSetting(settingKey(state, "floating"), encode(position, size))
+				Editor:SetSetting(settingKey(state, "floating"), encode(position, size))
 			end)
 
 			panel:GetPropertyChangedSignal("Visible"):Connect(function()
-				if not panel.Visible then state.resizing = false end
+				if not panel.Visible then
+					state.resizing = false
+				end
 			end)
 		end
 
@@ -483,7 +524,14 @@ return function(ctx)
 			tabsController = controller
 		end
 
-		local clip = UI.frame(panel, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 1, 0), colors.panel, radius, options.radius == nil and "md" or nil)
+		local clip = UI.frame(
+			panel,
+			UDim2.fromOffset(0, 0),
+			UDim2.new(1, 0, 1, 0),
+			colors.panel,
+			radius,
+			options.radius == nil and "md" or nil
+		)
 
 		clip.Name = "WindowClip"
 		clip.BackgroundTransparency = 1
@@ -536,7 +584,8 @@ return function(ctx)
 				styleValue(props, "backgroundImageColor")
 			)
 			local themeTint = UI.tokens.window.contentTransparency
-			local contentTransparency = props.contentTransparency or options.contentTransparency
+			local contentTransparency = props.contentTransparency
+				or options.contentTransparency
 				or (imageVisible and themeTint or options.contentTransparencyWithoutImage or 0)
 			local headerTransparency = styleValue(props, "headerTransparency") or (imageVisible and themeTint or 0)
 

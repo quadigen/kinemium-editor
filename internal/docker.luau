@@ -4,7 +4,7 @@ end
 
 local UI = require("@internal/editor_ui")
 local Preferences = require("@internal/preferences")
-local ThemeService = game:GetService("StudioThemeService")
+local ThemeService = game:GetService("EditorThemeService")
 local UserInputService = game:GetService("UserInputService")
 
 local radius = UI.tokens.radius.sm
@@ -45,7 +45,15 @@ container.Visible = false
 
 local Dock = {}
 local pendingWindow: string? = nil
-local builtIn = { Topbar = true, Viewport = true, CodeEditor = true, Explorer = true, Inspector = true, Output = true, Console = true }
+local builtIn = {
+	Topbar = true,
+	Viewport = true,
+	CodeEditor = true,
+	Explorer = true,
+	Inspector = true,
+	Output = true,
+	Console = true,
+}
 local custom = {}
 local dragMode = false
 local dragOrigin = nil

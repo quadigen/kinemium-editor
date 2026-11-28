@@ -1013,7 +1013,7 @@ SSAOEffect SSEffect SSGIEffect SSILEffect SSREffect ScreenGui Script ScriptConte
 Seat SeatPart Selection SelectionBox SelectionSphere SerializationService ServerScriptService ServerStorage Settings
 ShaderFrame Shirt ShirtGraphic Size Sky Slider Smoke Snap SoftBody
 Sound SoundService Sparkles SpawnLocation SpecialMesh SpotLight SpringConstraint SpringConstraint2D StarterGui
-StarterPlayer StateMachine Stepper Stop StringValue Studio StudioService StudioTheme StudioThemeService
+StarterPlayer StateMachine Stepper Stop StringValue Editor EditorService EditorTheme EditorThemeService
 SunRaysEffect SurfaceGui SurfaceLight Switch SyntaxHighlighter Tabs Terrain TextBox TextButton
 TextLabel TextService Texture Tilemap Toggle TonemapEffect Tool TorsionSpringConstraint Trail
 TrussPart TweenService UIAnchorLayout UIAspectRatioConstraint UIBackdrop UICellList UICorner UIDragDetector UIGradient
