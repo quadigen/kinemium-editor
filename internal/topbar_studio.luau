@@ -52,7 +52,7 @@ credits_page(Credits_windowControls.pages.Credits, Credits_windowControls, gui)
 user(Settings_windowControls.pages.Settings, false)
 
 local category = {
-	name = "StudioThemeService",
+	name = "Editor",
 	buttons = {
 		{
 			name = "Settings",
@@ -86,14 +86,14 @@ task.defer(function()
 	local topbar = require("@internal/topbar")
 	Preferences.observe("developerMode", function(enabled)
 		if enabled then
-			topbar.AddButton("StudioThemeService", {
+			topbar.AddButton("Editor", {
 				name = "Developer Console",
 				callback = function()
 					UI.toggleWindow("Console")
 				end,
 			})
 		else
-			topbar.RemoveButton("StudioThemeService", "Developer Console")
+			topbar.RemoveButton("Editor", "Developer Console")
 		end
 	end)
 end)

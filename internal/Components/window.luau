@@ -1,5 +1,5 @@
 local UserInputService = game:GetService("UserInputService")
-local Editor = game:GetService("StudioThemeService")
+local Editor = game:GetService("Studio")
 local ThemeService = game:GetService("StudioThemeService")
 local HttpService = game:GetService("HttpService")
 

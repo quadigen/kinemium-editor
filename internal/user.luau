@@ -243,7 +243,7 @@ local function buildCategories()
 			sections = {},
 		},
 		{
-			name = "StudioThemeService",
+			name = "Editor",
 			icon = ICONS.editor or ICONS.general,
 			description = "Code editing, formatting, and scripting preferences.",
 			sections = {
@@ -356,8 +356,8 @@ local function buildCategories()
 		},
 
 		{
-			name = "StudioThemeService",
-			icon = ICONS.Editor or ICONS.general,
+			name = "Workspace",
+			icon = ICONS.general,
 			description = "Workspace layout, panels, and viewport behavior.",
 			sections = {
 				{
@@ -700,7 +700,7 @@ return function(parent, createProfileButton)
 		local categories = buildCategories()
 
 		-- Sidebar groups (like Obsidian's "Options" / "Core plugins" headings)
-		local OPTION_CATEGORIES = { General = true, Themes = true, Editor = true, Editor = true, Projects = true }
+		local OPTION_CATEGORIES = { General = true, Themes = true, Editor = true, Projects = true }
 
 		local function groupOf(category)
 			return category.group or (OPTION_CATEGORIES[category.name] and "Options" or "Advanced")

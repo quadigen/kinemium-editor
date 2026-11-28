@@ -1570,7 +1570,7 @@ end
 function UI.keepSceneHelper(instance)
 	local ok, project, keep = pcall(function()
 		local service = game:GetService("Project")
-		return service, service.KeepStudioSceneHelper
+		return service, service.KeepEditorSceneHelper
 	end)
 	if ok and type(keep) == "function" and keep(project, instance) then
 		return
@@ -1582,32 +1582,32 @@ end
 -- Studio-owned 3D helpers live together in Workspace, but never appear in
 -- Explorer or in saved/replicated game content. Keep the exact instance as the
 -- identity: user-created folders with the same name are ordinary game objects.
-local StudioSceneFolder
+local editorSceneFolder
 
-function UI.StudioSceneFolder()
-	if not StudioSceneFolder or StudioSceneFolder.Parent ~= workspace then
-		StudioSceneFolder = Instance.new("Folder")
-		StudioSceneFolder.Name = "__KinemiumStudioHelpers"
-		UI.keepSceneHelper(StudioSceneFolder)
-		StudioSceneFolder.Parent = workspace
+function UI.editorSceneFolder()
+	if not editorSceneFolder or editorSceneFolder.Parent ~= workspace then
+		editorSceneFolder = Instance.new("Folder")
+		editorSceneFolder.Name = "__KinemiumEditorHelpers"
+		UI.keepSceneHelper(editorSceneFolder)
+		editorSceneFolder.Parent = workspace
 	end
-	return StudioSceneFolder
+	return editorSceneFolder
 end
 
-function UI.isStudioSceneObject(instance)
+function UI.isEditorSceneObject(instance)
 	return instance ~= nil
-		and StudioSceneFolder ~= nil
-		and (instance == StudioSceneFolder or instance:IsDescendantOf(StudioSceneFolder))
+		and editorSceneFolder ~= nil
+		and (instance == editorSceneFolder or instance:IsDescendantOf(editorSceneFolder))
 end
 
 function UI.mountSceneHelper(instance)
 	UI.keepSceneHelper(instance)
-	instance.Parent = UI.StudioSceneFolder()
+	instance.Parent = UI.editorSceneFolder()
 	return instance
 end
 
 function UI.findSceneHelper(name)
-	return UI.StudioSceneFolder():FindFirstChild(name)
+	return UI.editorSceneFolder():FindFirstChild(name)
 end
 
 function UI.isAlive(gui)

@@ -2,7 +2,7 @@
 -- Only data tokens are imported; no executable code or arbitrary asset paths.
 return function(UI)
 	local Http = game:GetService("HttpService")
-	local Editor = game:GetService("StudioThemeService")
+	local Editor = game:GetService("Studio")
 	local STORAGE_KEY = "Editor.customThemes.v1"
 	local FORMAT = "kinemium-theme"
 	local VERSION = 1
@@ -409,7 +409,10 @@ return function(UI)
 	end
 
 	-- Stored settings are untrusted too; ignore corrupt entries without crashing Editor.
-	local value = Editor:GetSetting(STORAGE_KEY, "[]")
+	local value = Editor:GetSetting(STORAGE_KEY, nil)
+	if value == nil then
+		value = Editor:GetSetting("Studio.customThemes.v1", "[]")
+	end
 	if type(value) == "string" and #value <= MAX_FILE_BYTES then
 		local ok, entries = pcall(function()
 			return Http:JSONDecode(value)

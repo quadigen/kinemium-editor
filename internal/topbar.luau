@@ -13,7 +13,7 @@ local modelCategory = require("@internal/topbar_model")
 local testCategory = require("@internal/topbar_test")
 local viewCategory = require("@internal/topbar_view")
 local scriptCategory = require("@internal/topbar_script")
-local EditorCategory = require("@internal/topbar_Editor")
+local EditorCategory = require("@internal/topbar_studio")
 local menuBarController
 local user = require("@internal/user")
 
@@ -74,8 +74,28 @@ local engineCategories = {
 	EditorCategory,
 }
 
+local pluginsCategory = {
+	name = "Plugins",
+	buttons = {
+		{
+			name = "Marketplace",
+			section = "Plugins",
+			icon = "Script.svg",
+			callback = function()
+				for _, item in ipairs(EditorCategory.buttons) do
+					if item.name == "Marketplace" and item.callback then
+						item.callback()
+						return
+					end
+				end
+			end,
+		},
+	},
+}
+
 local toolbarCategories = {
 	homeCategory,
+	pluginsCategory,
 	modelCategory,
 	testCategory,
 	viewCategory,
