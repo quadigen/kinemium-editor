@@ -1217,13 +1217,19 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	local key = input.KeyCode
 	if key == KEY_MOVE_MODE then
 		setMoveMode(not state.moveMode)
-	elseif key == KEY_CYCLE_GRID then
+	elseif key == KEY_CYCLE_GRID
+		and not UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
+		and not UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
+	then
 		state.gridIndex = state.gridIndex % #GRID_SIZES + 1
 		if not state.moveMode then
 			Preferences.set("moveGridSize", tostring(GRID_SIZES[state.gridIndex]))
 		end
 		updateHud()
-	elseif key == KEY_TOGGLE_SNAP then
+	elseif key == KEY_TOGGLE_SNAP
+		and not UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
+		and not UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
+	then
 		if state.moveMode then
 			state.snapEnabled = not state.snapEnabled
 			updateHud()

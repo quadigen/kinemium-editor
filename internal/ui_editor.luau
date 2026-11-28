@@ -469,6 +469,9 @@ function Editor.new(options)
 	table.insert(
 		self.connections,
 		UserInputService.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 then
+				self:tryBeginMoveAt(UserInputService:GetMouseLocation())
+			end
 			self:onKey(input)
 		end)
 	)
@@ -918,6 +921,42 @@ function Editor:beginDrag(mode, handle)
 		yc = yc,
 		active = false,
 	}
+end
+
+function Editor:tryBeginMoveAt(point)
+	local obj = self.target
+	if not self.enabled or not obj or self.drag or picker.isActive() or self:isMenuOpen() then
+		return false
+	end
+	local tool = self.getTool()
+	if (tool ~= "Move" and tool ~= "Select") or self:isLocked(obj) or isShift() then
+		return false
+	end
+	if not self.box.Visible or not self.box.Active or not UI.pointInside(self.overlay, point) then
+		return false
+	end
+	local position, size = obj.AbsolutePosition, obj.AbsoluteSize
+	if size.X <= 0 or size.Y <= 0 then
+		return false
+	end
+	local center = position + size / 2
+	local offset = point - center
+	local angle = math.rad(-obj.Rotation)
+	local x = offset.X * math.cos(angle) - offset.Y * math.sin(angle)
+	local y = offset.X * math.sin(angle) + offset.Y * math.cos(angle)
+	if math.abs(x) > size.X / 2 or math.abs(y) > size.Y / 2 then
+		return false
+	end
+	for _, handle in pairs(self.handles) do
+		if handle.Visible and UI.pointInside(handle, point) then
+			return false
+		end
+	end
+	if self.rotateHandle.Visible and UI.pointInside(self.rotateHandle, point) then
+		return false
+	end
+	self:beginDrag("move")
+	return self.drag ~= nil
 end
 
 function Editor:applyProps(obj, props)

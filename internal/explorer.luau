@@ -130,6 +130,8 @@ UserInputService.InputBegan:Connect(function(input)
 	end
 	if panel.Visible and UI.pointInside(panel, point) then
 		keyboardTab = nil
+	elseif viewport.ContainsPoint(point) then
+		keyboardTab = "Viewport"
 	end
 end)
 UserInputService.InputEnded:Connect(function(input)
@@ -1182,6 +1184,146 @@ local function duplicateInstances(list)
 		invalidateTree()
 	end
 end
+local function groupInstances(sources)
+	local roots = {}
+	for _, object in ipairs(sources) do
+		if not isProtected(object) and object.Parent ~= nil and not object:IsA("GuiObject") then
+			table.insert(roots, object)
+		end
+	end
+	if #roots == 0 then return end
+
+	local destination = roots[1].Parent
+	while destination ~= nil and destination ~= game do
+		local shared = true
+		for _, object in ipairs(roots) do
+			if not isDescendantOf(object, destination) then
+				shared = false
+				break
+			end
+		end
+		if shared then break end
+		destination = destination.Parent
+	end
+	if destination == nil or destination == game then
+		UI.toast("group-selection", {
+			type = "warning",
+			title = "Cannot group selection",
+			message = "Select objects within the same game service to group them.",
+		})
+		return
+	end
+
+	local previousSelection = table.clone(Selection:Get() or {})
+	local members = {}
+	for _, object in ipairs(roots) do
+		table.insert(members, { object = object, before = object.Parent })
+	end
+
+	local model = Instance.new("Model")
+	model.Name = "Model"
+	local function applyGroup()
+		model.Parent = destination
+		for _, member in ipairs(members) do
+			member.object.Parent = model
+		end
+		expanded[destination] = true
+		expanded[model] = true
+		anchor = model
+		selectObject({ model })
+		invalidateTree()
+	end
+	local function restoreGroup()
+		for index = #members, 1, -1 do
+			local member = members[index]
+			member.object.Parent = member.before
+		end
+		model.Parent = nil
+		expanded[model] = nil
+		anchor = previousSelection[1]
+		selectObject(previousSelection)
+		invalidateTree()
+	end
+
+	local ok, err = pcall(applyGroup)
+	if not ok then
+		pcall(restoreGroup)
+		warn("Group selection failed: " .. tostring(err))
+		return
+	end
+	UI.history.record("Group " .. #members .. " object(s) into Model", restoreGroup, applyGroup)
+	return model
+end
+
+local function ungroupInstances(sources)
+	local models = {}
+	local selectionAfter = {}
+	for _, object in ipairs(sources) do
+		if not isProtected(object) and object:IsA("Model") and object.Parent ~= nil then
+			local children = object:GetChildren()
+			local eligible = true
+			for _, child in ipairs(children) do
+				if isProtected(child) then
+					eligible = false
+					break
+				end
+			end
+			if eligible then
+				table.insert(models, { model = object, parent = object.Parent, children = children })
+				for _, child in ipairs(children) do
+					table.insert(selectionAfter, child)
+				end
+			end
+		end
+	end
+	if #models == 0 then return end
+	local previousSelection = table.clone(Selection:Get() or {})
+	local function applyUngroup()
+		for _, entry in ipairs(models) do
+			for _, child in ipairs(entry.children) do
+				child.Parent = entry.parent
+			end
+			entry.model.Parent = nil
+		end
+		anchor = selectionAfter[1]
+		selectObject(selectionAfter)
+		invalidateTree()
+	end
+	local function restoreUngroup()
+		for _, entry in ipairs(models) do
+			entry.model.Parent = entry.parent
+			for _, child in ipairs(entry.children) do
+				child.Parent = entry.model
+			end
+			expanded[entry.model] = true
+		end
+		anchor = previousSelection[1]
+		selectObject(previousSelection)
+		invalidateTree()
+	end
+
+	local ok, err = pcall(applyUngroup)
+	if not ok then
+		pcall(restoreUngroup)
+		warn("Ungroup selection failed: " .. tostring(err))
+		return
+	end
+	UI.history.record("Ungroup " .. #models .. " Model(s)", restoreUngroup, applyUngroup)
+end
+
+local function createSelectionFolder(selected)
+	selected = selected or selectedObject()
+	local parent = workspace
+	if selected and not UI.isEditorSceneObject(selected) then
+		if selected:IsA("Folder") or selected:IsA("Model") or selected:IsA("Service") then
+			parent = selected
+		elseif selected.Parent ~= nil and selected.Parent ~= game then
+			parent = selected.Parent
+		end
+	end
+	createInstance("Folder", parent)
+end
+
 local function pasteInto(destination)
 	if destination == nil or PlaytestTree.role then
 		return
@@ -1362,9 +1504,9 @@ openContextMenu = function(instance, screenPoint)
 	if contextMenu == nil then
 		contextMenuOptions = {
 			items = {},
-			menuWidth = 168,
+			menuWidth = 218,
 			itemHeight = UI.metrics.inputHeight,
-			maxVisibleItems = 7,
+			maxVisibleItems = 9,
 			itemBgTransparency = 1,
 			showSearch = false,
 			closeOnOutsideClick = false,
@@ -1448,6 +1590,12 @@ openContextMenu = function(instance, screenPoint)
 					end
 				elseif action == "duplicate" then
 					duplicateInstances(targetsFor(target))
+				elseif action == "group" then
+					groupInstances(targetsFor(target))
+				elseif action == "ungroup" then
+					ungroupInstances(targetsFor(target))
+				elseif action == "new_folder" then
+					createSelectionFolder(target)
 				elseif action == "delete" then
 					deleteInstances(targetsFor(target))
 				elseif action == "copy" then
@@ -1474,12 +1622,15 @@ openContextMenu = function(instance, screenPoint)
 		{ label = "New Instance...", value = "new_instance", icon = "builtin://global-icons/plus.svg" },
 		{ label = "Rename", value = "rename", icon = "builtin://global-icons/pencil.svg" },
 		{ label = "Duplicate", value = "duplicate", icon = "builtin://global-icons/plus.svg" },
+		{ label = "Group as Model (Ctrl+G)", value = "group", icon = "builtin://icons/Model.svg" },
+		{ label = "Ungroup (Ctrl+Shift+G)", value = "ungroup", icon = "builtin://icons/Model.svg" },
 		{ label = "Delete", value = "delete", icon = "builtin://global-icons/x.svg" },
 		{ label = "Copy", value = "copy" },
 		{ label = "Paste", value = "paste" },
 		{
 			label = "More...",
 			submenu = {
+				{ label = "New Folder (Ctrl+Shift+N)", value = "new_folder" },
 				{ label = "Import Object...", value = "import" },
 				{ label = "Export Object...", value = "export" },
 				{ label = "Upload as Package...", value = "upload_package" },
@@ -1720,10 +1871,35 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	if input.UserInputType ~= Enum.UserInputType.Keyboard then
 		return
 	end
-	if not explorerTabActive() then
+	if not Preferences.get("enableKeyboardShortcuts") then
 		return
 	end
-	if not Preferences.get("enableKeyboardShortcuts") then
+	if not gameProcessed and not typing and ctrlHeld() then
+		local uiEditor = viewport.GetUIEditor()
+		local editingGui = uiEditor and uiEditor.enabled and uiEditor.target ~= nil
+		local filesFocused = tabActive("Files") and (keyboardTab or windowControls.getSelectedTab()) == "Files"
+		if not editingGui and not filesFocused then
+			if input.KeyCode == Enum.KeyCode.G then
+				if shiftHeld() then
+					ungroupInstances(selectionRoots())
+				else
+					groupInstances(selectionRoots())
+				end
+				return
+			elseif input.KeyCode == Enum.KeyCode.D and not shiftHeld() then
+				duplicateInstances(selectionRoots())
+				return
+			elseif input.KeyCode == Enum.KeyCode.N and shiftHeld() then
+				createSelectionFolder()
+				return
+			elseif input.KeyCode == Enum.KeyCode.A and shiftHeld() then
+				anchor = nil
+				selectObject({})
+				return
+			end
+		end
+	end
+	if not explorerTabActive() then
 		return
 	end
 	if input.KeyCode == Enum.KeyCode.F and not gameProcessed then
@@ -1837,11 +2013,6 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	if input.KeyCode == Enum.KeyCode.Delete or input.KeyCode == Enum.KeyCode.Backspace then
 		deleteInstances(selectionRoots())
 		return
-	end
-	if input.KeyCode == Enum.KeyCode.D then
-		if ctrlHeld() then
-			duplicateInstances(selectionRoots())
-		end
 	end
 end)
 local function watchModelSignals()
