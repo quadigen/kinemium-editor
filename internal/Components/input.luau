@@ -58,11 +58,12 @@ return function(ctx)
 			TextSize = options.textSize or UI.tokens.type.caption,
 			TextColor3 = Color3.fromRGB(27, 31, 38),
 		}, cell)
-		-- Numeric component labels can scrub horizontally without stealing focus.
-		-- Clicking without dragging still opens the editable text field.
 		if options.scrub then
-			strip.MouseCursor = "ResizeEW"
+			pcall(function()
+				strip.MouseCursor = "ResizeEW"
+			end)
 		end
+		-- Clicking without dragging still opens the editable text field.
 		strip.MouseButton1Click:Connect(function()
 			if options.onPrefixClick and options.onPrefixClick() then
 				return
