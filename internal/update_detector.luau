@@ -59,6 +59,9 @@ local function ShowEngineUpdatePrompt(report)
 		draggable = false,
 		closable = true,
 		closeOnBackdrop = false,
+		beforeClose = function()
+			return not installing
+		end,
 		shadow = true,
 
 		buttonAlignment = "right",
@@ -78,27 +81,31 @@ local function ShowEngineUpdatePrompt(report)
 				id = "install",
 				text = "Install & Restart",
 				role = "primary",
+				close = false,
 
 				callback = function(controller)
-					controller:SetBusy(true, "install", "Installing...")
-
 					if installing then
-						return
-					end
-
-					local started = UpdateService:ApplyUpdate()
-					if not started then
-						controller:SetBusy(false)
-						warn("Failed to start the update installer.")
-						return
+						return false
 					end
 
 					installing = true
+					controller:SetBusy(true, "install", "Installing...")
 					if progressPanel then
 						progressPanel.Visible = true
 						progressTitle.Text = "Checking for updates"
 						progressDetail.Text = "Preparing download..."
 						progressBar:SetValue(0, true)
+					end
+
+					local started = UpdateService:ApplyUpdate()
+					if not started then
+						installing = false
+						controller:SetBusy(false, "install")
+						if progressPanel then
+							progressTitle.Text = "Update unavailable"
+							progressDetail.Text = "Could not start the update. Please try again."
+						end
+						return false
 					end
 
 					progressConnection = RunService.Heartbeat:Connect(function()
@@ -135,7 +142,11 @@ local function ShowEngineUpdatePrompt(report)
 							local restarted = UpdateService:FinishUpdateRestart()
 							if not restarted then
 								installing = false
-								controller:SetBusy(false)
+								controller:SetBusy(false, "install")
+								if progressPanel then
+									progressTitle.Text = "Restart failed"
+									progressDetail.Text = "The download succeeded, but the installer could not start."
+								end
 								warn("Failed to launch the update installer, please retry.")
 							end
 							return
@@ -147,7 +158,7 @@ local function ShowEngineUpdatePrompt(report)
 							end
 							progressConnection = nil
 							installing = false
-							controller:SetBusy(false)
+							controller:SetBusy(false, "install")
 							if progressPanel then
 								progressTitle.Text = "Update failed"
 								progressDetail.Text = tostring(progress.message or "Try again.")
@@ -178,6 +189,7 @@ local function ShowEngineUpdatePrompt(report)
 							end
 						end
 					end)
+					return false
 				end,
 			},
 		},
