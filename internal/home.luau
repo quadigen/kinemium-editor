@@ -754,14 +754,12 @@ SignalPipe:Connect(function(signal, value)
 				height = math.min(height, math.max(1, overlaySize.Y - windowY - margin))
 			end
 
-			local window, _, _, windowControls = UI.window(
+			local window, content, _, windowControls = UI.window(
 				windowName,
 				UDim2.fromOffset(windowX, windowY),
 				UDim2.fromOffset(width, height),
 				type(value.Title) == "string" and value.Title or "Plugin",
 				{
-					tabs = { "Content" },
-					selectedTab = "Content",
 					closable = true,
 					onClose = function(panel)
 						pcall(function()
@@ -777,7 +775,7 @@ SignalPipe:Connect(function(signal, value)
 			window.Visible = value.Visible ~= false
 			window.ClipsDescendants = true
 
-			local page = windowControls and windowControls.pages and windowControls.pages.Content
+			local page = content
 
 			if page then
 				page.ClipsDescendants = true
