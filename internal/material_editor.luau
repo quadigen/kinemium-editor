@@ -10,12 +10,15 @@ local DialogService = game:GetService("DialogService")
 local HttpService = game:GetService("HttpService")
 
 local UI = require("@internal/editor_ui")
+local MaterialGraph = require("@internal/material_graph")
+local Graph = require("@internal/material_graph_model")
 local colors = UI.tokens.color
 
 local PREVIEW_VARIANT_NAME = "__MaterialMakerPreview_" .. HttpService:GenerateGUID(false)
 local LIBRARY_NAME = "MaterialVariants"
 local VIEWPORT_HEIGHT = 220
-local WINDOW_WIDTH, WINDOW_HEIGHT = 800, 560
+local WINDOW_WIDTH, WINDOW_HEIGHT = 1040, 640
+local PREVIEW_WIDTH = 0.33
 
 local maps = {
 	{ "Color map", "ColorMap" }, { "Normal map", "NormalMap" },
@@ -60,6 +63,9 @@ local defaults = readVariant(template)
 template:Destroy()
 
 local cfg = table.clone(defaults)
+local graph = Graph.new(cfg)
+graph:Seed()
+local graphView
 local variantName = "MyMaterial"
 local editing
 local fields = {}
@@ -133,18 +139,34 @@ local function makeScroller(parent, position, size)
 end
 
 local previewBottom = VIEWPORT_HEIGHT + 8
-local previewPane = makeScroller(content, UDim2.fromOffset(0, previewBottom), UDim2.new(0.36, -4, 1, -previewBottom))
-local tabContainer, tabs = UI.tabs(content, UDim2.new(0.36, 4, 0, 8), UDim2.new(0.64, -12, 1, -16), {
-	tabs = { "Surface", "Textures", "Height", "Shader" },
-	selectedTab = "Surface",
+local previewPane = makeScroller(content, UDim2.fromOffset(0, previewBottom), UDim2.new(PREVIEW_WIDTH, -4, 1, -previewBottom))
+local tabContainer, tabs = UI.tabs(content, UDim2.new(PREVIEW_WIDTH, 4, 0, 8), UDim2.new(1 - PREVIEW_WIDTH, -12, 1, -16), {
+	tabs = { "Graph", "Surface", "Textures", "Height", "Shader" },
+	selectedTab = "Graph",
 	tabPaddingX = 8,
+	onTabChanged = function(tab)
+		if graphView then
+			if tab == "Graph" then graphView.RefreshValues(true) else graphView.CancelInteraction() end
+		end
+	end,
 })
 tabContainer.BackgroundTransparency = 1
 tabs.content.BackgroundTransparency = 1
 local sections = {}
 for name, page in pairs(tabs.pages) do
-	sections[name] = makeScroller(page, UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1))
+	if name ~= "Graph" then
+		sections[name] = makeScroller(page, UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1))
+	end
 end
+
+graphView = MaterialGraph.new(tabs.pages.Graph, graph, function()
+	return panel.Visible and tabs.getSelectedTab() == "Graph"
+end, function()
+	dirty = true
+end)
+panel:GetPropertyChangedSignal("Visible"):Connect(function()
+	if not panel.Visible then graphView.CancelInteraction() end
+end)
 
 -- Controls are built one section at a time.
 local scroller = previewPane
@@ -250,7 +272,7 @@ viewport.PostProcessing = false
 viewport.Shadows = false
 viewport.BorderSizePixel = 0
 viewport.Position = UDim2.fromOffset(8, 8)
-viewport.Size = UDim2.new(0.36, -18, 0, VIEWPORT_HEIGHT)
+viewport.Size = UDim2.new(PREVIEW_WIDTH, -18, 0, VIEWPORT_HEIGHT)
 viewport.Ambient = Color3.fromRGB(110, 110, 110)
 viewport.LightColor = Color3.fromRGB(255, 255, 255)
 viewport.LightDirection = Vector3.new(-1, -1, -0.6)
@@ -282,9 +304,9 @@ local function destroyPreviewVariant()
 	end
 end
 
-local function fillVariant(variant, preview)
+local function fillVariant(variant, values, preview)
 	for _, key in ipairs(propertyKeys) do
-		local value = (preview and key == "Enabled") or cfg[key]
+		local value = (preview and key == "Enabled") or values[key]
 		if variant[key] ~= value then variant[key] = value end
 	end
 end
@@ -301,7 +323,7 @@ local function applyPreview()
 		previewVariant.Archivable = false
 		previewVariant.Parent = viewport
 	end
-	fillVariant(previewVariant, true)
+	fillVariant(previewVariant, graph:Resolve(), true)
 	ball.MaterialVariant = PREVIEW_VARIANT_NAME
 	viewport.LightDirection = Vector3.new(-math.cos(math.rad(lightAngle)), -1, -math.sin(math.rad(lightAngle)))
 end
@@ -321,6 +343,21 @@ place(nameRow)
 local function load(variant)
 	editing = variant
 	cfg = variant and readVariant(variant) or table.clone(defaults)
+	local encoded = variant and variant:GetAttribute(Graph.Attribute)
+	local restored
+	if type(encoded) == "string" then
+		local ok, result = pcall(function()
+			return Graph.Deserialize(cfg, HttpService:JSONDecode(encoded))
+		end)
+		if ok then
+			restored = result
+		else
+			notify("error", "Could not load material graph", "The saved material properties are available. " .. tostring(result))
+		end
+	end
+	graph = restored or Graph.new(cfg)
+	if not restored then graph:Seed() end
+	graphView.SetGraph(graph)
 	variantName = variant and variant.Name or "MyMaterial"
 	nameField:SetValue(variantName, true)
 	nameField:SetEnabled(not variant)
@@ -405,10 +442,16 @@ local function saveVariant()
 			library = ReplicatedStorage:FindFirstChild(LIBRARY_NAME)
 			assert(not library or library:IsA("Folder"), LIBRARY_NAME .. " in ReplicatedStorage must be a Folder.")
 		end
+		local values = graph:Resolve()
+		local encoded = HttpService:JSONEncode(graph:Serialize(values))
 		local variant = editing or Instance.new("MaterialVariant")
-		local filled, message = pcall(fillVariant, variant)
+		local previous = editing and readVariant(variant)
+		local filled, message = pcall(function()
+			fillVariant(variant, values)
+			variant:SetAttribute(Graph.Attribute, encoded)
+		end)
 		if not filled then
-			if not editing then variant:Destroy() end
+			if previous then fillVariant(variant, previous) else variant:Destroy() end
 			error(message, 0)
 		end
 		if not editing then
@@ -476,6 +519,7 @@ local shaderStatus = hint("Waiting for preview…", 34)
 
 scroller = sections.Surface
 section("Surface")
+hint("These settings feed the starter nodes and unlinked inputs. Connected graph values drive the preview and saved variant.", 44)
 local enabledRow, enabledField = UI.checkbox(scroller, "Enabled", nil, cfg.Enabled, function(value)
 	setValue("Enabled", value)
 end, { size = UDim2.new(1, 0, 0, UI.metrics.propertyRow) })
@@ -487,7 +531,7 @@ numericRows(surface)
 
 scroller = sections.Textures
 section("Texture Maps")
-hint("Browse for an image or enter a local path or content URI. Leave a map empty to use the shader default.", 38)
+hint("Browse for an image or enter a content URI. Connected texture nodes can override these maps.", 38)
 for _, spec in ipairs(maps) do assetRow(spec[1], spec[2]) end
 
 scroller = sections.Height
