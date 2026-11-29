@@ -2361,7 +2361,19 @@ local function createPropertyRow(bubble, object, property, index)
 		tokens.color.border
 	)
 
-	local controller = renderPropertyAdapter(row, object, property)
+	local ok, controller = pcall(renderPropertyAdapter, row, object, property)
+	if not ok then
+		warn("[Inspector] Cannot render " .. property.name .. ": " .. tostring(controller))
+		UI.label(
+			row,
+			"Unavailable",
+			UDim2.new(0.45, 6, 0, 3),
+			UDim2.new(0.55, -12, 0, 17),
+			tokens.type.caption,
+			tokens.color.muted
+		)
+		return
+	end
 
 	if controller then
 		renderedControllers[property.name] = controller
@@ -2372,8 +2384,14 @@ local function createPendingRows()
 	local deadline = os.clock() + PROPERTY_BUILD_BUDGET
 	while nextPendingRow <= #pendingRows do
 		local job = pendingRows[nextPendingRow]
-		createPropertyRow(job[1], job[2], job[3], job[4])
+		-- Advance before rendering: a single malformed property cannot stall the queue.
 		nextPendingRow += 1
+		if UI.isAlive(job[1]) then
+			local ok, err = pcall(createPropertyRow, job[1], job[2], job[3], job[4])
+			if not ok then
+				warn("[Inspector] Failed to create " .. job[3].name .. ": " .. tostring(err))
+			end
+		end
 		if nextPendingRow <= #pendingRows and os.clock() >= deadline then
 			return
 		end
@@ -2502,7 +2520,7 @@ local function createEmptyMessage(text)
 	setListCanvasHeight(48)
 end
 
-local function rebuild(object, visible)
+local function rebuildUnchecked(object, visible)
 	if rebuilding then
 		return
 	end
@@ -2607,6 +2625,17 @@ local function rebuild(object, visible)
 	list.CanvasPosition = oldCanvasPosition
 
 	rebuilding = false
+end
+
+local function rebuild(object, visible)
+	local ok, err = pcall(rebuildUnchecked, object, visible)
+	if not ok then
+		warn("[Inspector] Category rebuild failed: " .. tostring(err))
+		rebuilding = false
+		pendingRows = {}
+		nextPendingRow = 1
+		lastStructure = ""
+	end
 end
 
 local function refreshValueControllers(visible)

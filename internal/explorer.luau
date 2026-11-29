@@ -348,42 +348,41 @@ local function createInstance(className, parent)
 		requestModelRefresh()
 	end
 end
-local dropdown, label, ctrl =
-	UI.dropdown(content, "", UDim2.fromOffset(-100, -100), UDim2.fromOffset(1, 1), nil, {
-		items = classItems,
-		categories = categories,
-		searchPlaceholder = "Search classes...",
-		icon = "builtin://icons/Plus.svg",
-		iconSize = 14,
-		backdrop = true,
-		color = tokens.color.input,
-		hoverColor = tokens.color.hover,
-		closeOnOutsideClick = false,
-		menuWidth = 190,
-		menuSide = "left",
-		itemBgTransparency = 1,
-		BackgroundTransparency = 0.5,
-		menuPosition = function()
-			if newInstancePoint then
-				return UDim2.fromOffset(newInstancePoint.X, newInstancePoint.Y)
-			end
-			local coordinates = theme.ExplorerCoordinates
-			return UDim2.new(
-				coordinates.Position.X.Scale,
-				coordinates.Position.X.Offset - 196,
-				coordinates.Position.Y.Scale,
-				coordinates.Position.Y.Offset + 5 + UI.metrics.windowHeader + 6
-			)
-		end,
-		maxVisibleItems = 10,
-		itemHeight = UI.metrics.inputHeight,
-		onChanged = function(className)
-			local parent = newInstanceParent
-			newInstanceParent = nil
-			newInstancePoint = nil
-			createInstance(className, parent)
-		end,
-	})
+local dropdown, label, ctrl = UI.dropdown(content, "", UDim2.fromOffset(-100, -100), UDim2.fromOffset(1, 1), nil, {
+	items = classItems,
+	categories = categories,
+	searchPlaceholder = "Search classes...",
+	icon = "builtin://icons/Plus.svg",
+	iconSize = 14,
+	backdrop = true,
+	color = tokens.color.input,
+	hoverColor = tokens.color.hover,
+	closeOnOutsideClick = false,
+	menuWidth = 190,
+	menuSide = "left",
+	itemBgTransparency = 1,
+	BackgroundTransparency = 0.5,
+	menuPosition = function()
+		if newInstancePoint then
+			return UDim2.fromOffset(newInstancePoint.X, newInstancePoint.Y)
+		end
+		local coordinates = theme.ExplorerCoordinates
+		return UDim2.new(
+			coordinates.Position.X.Scale,
+			coordinates.Position.X.Offset - 196,
+			coordinates.Position.Y.Scale,
+			coordinates.Position.Y.Offset + 5 + UI.metrics.windowHeader + 6
+		)
+	end,
+	maxVisibleItems = 10,
+	itemHeight = UI.metrics.inputHeight,
+	onChanged = function(className)
+		local parent = newInstanceParent
+		newInstanceParent = nil
+		newInstancePoint = nil
+		createInstance(className, parent)
+	end,
+})
 dropdown.Visible = false
 dropdown.Active = false
 dropdown.MouseButton1Click:Connect(function()
@@ -473,21 +472,22 @@ local function invalidateLayout(delay)
 	layoutReadyAt = os.clock() + (delay or 0)
 end
 
-local function invalidateTree()
+local function invalidateTree(immediate)
 	local now = os.clock()
+	if immediate then
+		firstModelChange = nil
+	end
 	if not firstModelChange then
 		firstModelChange = now
 	end
 	modelRevision += 1
 	modelDirty = true
 	modelJob = nil
-	modelReadyAt = math.min(now + 0.07, firstModelChange + 0.28)
+	modelReadyAt = immediate and now or math.min(now + 0.025, firstModelChange + 0.1)
 	invalidateLayout()
 end
 requestModelRefresh = invalidateTree
 
--- Quick reversible filter: "All" reveals engine services, "Core" restores
--- the focused game-authoring tree. Persist the choice in Editor settings.
 local serviceButton, serviceLabel = UI.button(
 	content,
 	showAllServices and "Core" or "All",
@@ -611,7 +611,7 @@ local function selectRange(from, to)
 	end
 	selectObject(result)
 end
-local function handleRowClick(instance, childCount)
+local function handleRowClick(instance)
 	if ctrlHeld() then
 		anchor = instance
 		toggleSelection(instance)
@@ -623,10 +623,6 @@ local function handleRowClick(instance, childCount)
 	end
 	anchor = instance
 	selectObject({ instance })
-	if childCount > 0 then
-		expanded[instance] = not expanded[instance]
-		invalidateLayout()
-	end
 end
 local function selectionRoots()
 	local selection = Selection:Get() or {}
@@ -730,6 +726,23 @@ local function createRowSlot()
 	slot.button = button
 	slot.corner = UI.corner(row, 0)
 	slot.arrow = UI.image(row, "builtin://icons/ArrowRight.svg", UDim2.fromOffset(7, 4), UDim2.fromOffset(12, 12))
+	-- Full-height disclosure hit target; selection stays on the row itself.
+	slot.arrowHitbox = UI.create("TextButton", {
+		Text = "",
+		BackgroundTransparency = 1,
+		AutoButtonColor = false,
+		Active = true,
+		Size = UDim2.fromOffset(28, UI.metrics.treeRow),
+		Position = UDim2.fromOffset(1, 0),
+	}, row)
+	slot.arrowHitbox.Activated:Connect(function()
+		local instance = slot.instance
+		if instance == nil or slot.childCount == 0 then
+			return
+		end
+		expanded[instance] = not expanded[instance]
+		invalidateTree(true)
+	end)
 	slot.icon = UI.image(row, "builtin://icons/Folder.svg", UDim2.fromOffset(23, 3), UDim2.fromOffset(14, 14))
 	slot.label = UI.label(row, "", UDim2.fromOffset(38, 2), UDim2.new(1, -41, 0, 17), tokens.type.small, colors.text)
 	slot.entry = {
@@ -743,12 +756,16 @@ local function createRowSlot()
 		dropTarget = false,
 	}
 	slot.arrow.Visible = false
+	slot.arrowHitbox.Visible = false
 	row.Name = "ExplorerRow"
 	row.Visible = false
 
 	row.Activated:Connect(function(input, clickCount)
 		local instance = slot.instance
 		if instance == nil then
+			return
+		end
+		if slot.childCount > 0 and input and UI.pointInside(slot.arrowHitbox, input.Position) then
 			return
 		end
 		if PlaytestTree.role then
@@ -758,9 +775,6 @@ local function createRowSlot()
 			PlaytestTree.select(instance)
 			table.clear(selectedSet)
 			selectedSet[instance] = true
-			if slot.childCount > 0 then
-				expanded[instance] = not expanded[instance]
-			end
 			invalidateLayout()
 			return
 		end
@@ -771,7 +785,7 @@ local function createRowSlot()
 			picker.submit(instance)
 			return
 		end
-		handleRowClick(instance, slot.childCount)
+		handleRowClick(instance)
 		if clickCount == 2 then
 			if
 				instance:IsA("Script")
@@ -792,6 +806,13 @@ local function createRowSlot()
 	row.InputBegan:Connect(function(input)
 		local instance = slot.instance
 		if instance == nil or picker.isActive() then
+			return
+		end
+		if
+			input.UserInputType == Enum.UserInputType.MouseButton1
+			and slot.childCount > 0
+			and UI.pointInside(slot.arrowHitbox, input.Position)
+		then
 			return
 		end
 		if PlaytestTree.role then
@@ -889,11 +910,13 @@ local function updateViewport(force)
 		UI.setButtonState(slot.button, selected and "selected" or nil)
 		slot.corner.CornerRadius = UDim.new(0, selected and tokens.radius.sm or 0)
 		slot.arrow.Visible = childCount > 0
+		slot.arrowHitbox.Visible = childCount > 0
 		if childCount > 0 then
 			slot.arrow.Image = "builtin://icons/"
 				.. ((expanded[instance] or filter ~= "") and "ArrowDown.svg" or "ArrowRight.svg")
 		end
 		slot.arrow.Position = UDim2.fromOffset(indent, 4)
+		slot.arrowHitbox.Position = UDim2.fromOffset(indent - 6, 0)
 		slot.icon.Image = iconPathFor(instance)
 		slot.icon.Position = UDim2.fromOffset(indent + 16, 3)
 		slot.label.Text = instance.Name
@@ -943,17 +966,20 @@ local function advanceModelBuild(deadline)
 		else
 			local instance = frame.children[frame.next]
 			frame.next += 1
-			local children = sortedChildren(instance)
+			-- Index visible branches only; a search traverses the entire tree.
+			local traverse = filter ~= "" or expanded[instance] == true
+			local children = traverse and sortedChildren(instance) or nil
+			local childCount = children and #children or #instance:GetChildren()
 			local entry = {
 				instance = instance,
 				parent = frame.parent,
 				depth = frame.depth,
-				childCount = #children,
+				childCount = childCount,
 				name = instance.Name,
 				lowerName = string.lower(instance.Name),
 			}
 			job.nodes[#job.nodes + 1] = entry
-			if #children == 0 then
+			if not children or #children == 0 then
 				entry.last = #job.nodes
 			else
 				job.stack[#job.stack + 1] = {
@@ -1098,7 +1124,9 @@ Selection.SelectionChanged:Connect(function()
 end)
 searchField.TextChanged:Connect(function()
 	filter = string.lower(searchField.Text or "")
-	invalidateLayout(filter ~= "" and SEARCH_DEBOUNCE or 0)
+	-- An unfiltered index is lazy; searching requires the full hierarchy.
+	invalidateTree(true)
+	modelReadyAt = os.clock() + (filter ~= "" and SEARCH_DEBOUNCE or 0)
 end)
 local function deleteInstance(instance)
 	if isProtected(instance) then
@@ -1962,7 +1990,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	if input.KeyCode == Enum.KeyCode.Right then
 		if selected ~= nil and not expanded[selected] and #sortedChildren(selected) > 0 then
 			expanded[selected] = true
-			invalidateLayout()
+			invalidateTree(true)
 		end
 		return
 	end
@@ -1970,7 +1998,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 		if selected ~= nil then
 			if expanded[selected] then
 				expanded[selected] = nil
-				invalidateLayout()
+				invalidateTree(true)
 			elseif selected.Parent ~= nil and selected.Parent ~= game then
 				local parentIndex = rowIndexOf(selected.Parent)
 				if parentIndex ~= nil then

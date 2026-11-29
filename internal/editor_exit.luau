@@ -5,11 +5,23 @@ local Project = game:GetService("Project")
 local Exit = {}
 local prompt
 
+local function editorIsActive()
+	local home = game.CoreGui:FindFirstChild("Home")
+	return UI.root().Enabled and (home == nil or not home.Enabled)
+end
+
 function Exit.confirm()
+	if not editorIsActive() then
+		Project:ExitEditor(true)
+		return
+	end
 	if prompt then
 		return
 	end
 	local function saveAndExit()
+		if not editorIsActive() then
+			return false
+		end
 		Sync.step()
 		if not Project:SaveProject() then
 			UI.toast("project-save", { type = "error", title = "Could not save project" })
@@ -43,6 +55,10 @@ function Exit.confirm()
 end
 
 function Exit.request()
+	if not editorIsActive() then
+		Project:ExitEditor(true)
+		return
+	end
 	if Preferences.get("confirmExit") and Project.HasUnsavedChanges and Project:HasUnsavedChanges() then
 		Exit.confirm()
 	else

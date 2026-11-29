@@ -191,6 +191,22 @@ local function buildCategories()
 							width = 130,
 						},
 						{
+							kind = "dropdown",
+							key = "unfocusedFPS",
+							title = "Unfocused Frame Rate",
+							description = "Limit Editor rendering while its window is not focused. Does not cap focused FPS.",
+							items = { "5 FPS", "10 FPS", "15 FPS", "30 FPS", "60 FPS", "120 FPS", "Unlimited" },
+							width = 130,
+						},
+						{
+							kind = "dropdown",
+							key = "focusRecoveryDelay",
+							title = "Focus FPS Recovery Delay",
+							description = "How long to keep the background FPS cap after refocusing. Instant restores full FPS on the next frame.",
+							items = { "Instant", "50 ms", "100 ms", "250 ms", "500 ms", "1 second", "2 seconds" },
+							width = 130,
+						},
+						{
 							kind = "switch",
 							key = "confirmExit",
 							title = "Confirm Before Exiting",
