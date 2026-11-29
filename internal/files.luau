@@ -843,6 +843,20 @@ return function(content, windowControls)
 		Project:CopyPathWindow(path)
 	end
 
+	local function copyProjectPath(path)
+		local uri = Assets.uri(path)
+		if not uri:match("^project://") then
+			toastMessage("error", "Could not copy project path", "The selected file is outside the active project.")
+			return
+		end
+		local ok, copied = pcall(Project.CopyPathWindow, Project, uri)
+		if not ok or not copied then
+			toastMessage("error", "Could not copy project path", "Clipboard is unavailable.")
+			return
+		end
+		toastMessage("success", "Project path copied", uri)
+	end
+
 	local function clickFile(entry)
 		if os.clock() < suppressClickUntil then
 			return
@@ -2463,6 +2477,8 @@ return function(content, windowControls)
 						duplicateEntry(path)
 					elseif action == "copypath" then
 						copyPathWindow(path)
+					elseif action == "copyprojectpath" then
+						copyProjectPath(path)
 					elseif action == "delete" then
 						deleteEntry(path)
 					elseif action == "copy" then
@@ -2493,6 +2509,7 @@ return function(content, windowControls)
 			{ label = "Duplicate", value = "duplicate", icon = "builtin://global-icons/plus.svg" },
 			{ label = "Delete", value = "delete", icon = "builtin://global-icons/x.svg" },
 			{ label = "Copy Path", value = "copypath", icon = "builtin://global-icons/copy.svg" },
+			{ label = "Copy Project Path", value = "copyprojectpath", icon = "builtin://global-icons/copy.svg" },
 			{ label = "Copy", value = "copy", icon = "builtin://global-icons/copy.svg" },
 			{ label = "Paste", value = "paste", icon = "builtin://global-icons/paste_clipboard.svg" },
 			{ label = "Import File..", value = "import", icon = "builtin://global-icons/folder.svg" },

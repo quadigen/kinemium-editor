@@ -1,4 +1,5 @@
 local UserInputService = game:GetService("UserInputService")
+local Preferences = require("@internal/preferences")
 local Editor = game:GetService("Studio")
 local ThemeService = game:GetService("StudioThemeService")
 local HttpService = game:GetService("HttpService")
@@ -212,6 +213,7 @@ return function(ctx)
 				state.startPosition = panel.Position
 				state.startSize = panel.Size
 				state.dockChanged = false
+				state.startDockResizeState = state.mode == "docked" and ThemeService:GetDockResizeState() or nil
 
 				local position, size = panel.AbsolutePosition, panel.AbsoluteSize
 				local x, y = pointer.X - position.X, pointer.Y - position.Y
@@ -246,6 +248,20 @@ return function(ctx)
 			detector.ScaleEnd:Connect(function()
 				state.resizing = false
 				if state.mode ~= "floating" then
+					local collapseKey
+					if panel.Name == "Explorer" and panel.AbsoluteSize.X <= 48 then
+						collapseKey = "showExplorer"
+					elseif (panel.Name == "Console" or panel.Name == "Output") and panel.AbsoluteSize.Y <= 46 then
+						collapseKey = "showOutput"
+					end
+					if collapseKey then
+						if state.startDockResizeState then
+							ThemeService:SetDockResizeState(state.startDockResizeState)
+						end
+						saveDockResizeState()
+						Preferences.set(collapseKey, false)
+						return
+					end
 					if state.dockChanged then
 						saveDockResizeState()
 					end
@@ -723,10 +739,15 @@ return function(ctx)
 	end
 
 	function UI.toggleWindow(name)
-		local window = shared.windows[string.lower(name)]
-
+		local id = string.lower(name)
+		local window = shared.windows[id] or (id == "output" and shared.windows.console)
 		if window then
-			window.Visible = not window.Visible
+			local visible = not window.Visible
+			window.Visible = visible
+			local key = if id == "explorer" then "showExplorer" else if id == "output" or id == "console" then "showOutput" else nil
+			if key then
+				Preferences.set(key, visible)
+			end
 		end
 	end
 

@@ -26,6 +26,7 @@ local gui = UI.widgetOverlay()
 local panel, tabContent, _, windowControls =
 	UI.window("Explorer", theme.ExplorerCoordinates.Position, theme.ExplorerCoordinates.Size, "Explorer", {
 		managedLayout = true,
+		minSize = Vector2.new(24, 24),
 		tabs = {
 			"Explorer",
 			"Files",
@@ -156,7 +157,7 @@ panel.Position =
 local inset = UI.metrics.panelInset
 local events = {}
 local searchField =
-	UI.input(content, "Search Explorer...", UDim2.fromOffset(inset, 6), UDim2.new(1, -82, 0, UI.metrics.inputHeight))
+	UI.input(content, "Search Explorer...", UDim2.fromOffset(inset, 6), UDim2.new(1, -48, 0, UI.metrics.inputHeight))
 local expanded = {}
 local filter = ""
 local requestModelRefresh
@@ -348,7 +349,7 @@ local function createInstance(className, parent)
 	end
 end
 local dropdown, label, ctrl =
-	UI.dropdown(content, "", UDim2.new(1, -32, 0, 6), UDim2.fromOffset(26, UI.metrics.inputHeight), nil, {
+	UI.dropdown(content, "", UDim2.fromOffset(-100, -100), UDim2.fromOffset(1, 1), nil, {
 		items = classItems,
 		categories = categories,
 		searchPlaceholder = "Search classes...",
@@ -383,6 +384,8 @@ local dropdown, label, ctrl =
 			createInstance(className, parent)
 		end,
 	})
+dropdown.Visible = false
+dropdown.Active = false
 dropdown.MouseButton1Click:Connect(function()
 	newInstanceParent = nil
 	newInstancePoint = nil
@@ -488,7 +491,7 @@ requestModelRefresh = invalidateTree
 local serviceButton, serviceLabel = UI.button(
 	content,
 	showAllServices and "Core" or "All",
-	UDim2.new(1, -72, 0, 6),
+	UDim2.new(1, -40, 0, 6),
 	UDim2.fromOffset(34, UI.metrics.inputHeight),
 	function()
 		Preferences.set("showAllExplorerServices", not showAllServices)
@@ -1627,7 +1630,7 @@ openContextMenu = function(instance, screenPoint)
 	contextMenu:SetItems(remote and {
 		{ label = "Copy to Editor", value = "copy", icon = "builtin://global-icons/copy.svg" },
 	} or {
-		{ label = "New Instance...", value = "new_instance", icon = "builtin://global-icons/plus.svg" },
+		{ label = "Add New Class...", value = "new_instance", icon = "builtin://global-icons/plus.svg" },
 		{ label = "Rename", value = "rename", icon = "builtin://global-icons/pencil.svg" },
 		{ label = "Duplicate", value = "duplicate", icon = "builtin://global-icons/plus.svg" },
 		{ label = "Group as Model (Ctrl+G)", value = "group", icon = "builtin://icons/Model.svg" },

@@ -8,6 +8,7 @@ local Playtest = require("@internal/playtest")
 local CodeEditor = require("@internal/code_editor")
 local docker = require("@internal/docker")
 local UIEditor = require("@internal/ui_editor")
+local material_editor = require("@internal/material_editor")
 local MultiTransform = require("@internal/multi_transform")
 local picker = require("@internal/picker")
 
@@ -221,7 +222,8 @@ end
 
 local function updateGizmos()
 	local moving = activeTool == "Move"
-	handles.Snap = moving and (Preferences.get("moveGridSnap") and tonumber(Preferences.get("moveGridSize")) or 0) or 1
+	handles.Snap = Preferences.get("moveGridSnap") and (tonumber(Preferences.get("moveGridSize")) or 1) or 0
+	arcHandles.Snap = Preferences.get("rotationGridSnap") and (tonumber(Preferences.get("rotationGridSize")) or 30) or 0
 	local resizing = activeTool == "Size"
 	local rotating = activeTool == "Rotate"
 	local selected = Selection:Get() or {}
@@ -472,6 +474,12 @@ if renderer.Dimension == "3D" then
 	Preferences.observe("moveGridSize", function()
 		updateGizmos()
 	end)
+	Preferences.observe("rotationGridSnap", function()
+		updateGizmos()
+	end)
+	Preferences.observe("rotationGridSize", function()
+		updateGizmos()
+	end)
 end
 
 local MENU_GAP = 8
@@ -498,10 +506,8 @@ if renderer.Dimension == "3D" then
 	styleBackdrop.Parent = styleBar
 
 	local materialNames = Enum.Material:GetEnumItems()
-
-	local rowHeight, rowGap = 24, 2
-
-	materialMenu = UI.group(viewportOverlay, UDim2.fromOffset(0, 0), UDim2.fromOffset(180, 230), {
+	local columns, cellWidth, cellHeight, cellGap = 3, 66, 78, 4
+	materialMenu = UI.group(viewportOverlay, UDim2.fromOffset(0, 0), UDim2.fromOffset(226, 340), {
 		color = tokens.color.surface,
 		radius = tokens.radius.md,
 	})
@@ -516,44 +522,123 @@ if renderer.Dimension == "3D" then
 	local list = Instance.new("ScrollingFrame")
 	list.Name = "MaterialList"
 	list.Position = UDim2.fromOffset(6, 6)
-	list.Size = UDim2.new(1, -12, 1, -12)
+	list.Size = UDim2.new(1, -12, 1, -50)
 	list.BackgroundTransparency = 1
 	list.BorderSizePixel = 0
-	list.ScrollBarThickness = 3
+	list.ScrollBarThickness = 4
 	list.ZIndex = materialMenu.ZIndex + 1
+	list.ClipsDescendants = true
 	list.Parent = materialMenu
 
 	local listLayout = Instance.new("UIGridLayout")
 	listLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	listLayout.CellSize = UDim2.new(0, 50, 0, 50)
+	listLayout.CellSize = UDim2.fromOffset(cellWidth, cellHeight)
+	listLayout.CellPadding = UDim2.fromOffset(cellGap, cellGap)
 	listLayout.Parent = list
 
-	local shown = 0
-	for _, materialName in ipairs(materialNames) do
-		local button = UI.button(list, "", UDim2.fromOffset(0, 0), UDim2.fromOffset(50, 50), {
-			color = tokens.color.surfaceAlt,
-			radius = tokens.radius.sm,
-		})
-		button.BackgroundTransparency = 0.5
+	local function applyMaterial(material)
+		local parts = {}
+		local seen = {}
+		for _, object in ipairs(Selection:Get() or {}) do
+			local function include(part)
+				if part:IsA("BasePart") and not seen[part] then
+					seen[part] = true
+					table.insert(parts, part)
+				end
+			end
+			include(object)
+			if object:IsA("Model") or object:IsA("Folder") then
+				for _, descendant in ipairs(object:GetDescendants()) do
+					include(descendant)
+				end
+			end
+		end
+		if #parts == 0 then
+			UI.toast("material-selection", {
+				type = "info",
+				title = "Select a part",
+				message = "Select one or more parts before applying a material.",
+			})
+			return
+		end
+		for _, part in ipairs(parts) do
+			local old = part.Material
+			if old ~= material then
+				part.Material = material
+				UI.history.recordProperty(part, "Material", old, material, tostring(part) .. "|Material")
+			end
+		end
+		materialMenu.Visible = false
+		styleControls:SetActive("Material", false, true)
+	end
 
-		local preview = Instance.new("ViewportFrame", button)
-		preview.Size = UDim2.fromScale(1, 1)
+	for index, material in ipairs(materialNames) do
+		local materialName = material.Name
+		local button = UI.button(
+			list, "", UDim2.fromOffset(0, 0), UDim2.fromOffset(cellWidth, cellHeight),
+			function()
+				applyMaterial(material)
+			end,
+			{ color = tokens.color.surfaceAlt, hoverColor = tokens.color.hover,
+				radius = tokens.radius.sm, paddingX = 0, border = false }
+		)
+		button.Name = "Material_" .. materialName
+		button.ZIndex = list.ZIndex + 1
+		button.LayoutOrder = index
+		button.BackgroundTransparency = 0.35
+		UI.tooltip(button, "Apply " .. materialName .. " to selected parts", { placement = "right" })
+
+		local preview = Instance.new("ViewportFrame")
+		preview.Name = "MaterialPreview"
+		preview.Position = UDim2.fromOffset(2, 2)
+		preview.Size = UDim2.new(1, -4, 0, 51)
 		preview.BackgroundTransparency = 1
+		preview.ZIndex = button.ZIndex + 1
+		preview.Active = false
+		preview.InputSink = false
+		preview.Parent = button
 
-		local part = Instance.new("Part", preview)
+		local part = Instance.new("Part")
 		part.Size = Vector3.new(3, 3, 3)
 		part.Position = Vector3.zero
 		part.Anchored = true
 		part.Shape = Enum.PartType.Ball
-		part.Material = materialName
+		part.Material = material
+		part.Parent = preview
 
-		local camera = Instance.new("Camera", preview)
+		local camera = Instance.new("Camera")
 		camera.FieldOfView = 30
 		camera.CFrame = CFrame.lookAt(Vector3.new(0, 0, 7.5), part.Position)
+		camera.Parent = preview
 		preview.CurrentCamera = camera
+
+		local text = UI.label(
+			button, materialName, UDim2.fromOffset(2, 55),
+			UDim2.new(1, -4, 0, 19), tokens.type.caption, tokens.color.text
+		)
+		text.Name = "MaterialName"
+		text.ZIndex = button.ZIndex + 2
+		text.TextXAlignment = Enum.TextXAlignment.Center
+		text.TextTruncate = Enum.TextTruncate.AtEnd
 	end
 
-	list.CanvasSize = UDim2.fromOffset(0, shown * (rowHeight + rowGap))
+	list.CanvasSize = UDim2.fromOffset(
+		0, math.ceil(#materialNames / columns) * (cellHeight + cellGap)
+	)
+
+	local createMaterial = UI.button(
+		materialMenu, "Create Custom Material",
+		UDim2.new(0, 6, 1, -38), UDim2.new(1, -12, 0, 30),
+		function()
+			materialMenu.Visible = false
+			styleControls:SetActive("Material", false, true)
+			material_editor.Enable()
+		end,
+		{ color = tokens.color.surfaceAlt, hoverColor = tokens.color.hover, radius = tokens.radius.sm }
+	)
+	createMaterial.Name = "CreateCustomMaterial"
+	createMaterial.ZIndex = materialMenu.ZIndex + 1
+	UI.tooltip(createMaterial, "Open the Material Maker", { placement = "below" })
 
 	styleControls.Changed:Connect(function(name, open)
 		if name == "Material" then
@@ -1308,11 +1393,15 @@ local API = {
 	end,
 
 	SetSnap = function(tool: "handles" | "archandles", num)
-		if tool == "handles" then
-			handles.Snap = num
-		elseif tool == "archandles" then
-			arcHandles.Snap = num
+		if type(num) ~= "number" or num ~= num or num <= 0 then
+			return
 		end
+		if tool == "handles" then
+			Preferences.set("moveGridSize", tostring(num))
+		elseif tool == "archandles" then
+			Preferences.set("rotationGridSize", tostring(num))
+		end
+		updateGizmos()
 	end,
 
 	ActivateTool = function(tool: "select" | "size" | "rotate" | "position")

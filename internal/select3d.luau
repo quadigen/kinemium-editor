@@ -30,7 +30,6 @@ local KEY_CANCEL = Enum.KeyCode.Escape
 
 local state = {
 	moveMode = false,
-	snapEnabled = true,
 	gridIndex = 3,
 	lastClickTime = 0,
 	lastClickPart = nil :: BasePart?,
@@ -66,7 +65,7 @@ local HUD_GRID_WIDTH = 112
 
 local HUD_HINTS = {
 	{ key = "Shift", text = "height" },
-	{ key = "Ctrl", text = "invert grid" },
+	{ key = "Ctrl", text = "disable grid" },
 	{ key = "R", text = "rotate" },
 	{ key = "Esc", text = "cancel" },
 }
@@ -182,8 +181,8 @@ local function updateHud()
 		return
 	end
 
-	local grid = GRID_SIZES[state.gridIndex]
-	hud.snap.Text = state.snapEnabled and ("Grid: " .. grid .. " studs") or "Grid: off"
+	local grid = tonumber(Preferences.get("moveGridSize")) or GRID_SIZES[state.gridIndex]
+	hud.snap.Text = Preferences.get("moveGridSnap") and ("Grid: " .. grid .. " studs") or "Grid: off"
 
 	local available = math.max(0, hud.overlay.AbsoluteSize.X - 24)
 	local occupied = HUD_GRID_WIDTH
@@ -988,10 +987,10 @@ local function applyDrag()
 
 	local ctrl = UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
 		or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
-	local snap = state.snapEnabled ~= ctrl
+	local snap = Preferences.get("moveGridSnap") and not ctrl
 	local target = drag.pivotStart + drag.offset
 	if snap then
-		local grid = GRID_SIZES[state.gridIndex]
+		local grid = tonumber(Preferences.get("moveGridSize")) or GRID_SIZES[state.gridIndex]
 		if vertical then
 			target = Vector3.new(target.X, snapValue(target.Y, grid), target.Z)
 		else
@@ -1246,20 +1245,14 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		and not UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
 	then
 		state.gridIndex = state.gridIndex % #GRID_SIZES + 1
-		if not state.moveMode then
-			Preferences.set("moveGridSize", tostring(GRID_SIZES[state.gridIndex]))
-		end
+		Preferences.set("moveGridSize", tostring(GRID_SIZES[state.gridIndex]))
 		updateHud()
 	elseif key == KEY_TOGGLE_SNAP
 		and not UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
 		and not UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
 	then
-		if state.moveMode then
-			state.snapEnabled = not state.snapEnabled
-			updateHud()
-		else
-			Preferences.set("moveGridSnap", not Preferences.get("moveGridSnap"))
-		end
+		Preferences.set("moveGridSnap", not Preferences.get("moveGridSnap"))
+		updateHud()
 	elseif key == KEY_TOGGLE_MAGNET then
 		Preferences.set("moveMagnetSnap", not Preferences.get("moveMagnetSnap"))
 	elseif

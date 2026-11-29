@@ -80,6 +80,7 @@ local function createConsole()
 		UI.window(WINDOW_NAME, UDim2.new(0.5, 0, 0.5, 0), UDim2.new(0.4, 0, 0.7, 0), "Console", {
 			closable = true,
 			managedLayout = true,
+			minSize = Vector2.new(24, 24),
 			tabs = Terminal and {
 				{ name = "Console", text = "Console" },
 				{ name = "Terminal", text = "Terminal" },

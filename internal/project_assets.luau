@@ -18,6 +18,9 @@ function Assets.uri(path)
 	end
 	root = root:gsub("\\", "/"):gsub("/+$", "") .. "/"
 	local normalized = path:gsub("\\", "/")
+	if normalized == root:sub(1, -2) then
+		return "project://"
+	end
 	if normalized:sub(1, #root) == root then
 		return "project://" .. normalized:sub(#root + 1)
 	end

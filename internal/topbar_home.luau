@@ -8,6 +8,7 @@ local terrain_editor = require("@internal/terrain_editor")
 local material_editor = require("@internal/material_editor")
 local animator = require("@internal/animator")
 local tokens = UI.tokens
+local Preferences = require("@internal/preferences")
 
 local function selectedPart()
 	local selected = Selection:Get()
@@ -162,16 +163,16 @@ return {
 					studContainer,
 					nil,
 					UDim2.fromOffset(8, 8),
-					true,
+					Preferences.get("moveGridSnap"),
 					function(value)
-						print(value)
+						Preferences.set("moveGridSnap", value)
 					end
 				)
 				stud_frame.Size = UDim2.new(0, 22, 0, 22)
 				stud_frame.LayoutOrder = -10
 
 				local studInput =
-					UI.input(studContainer, "1 Stud/s", UDim2.fromOffset(0, 0), UDim2.new(1, -24, 1, 0), {})
+					UI.input(studContainer, Preferences.get("moveGridSize") .. " Studs", UDim2.fromOffset(0, 0), UDim2.new(1, -24, 1, 0), {})
 
 				-- rotation
 				local rotationContainer =
@@ -187,30 +188,32 @@ return {
 					rotationContainer,
 					nil,
 					UDim2.fromOffset(8, 8),
-					true,
+					Preferences.get("rotationGridSnap"),
 					function(value)
-						print(value)
+						Preferences.set("rotationGridSnap", value)
 					end
 				)
 				rotation_frame.Size = UDim2.new(0, 22, 0, 22)
 				rotation_frame.LayoutOrder = -10
 
-				local rotation = UI.input(rotationContainer, "30", UDim2.fromOffset(0, 0), UDim2.new(1, -24, 1, 0), {})
+				local rotation = UI.input(rotationContainer, Preferences.get("rotationGridSize") .. " degrees", UDim2.fromOffset(0, 0), UDim2.new(1, -24, 1, 0), {})
 
 				studInput.FocusLost:Connect(function()
 					local value = tonumber(studInput.Text)
-
-					viewport.SetSnap("handles", value)
+					if value and value > 0 then
+						viewport.SetSnap("handles", value)
+					end
 					studInput.Text = ""
-					studInput.PlaceholderText = `{value} Stud/s`
+					studInput.PlaceholderText = Preferences.get("moveGridSize") .. " Studs"
 				end)
 
 				rotation.FocusLost:Connect(function()
 					local value = tonumber(rotation.Text)
-
-					viewport.SetSnap("archandles", tonumber(rotation.Text))
+					if value and value > 0 then
+						viewport.SetSnap("archandles", value)
+					end
 					rotation.Text = ""
-					rotation.PlaceholderText = `{value}`
+					rotation.PlaceholderText = Preferences.get("rotationGridSize") .. " degrees"
 				end)
 
 				return panel
