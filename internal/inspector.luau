@@ -269,12 +269,11 @@ local function animateBubble(anim)
 	anim.tween:Play()
 end
 
-local function selectedObject()
+local function selectedObjects()
 	if PlaytestTree.role then
-		return PlaytestTree.selected
+		return PlaytestTree.selected and { PlaytestTree.selected } or {}
 	end
-	local selected = Selection:Get()
-	return selected and selected[1]
+	return table.clone(Selection:Get() or {})
 end
 
 local function attributeName(propertyName)
@@ -282,6 +281,9 @@ local function attributeName(propertyName)
 end
 
 local function propertyValue(object, property)
+	if type(object) == "table" and object.__inspectorTargets then
+		object = object.__inspectorBuildTarget or object.__inspectorTargets[1]
+	end
 	local attribute = attributeName(property)
 	local ok, value = pcall(function()
 		if attribute then
@@ -639,6 +641,107 @@ local function buildStructure(object, searchQuery)
 	return visible, table.concat(pieces, "|")
 end
 
+local function buildMergedStructure(objects, searchQuery)
+	local primary = objects[1]
+	local target = { __inspectorTargets = objects }
+	local pieces = { "merged", tostring(#objects), "search=" .. searchQuery }
+	for _, object in ipairs(objects) do
+		table.insert(pieces, tostring(object))
+	end
+	local common = {}
+	for index = 2, #objects do
+		local names = {}
+		for _, name in ipairs(propertiesFor(objects[index])) do
+			names[name] = true
+		end
+		common[index] = names
+	end
+	local visible = {}
+	for _, name in ipairs(propertiesFor(primary)) do
+		local shared = true
+		for index = 2, #objects do
+			if not common[index][name] then
+				shared = false
+				break
+			end
+		end
+		if shared then
+			local value = propertyValue(primary, name)
+			local datatype = resolveDatatype(primary, name, value)
+			local mixed = false
+			for index = 2, #objects do
+				local other = objects[index]
+				local nextValue = propertyValue(other, name)
+				local nextDatatype = resolveDatatype(other, name, nextValue)
+				if nextDatatype ~= datatype
+					or (datatype == "EnumItem" and value.EnumType ~= nextValue.EnumType)
+				then
+					shared = false
+					break
+				end
+				if value ~= nextValue then
+					mixed = true
+				end
+			end
+			if shared and propertyMatchesSearch(name, mixed and "" or value, searchQuery) then
+				table.insert(visible, {
+					name = name,
+					value = value,
+					mixed = mixed,
+					datatype = datatype,
+					category = categories[name] or "Uncategorized",
+				})
+				table.insert(pieces, name .. ":" .. datatype)
+			end
+		end
+	end
+	local attributeTables = {}
+	for index, object in ipairs(objects) do
+		local ok, attributes = pcall(function()
+			return object:GetAttributes()
+		end)
+		attributeTables[index] = ok and type(attributes) == "table" and attributes or {}
+	end
+	local primaryAttributes = attributeTables[1]
+	if next(primaryAttributes) then
+		local names = {}
+		for name in pairs(primaryAttributes) do
+			table.insert(names, name)
+		end
+		table.sort(names)
+		for _, name in ipairs(names) do
+			local value = primaryAttributes[name]
+			local datatype = typeof(value)
+			local mixed, shared = false, true
+			for index = 2, #objects do
+				local attributes = attributeTables[index]
+				if typeof(attributes[name]) ~= datatype then
+					shared = false
+					break
+				end
+				if value ~= attributes[name] then
+					mixed = true
+				end
+			end
+			if shared and propertyMatchesSearch(name, mixed and "" or value, searchQuery) then
+				local propertyName = "attr:" .. name
+				table.insert(visible, {
+					name = propertyName,
+					label = name,
+					sortName = name,
+					value = value,
+					mixed = mixed,
+					datatype = datatype,
+					category = "Attributes",
+					attribute = true,
+				})
+				table.insert(pieces, propertyName .. ":" .. datatype)
+			end
+		end
+	end
+	return target, visible, table.concat(pieces, "|")
+end
+
 local function watchEditor(field, commit)
 	field.FocusLost:Connect(function()
 		if rebuilding or not UI.isAlive(field) then
@@ -651,7 +754,13 @@ local function watchEditor(field, commit)
 	end)
 end
 
+local setMergedProperty
 local function setProperty(object, propertyName, value, suppressHistory)
+	if type(object) == "table" and object.__inspectorTargets then
+		return setMergedProperty(object, propertyName, function()
+			return value
+		end, suppressHistory)
+	end
 	if type(object) == "table" and object.Id then
 		return PlaytestTree.setProperty(object, propertyName, value)
 	end
@@ -672,6 +781,61 @@ local function setProperty(object, propertyName, value, suppressHistory)
 		UI.history.recordProperty(object, propertyName, before, after, tostring(object) .. "|" .. propertyName)
 	end
 	return success
+end
+
+local function recordMergedHistory(propertyName, changes)
+	if UI.history.isReplaying() or #changes == 0 then
+		return
+	end
+	local function restore(key)
+		for _, change in ipairs(changes) do
+			setProperty(change.object, propertyName, change[key], true)
+		end
+	end
+	UI.history.record("Edit " .. propertyName .. " on " .. tostring(#changes) .. " objects", function()
+		restore("before")
+	end, function()
+		restore("after")
+	end)
+end
+
+setMergedProperty = function(object, propertyName, valueForTarget, suppressHistory)
+	local current = Selection:Get() or {}
+	if #current ~= #object.__inspectorTargets then
+		return false
+	end
+	local present = {}
+	for _, target in ipairs(current) do
+		present[target] = true
+	end
+	for _, target in ipairs(object.__inspectorTargets) do
+		if not present[target] then
+			return false
+		end
+	end
+	local changes = {}
+	local function rollback()
+		for index = #changes, 1, -1 do
+			local change = changes[index]
+			setProperty(change.object, propertyName, change.before, true)
+		end
+	end
+	for _, target in ipairs(object.__inspectorTargets) do
+		local before = propertyValue(target, propertyName)
+		local ok, value, valid = pcall(valueForTarget, target)
+		if not ok or valid == false or not setProperty(target, propertyName, value, true) then
+			rollback()
+			return false
+		end
+		local after = propertyValue(target, propertyName)
+		if before ~= after then
+			table.insert(changes, { object = target, before = before, after = after })
+		end
+	end
+	if not suppressHistory then
+		recordMergedHistory(propertyName, changes)
+	end
+	return true
 end
 
 local function openInspectorColorPicker(anchor, color, callback)
@@ -837,12 +1001,30 @@ local function finishComponentScrub(cancel)
 	binding.suppressClick = scrub.dragged
 	if cancel then
 		if scrub.dragged then
-			setProperty(binding.object, binding.propertyName, scrub.before, true)
+			if scrub.beforeValues then
+				for _, target in ipairs(binding.object.__inspectorTargets) do
+					setProperty(target, binding.propertyName, scrub.beforeValues[target], true)
+				end
+			else
+				setProperty(binding.object, binding.propertyName, scrub.before, true)
+			end
 		end
 	elseif scrub.dragged then
-		local after = propertyValue(binding.object, binding.propertyName)
-		if not UI.history.isReplaying() and after ~= scrub.before then
-			UI.history.recordProperty(binding.object, binding.propertyName, scrub.before, after)
+		if scrub.beforeValues then
+			local changes = {}
+			for _, target in ipairs(binding.object.__inspectorTargets) do
+				local before = scrub.beforeValues[target]
+				local after = propertyValue(target, binding.propertyName)
+				if before ~= after then
+					table.insert(changes, { object = target, before = before, after = after })
+				end
+			end
+			recordMergedHistory(binding.propertyName, changes)
+		else
+			local after = propertyValue(binding.object, binding.propertyName)
+			if not UI.history.isReplaying() and after ~= scrub.before then
+				UI.history.recordProperty(binding.object, binding.propertyName, scrub.before, after)
+			end
 		end
 	end
 	-- A failed builder or cancelled scrub must not leave stale text behind.
@@ -868,11 +1050,19 @@ local function startComponentScrub(binding)
 	if before == nil then
 		return
 	end
+	local beforeValues
+	if type(binding.object) == "table" and binding.object.__inspectorTargets then
+		beforeValues = {}
+		for _, target in ipairs(binding.object.__inspectorTargets) do
+			beforeValues[target] = propertyValue(target, binding.propertyName)
+		end
+	end
 	local step, integer = componentScrubStep(binding.label, typeof(before))
 	binding.suppressClick = false
 	activeComponentScrub = {
 		binding = binding,
 		before = before,
+		beforeValues = beforeValues,
 		initialNumber = initial,
 		unrounded = initial,
 		step = step,
@@ -1021,9 +1211,9 @@ end
 
 local function textFieldController(field, formatter)
 	return {
-		refresh = function(value)
+		refresh = function(value, property)
 			if not field:IsFocused() then
-				field.Text = formatter(value)
+				field.Text = property and property.mixed and "" or formatter(value)
 			end
 		end,
 	}
@@ -1031,12 +1221,15 @@ end
 
 local function componentController(fields, formatter)
 	return {
-		refresh = function(value)
-			local parts = formatter(value)
+		refresh = function(value, property)
+			local parts = nil
+			if not (property and property.mixed) then
+				parts = formatter(value)
+			end
 
 			for index, field in ipairs(fields) do
 				if not field:IsFocused() then
-					field.Text = parts[index]
+					field.Text = parts and parts[index] or ""
 				end
 			end
 		end,
@@ -1076,6 +1269,76 @@ local function watchValueField(field, object, propertyName, parser)
 	end)
 end
 
+local function componentValueStrings(value)
+	local datatype = typeof(value)
+	local numbers
+	if datatype == "Vector2" or datatype == "Vector2int16" then
+		numbers = { value.X, value.Y }
+	elseif datatype == "Vector3" or datatype == "vector" or datatype == "Vector3int16" then
+		numbers = { value.X, value.Y, value.Z }
+	elseif datatype == "UDim" then
+		numbers = { value.Scale, value.Offset }
+	elseif datatype == "UDim2" then
+		numbers = { value.X.Scale, value.X.Offset, value.Y.Scale, value.Y.Offset }
+	elseif datatype == "Color3" then
+		numbers = {
+			math.floor(math.clamp(value.R * 255, 0, 255) + 0.5),
+			math.floor(math.clamp(value.G * 255, 0, 255) + 0.5),
+			math.floor(math.clamp(value.B * 255, 0, 255) + 0.5),
+		}
+	elseif datatype == "Quaternion" then
+		numbers = { value.X, value.Y, value.Z, value.W }
+	elseif datatype == "CFrame" then
+		local x, y, z = value:ToOrientation()
+		numbers = { value.X, value.Y, value.Z, math.deg(x), math.deg(y), math.deg(z) }
+	elseif datatype == "NumberRange" then
+		numbers = { value.Min, value.Max }
+	elseif datatype == "Rect" then
+		numbers = { value.Min.X, value.Min.Y, value.Max.X, value.Max.Y }
+	end
+	if not numbers then
+		return nil
+	end
+	local values = {}
+	for index, number in ipairs(numbers) do
+		values[index] = formatNumber(number)
+	end
+	return values
+end
+
+local function setMergedComponents(fields, object, propertyName, builder)
+	local hasInput = false
+	for _, field in ipairs(fields) do
+		if field.Text ~= "" then
+			hasInput = true
+			break
+		end
+	end
+	if not hasInput then
+		return
+	end
+	setMergedProperty(object, propertyName, function(target)
+		local defaults = componentValueStrings(propertyValue(target, propertyName))
+		if not defaults or #defaults ~= #fields then
+			return nil, false
+		end
+		local replaced = {}
+		for index, field in ipairs(fields) do
+			if field.Text == "" then
+				field.Text = defaults[index]
+				table.insert(replaced, index)
+			end
+		end
+		object.__inspectorBuildTarget = target
+		local ok, value = pcall(builder)
+		object.__inspectorBuildTarget = nil
+		for _, index in ipairs(replaced) do
+			fields[index].Text = ""
+		end
+		return value, ok and value ~= nil
+	end)
+end
+
 local function watchComponentFields(fields, object, propertyName, builder)
 	for _, field in ipairs(fields) do
 		local binding = scrubBindings[field]
@@ -1085,6 +1348,10 @@ local function watchComponentFields(fields, object, propertyName, builder)
 			binding.builder = builder
 		end
 		watchEditor(field, function()
+			if type(object) == "table" and object.__inspectorTargets then
+				setMergedComponents(fields, object, propertyName, builder)
+				return
+			end
 			local ok, value = pcall(builder)
 
 			if ok and value ~= nil then
@@ -1419,14 +1686,13 @@ registerAdapter("boolean", {
 		)
 
 		return {
-			refresh = function(newValue)
-				local boolean = newValue == true
-
+			refresh = function(newValue, current)
+				local boolean = newValue == true and not (current and current.mixed)
 				if controller:GetValue() ~= boolean then
 					controller:SetValue(boolean, true)
-
-					controller.label.Text = boolean and "Enabled" or "Disabled"
 				end
+				controller.label.Text = current and current.mixed and "Multiple values"
+					or (boolean and "Enabled" or "Disabled")
 			end,
 		}
 	end,
@@ -1491,6 +1757,9 @@ registerAdapter("EnumItem", {
 		end
 
 		local formatValue = function(item)
+			if item == nil then
+				return "Multiple values"
+			end
 			return typeof(item) == "EnumItem" and item.Name or tostring(item)
 		end
 
@@ -1536,16 +1805,23 @@ registerAdapter("EnumItem", {
 		end
 
 		return {
-			refresh = function(newValue)
-				if typeof(newValue) == "EnumItem" and controller:GetValue() ~= newValue then
+			refresh = function(newValue, current)
+				local mixed = current and current.mixed
+				local display = newValue
+				if mixed then
+					display = nil
+				end
+				if sample then
+					sample.Parent.Visible = not mixed
+				end
+				if controller:GetValue() ~= display then
 					if controller:IsOpen() then
 						controller:Close(true)
 					end
-
-					controller:SetValue(newValue, true)
-					if sample then
-						sample.Material = newValue
-					end
+					controller:SetValue(display, true)
+				end
+				if sample and not mixed and typeof(newValue) == "EnumItem" then
+					sample.Material = newValue
 				end
 			end,
 		}
@@ -1561,7 +1837,15 @@ registerAdapter("Instance", {
 
 	render = function(row, object, property)
 		objectPreview.track(row, function()
-			return propertyValue(object, property.name)
+			local value = propertyValue(object, property.name)
+			if type(object) == "table" and object.__inspectorTargets then
+				for _, target in ipairs(object.__inspectorTargets) do
+					if propertyValue(target, property.name) ~= value then
+						return nil
+					end
+				end
+			end
+			return value
 		end)
 
 		if readonlyProperties[property.name] then
@@ -1570,7 +1854,7 @@ registerAdapter("Instance", {
 
 		local picking = false
 
-		local field = valueField(row, instanceName(property.value), {
+		local field = valueField(row, property.mixed and "" or instanceName(property.value), {
 			size = UDim2.new(0.55, -12 - 46, 0, 18),
 			textEditable = false,
 		})
@@ -1578,7 +1862,7 @@ registerAdapter("Instance", {
 		local function restore()
 			picking = false
 			if UI.isAlive(field) then
-				field.Text = instanceName(propertyValue(object, property.name))
+				field.Text = property.mixed and "" or instanceName(propertyValue(object, property.name))
 			end
 		end
 
@@ -1592,7 +1876,12 @@ registerAdapter("Instance", {
 			picker.pick({
 				owner = field,
 				filter = filter and function(instance)
-					return filter(instance, object)
+					for _, target in ipairs(object.__inspectorTargets or { object }) do
+						if not filter(instance, target) then
+							return false
+						end
+					end
+					return true
 				end,
 				hint = "Select " .. property.name,
 				onPicked = function(instance)
@@ -1628,9 +1917,9 @@ registerAdapter("Instance", {
 		})
 
 		return {
-			refresh = function(newValue)
+			refresh = function(newValue, current)
 				if not picking and UI.isAlive(field) then
-					field.Text = instanceName(newValue)
+					field.Text = current and current.mixed and "" or instanceName(newValue)
 				end
 			end,
 		}
@@ -1842,7 +2131,13 @@ registerAdapter("Color3", {
 	render = function(row, object, property)
 		local value = property.value
 
-		local swatch = UI.frame(row, UDim2.new(0.45, -21, 0, 3), UDim2.fromOffset(16, 16), value, tokens.radius.xs)
+		local swatch = UI.frame(
+			row,
+			UDim2.new(0.45, -21, 0, 3),
+			UDim2.fromOffset(16, 16),
+			property.mixed and tokens.color.input or value,
+			tokens.radius.xs
+		)
 
 		UI.stroke(swatch, tokens.color.borderStrong, 1, 0)
 
@@ -1853,21 +2148,25 @@ registerAdapter("Color3", {
 			)
 
 			return {
-				refresh = function(newValue)
+				refresh = function(newValue, current)
+					local mixed = current and current.mixed
 					if not field:IsFocused() then
-						field.Text = string.format(
-							"%d, %d, %d",
-							rgbChannel(newValue.R),
-							rgbChannel(newValue.G),
-							rgbChannel(newValue.B)
-						)
+						if mixed then
+							field.Text = ""
+						else
+							field.Text = string.format(
+								"%d, %d, %d",
+								rgbChannel(newValue.R),
+								rgbChannel(newValue.G),
+								rgbChannel(newValue.B)
+							)
+						end
 					end
-
-					swatch.BackgroundColor3 = newValue
+					swatch.BackgroundColor3 = mixed and tokens.color.input or newValue
 				end,
 			}
 		end
-		local currentColor = value
+		local currentColor = property.mixed and tokens.color.input or value
 		local swatchInput = UI.create("TextButton", {
 			Name = "OpenColorPicker",
 			Text = "",
@@ -1887,11 +2186,11 @@ registerAdapter("Color3", {
 			end)
 		end)
 
-		local rField = componentField(row, "R", rgbChannel(value.R), 1, 3)
+		local rField = componentField(row, "R", not property.mixed and rgbChannel(value.R) or nil, 1, 3)
 
-		local gField = componentField(row, "G", rgbChannel(value.G), 2, 3)
+		local gField = componentField(row, "G", not property.mixed and rgbChannel(value.G) or nil, 2, 3)
 
-		local bField = componentField(row, "B", rgbChannel(value.B), 3, 3)
+		local bField = componentField(row, "B", not property.mixed and rgbChannel(value.B) or nil, 3, 3)
 
 		watchComponentFields(
 			{
@@ -1925,18 +2224,20 @@ registerAdapter("Color3", {
 		end).refresh
 
 		return {
-			refresh = function(newValue)
-				swatch.BackgroundColor3 = newValue
-				currentColor = newValue
+			refresh = function(newValue, current)
+				local mixed = current and current.mixed
+				local display = mixed and tokens.color.input or newValue
+				swatch.BackgroundColor3 = display
+				currentColor = display
 				if
 					inspectorColorPopup
 					and inspectorColorPopup.anchor == swatch
-					and inspectorColorPopup.controller:GetColor() ~= newValue
+					and inspectorColorPopup.controller:GetColor() ~= display
 				then
-					inspectorColorPopup.controller:SetColor(newValue, true)
+					inspectorColorPopup.controller:SetColor(display, true)
 				end
 
-				refreshFields(newValue)
+				refreshFields(newValue, current)
 			end,
 		}
 	end,
@@ -2330,9 +2631,7 @@ local function createPropertyRow(bubble, object, property, index)
 
 	if property.attribute then
 		UI.button(row, "X", UDim2.new(0.45, -22, 0, 3), UDim2.fromOffset(16, 16), function()
-			pcall(function()
-				object:SetAttribute(property.label, nil)
-			end)
+			setProperty(object, property.name, nil)
 		end, smallButtonOptions())
 	end
 
@@ -2377,6 +2676,19 @@ local function createPropertyRow(bubble, object, property, index)
 
 	if controller then
 		renderedControllers[property.name] = controller
+		if controller.refresh then
+			pcall(controller.refresh, property.value, property)
+		end
+		local inputs = {}
+		for _, descendant in ipairs(row:GetDescendants()) do
+			if descendant:IsA("TextBox") then
+				table.insert(inputs, { field = descendant, placeholder = descendant.PlaceholderText })
+				if property.mixed then
+					descendant.PlaceholderText = "Mixed"
+				end
+			end
+		end
+		controller.mixedInputs = inputs
 	end
 end
 
@@ -2646,13 +2958,23 @@ local function refreshValueControllers(visible)
 	for _, property in ipairs(visible) do
 		local controller = renderedControllers[property.name]
 
-		if controller and controller.refresh then
-			pcall(controller.refresh, property.value, property)
+		if controller then
+			if controller.refresh then
+				pcall(controller.refresh, property.value, property)
+			end
+			if controller.mixedInputs then
+				for _, input in ipairs(controller.mixedInputs) do
+					if UI.isAlive(input.field) then
+						input.field.PlaceholderText = property.mixed and "Mixed" or input.placeholder
+					end
+				end
+			end
 		end
 	end
 end
 
 local lastRuntimeRole
+local lastSelectedCount
 renderer.Pool.new("2d", function()
 	local dragging = docker.Update(panel, "Inspector")
 
@@ -2684,9 +3006,19 @@ renderer.Pool.new("2d", function()
 
 	signatureClock = 0
 
-	local object = selectedObject()
-
-	local visible, structure = buildStructure(object, getSearchQuery())
+	local selected = selectedObjects()
+	if lastSelectedCount ~= #selected then
+		lastSelectedCount = #selected
+		searchBox.PlaceholderText = #selected > 1 and ("Search properties (" .. #selected .. " selected)")
+			or "Search Properties..."
+	end
+	local object, visible, structure
+	if not PlaytestTree.role and #selected > 1 then
+		object, visible, structure = buildMergedStructure(selected, getSearchQuery())
+	else
+		object = selected[1]
+		visible, structure = buildStructure(object, getSearchQuery())
+	end
 
 	if structure ~= lastStructure then
 		lastStructure = structure

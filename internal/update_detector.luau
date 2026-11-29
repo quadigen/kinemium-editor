@@ -14,7 +14,6 @@ local function ShowEngineUpdatePrompt(report)
 	local latest = report.latest
 	local staged = report.staged
 
-	local progressLabel
 	local progressConnection
 	local progressPanel
 	local progressTitle
@@ -42,9 +41,10 @@ local function ShowEngineUpdatePrompt(report)
 		name = "EngineUpdate",
 
 		title = "Kinemium Update Available",
-		description = string.format("%s is ready to install.", latest.version),
+		description = "A newer build is ready to install.",
 
-		size = UDim2.fromOffset(520, 410),
+		size = UDim2.fromOffset(640, 640),
+		clipContent = true,
 
 		modal = true,
 		dim = true,
@@ -65,6 +65,9 @@ local function ShowEngineUpdatePrompt(report)
 		shadow = true,
 
 		buttonAlignment = "right",
+		buttonLayout = "horizontal",
+		buttonHeight = 36,
+		footerHeight = 62,
 
 		buttons = {
 			{
@@ -91,7 +94,6 @@ local function ShowEngineUpdatePrompt(report)
 					installing = true
 					controller:SetBusy(true, "install", "Installing...")
 					if progressPanel then
-						progressPanel.Visible = true
 						progressTitle.Text = "Checking for updates"
 						progressDetail.Text = "Preparing download..."
 						progressBar:SetValue(0, true)
@@ -167,27 +169,6 @@ local function ShowEngineUpdatePrompt(report)
 							return
 						end
 
-						if progressLabel then
-							if status == "downloading" then
-								local percent = typeof(progress.percent) == "number"
-									and math.floor(progress.percent + 0.5)
-
-								if percent then
-									progressLabel.Text = string.format(
-										"Downloading update: %d%% (%s of %s)",
-										percent,
-										formatBytes(progress.downloaded),
-										formatBytes(progress.total)
-									)
-								else
-									progressLabel.Text = "Downloading update: " .. formatBytes(progress.downloaded)
-								end
-							elseif status == "extracting" then
-								progressLabel.Text = "Installing update files..."
-							elseif status == "fetching" then
-								progressLabel.Text = "Checking for updates..."
-							end
-						end
 					end)
 					return false
 				end,
@@ -195,167 +176,143 @@ local function ShowEngineUpdatePrompt(report)
 		},
 
 		build = function(content, controller)
-			local y = 0
+			local leftWidth = UDim2.new(0.5, -20, 0, 21)
+			local rightStart = UDim2.new(0.5, 6, 0, 0)
+			local currentCommit = tostring(current.git or "Unknown")
+			local releaseCommit = tostring(latest.commit or (latest.notes or ""):match("commit %`([0-9a-f]+)%`") or "Unknown")
+			local notesText = tostring(latest.notes or "")
+			if notesText == "" then
+				notesText = "No release notes were provided for this update."
+			end
 
-			local versionPanel =
-				UI.frame(content, UDim2.fromOffset(0, y), UDim2.new(1, 0, 0, 76), UI.tokens.color.panel, 6)
-
-			local installedTitle = UI.label(
-				versionPanel,
-				"Installed",
-				UDim2.fromOffset(14, 10),
-				UDim2.new(0.5, -20, 0, 18),
-				11,
-				UI.tokens.color.subtext
+			local versionPanel = UI.frame(
+				content, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 94),
+				UI.tokens.color.panel, 9
 			)
-
-			installedTitle.TextXAlignment = Enum.TextXAlignment.Left
-
+			local installedTitle = UI.label(
+				versionPanel, "INSTALLED VERSION",
+				UDim2.fromOffset(15, 11), leftWidth, 11, UI.tokens.color.subtext
+			)
 			local installedVersion = UI.label(
-				versionPanel,
-				current.display or "Unknown",
-				UDim2.fromOffset(14, 32),
-				UDim2.new(0.5, -20, 0, 24),
-				15,
+				versionPanel, tostring(current.display or "Unknown"),
+				UDim2.fromOffset(15, 34), UDim2.new(0.5, -26, 0, 44), 16,
 				UI.tokens.color.text
 			)
-
-			installedVersion.TextXAlignment = Enum.TextXAlignment.Left
-
 			local latestTitle = UI.label(
-				versionPanel,
-				"Available",
-				UDim2.new(0.5, 8, 0, 10),
-				UDim2.new(0.5, -22, 0, 18),
-				11,
-				UI.tokens.color.subtext
+				versionPanel, "AVAILABLE VERSION",
+				UDim2.new(0.5, 12, 0, 11), leftWidth, 11, UI.tokens.color.subtext
 			)
-
-			latestTitle.TextXAlignment = Enum.TextXAlignment.Left
-
 			local latestVersion = UI.label(
-				versionPanel,
-				latest.version,
-				UDim2.new(0.5, 8, 0, 32),
-				UDim2.new(0.5, -22, 0, 24),
-				15,
+				versionPanel, tostring(latest.version or latest.tag or "Unknown"),
+				UDim2.new(0.5, 12, 0, 34), UDim2.new(0.5, -26, 0, 44), 16,
 				UI.tokens.color.accent
 			)
+			for _, label in ipairs({installedTitle, installedVersion, latestTitle, latestVersion}) do
+				label.TextXAlignment = Enum.TextXAlignment.Left
+			end
+			installedVersion.TextWrapped = true
+			latestVersion.TextWrapped = true
 
-			latestVersion.TextXAlignment = Enum.TextXAlignment.Left
-
-			y += 90
-
-			local info = UI.label(
-				content,
-				string.format(
-					"%s    %s%s",
-					formatBytes(latest.asset_size),
-					staged and staged.ready and "Ready to install" or "Update staged",
-					latest.published and ("    " .. latest.published) or ""
-				),
-				UDim2.fromOffset(0, y),
-				UDim2.new(1, 0, 0, 20),
-				11,
+			local published = tostring(latest.published or "")
+			published = published:gsub("T", " "):gsub("Z$", " UTC")
+			local releaseInfo = UI.label(
+				content, formatBytes(latest.asset_size) .. "   •   " ..
+					(staged and staged.ready and "Already downloaded" or "Ready to download") ..
+					(published ~= "" and "   •   " .. published or ""),
+				UDim2.fromOffset(2, 106), UDim2.new(1, -4, 0, 26), 12,
 				UI.tokens.color.subtext
 			)
+			releaseInfo.TextXAlignment = Enum.TextXAlignment.Left
+			releaseInfo.TextWrapped = true
 
-			info.TextXAlignment = Enum.TextXAlignment.Left
-
-			y += 32
+			local commitPanel = UI.frame(
+				content, UDim2.fromOffset(0, 141), UDim2.new(1, 0, 0, 61),
+				UI.tokens.color.panel, 9
+			)
+			local installedCommitTitle = UI.label(
+				commitPanel, "INSTALLED COMMIT",
+				UDim2.fromOffset(14, 8), leftWidth, 10, UI.tokens.color.subtext
+			)
+			local installedCommit = UI.label(
+				commitPanel, currentCommit:sub(1, 16),
+				UDim2.fromOffset(14, 29), leftWidth, 13, UI.tokens.color.text
+			)
+			local releasedCommitTitle = UI.label(
+				commitPanel, "RELEASE COMMIT",
+				UDim2.new(0.5, 12, 0, 8), leftWidth, 10, UI.tokens.color.subtext
+			)
+			local releasedCommit = UI.label(
+				commitPanel, releaseCommit:sub(1, 16),
+				UDim2.new(0.5, 12, 0, 29), leftWidth, 13, UI.tokens.color.accent
+			)
+			for _, label in ipairs({installedCommitTitle, installedCommit, releasedCommitTitle, releasedCommit}) do
+				label.TextXAlignment = Enum.TextXAlignment.Left
+			end
 
 			local notesTitle = UI.label(
-				content,
-				"What's new",
-				UDim2.fromOffset(0, y),
-				UDim2.new(1, 0, 0, 20),
-				13,
-				UI.tokens.color.text
+				content, "Release details",
+				UDim2.fromOffset(1, 214), UDim2.new(1, -2, 0, 22),
+				14, UI.tokens.color.text
 			)
-
 			notesTitle.TextXAlignment = Enum.TextXAlignment.Left
 
-			y += 26
-
-			local notesPanel =
-				UI.frame(content, UDim2.fromOffset(0, y), UDim2.new(1, 0, 0, 145), UI.tokens.color.panel, 6)
-
-			local notes = UI.label(
-				notesPanel,
-				latest.notes or "No release notes were provided for this update.",
-				UDim2.fromOffset(12, 10),
-				UDim2.new(1, -24, 1, -20),
-				12,
-				UI.tokens.color.subtext
+			local notesPanel = UI.frame(
+				content, UDim2.fromOffset(0, 241), UDim2.new(1, 0, 0, 137),
+				UI.tokens.color.panel, 9
 			)
-
+			local releaseNotesScroll = UI.create("ScrollingFrame", {
+				Name = "ReleaseNotesScroll",
+				Position = UDim2.fromOffset(12, 9),
+				Size = UDim2.new(1, -24, 1, -18),
+				CanvasPosition = Vector2.new(0, 0),
+				CanvasSize = UDim2.fromOffset(0, 0),
+				ScrollBarThickness = 4,
+				ScrollingEnabled = true,
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+			}, notesPanel)
+			local lineCount = 0
+			for line in (notesText .. "\n"):gmatch("(.-)\n") do
+				lineCount += math.max(1, math.ceil(#line / 68))
+			end
+			local notesHeight = math.max(120, lineCount * 17 + 12)
+			releaseNotesScroll.CanvasSize = UDim2.new(0, 0, 0, notesHeight)
+			local notes = UI.label(
+				releaseNotesScroll, notesText,
+				UDim2.fromOffset(2, 1), UDim2.new(1, -14, 0, notesHeight),
+				12, UI.tokens.color.subtext
+			)
 			notes.TextXAlignment = Enum.TextXAlignment.Left
 			notes.TextYAlignment = Enum.TextYAlignment.Top
 			notes.TextWrapped = true
 
 			progressPanel = UI.frame(
-				notesPanel,
-				UDim2.fromOffset(0, 0),
-				UDim2.fromScale(1, 1),
-				UI.tokens.color.panel,
-				6
+				content, UDim2.fromOffset(0, 391), UDim2.new(1, 0, 0, 99),
+				UI.tokens.color.panel, 9
 			)
-			progressPanel.Visible = false
 			progressTitle = UI.label(
-				progressPanel,
-				"Downloading update",
-				UDim2.fromOffset(16, 26),
-				UDim2.new(1, -32, 0, 24),
-				16,
-				UI.tokens.color.text
+				progressPanel, "Ready to install",
+				UDim2.fromOffset(15, 11), UDim2.new(1, -30, 0, 23),
+				15, UI.tokens.color.text
 			)
 			progressTitle.TextXAlignment = Enum.TextXAlignment.Center
 			local _, bar = UI.progressBar(
-				progressPanel,
-				UDim2.new(0, 16, 0.5, -6),
-				UDim2.new(1, -32, 0, 12),
-				0,
-				{ animate = true }
+				progressPanel, UDim2.fromOffset(15, 43),
+				UDim2.new(1, -30, 0, 9), 0, {animate = true}
 			)
 			progressBar = bar
 			progressDetail = UI.label(
-				progressPanel,
-				"Preparing download...",
-				UDim2.fromOffset(16, 100),
-				UDim2.new(1, -32, 0, 20),
-				12,
-				UI.tokens.color.subtext
+				progressPanel, "The editor stays open until the update is verified.",
+				UDim2.fromOffset(15, 58), UDim2.new(1, -30, 0, 32),
+				12, UI.tokens.color.subtext
 			)
+			progressDetail.TextWrapped = true
 			progressDetail.TextXAlignment = Enum.TextXAlignment.Center
-
-			y += 157
-
-			local restartNotice = UI.label(
-				content,
-				"Kinemium stays open while downloading, then restarts when ready.",
-				UDim2.fromOffset(0, y),
-				UDim2.new(1, 0, 0, 20),
-				11,
-				UI.tokens.color.subtext
-			)
-
-			restartNotice.TextXAlignment = Enum.TextXAlignment.Left
-
-			y += 20
-
-			local progress =
-				UI.label(content, "", UDim2.fromOffset(0, y), UDim2.new(1, 0, 0, 20), 12, UI.tokens.color.accent)
-
-			progress.TextXAlignment = Enum.TextXAlignment.Left
-			progressLabel = progress
+			progressDetail.TextYAlignment = Enum.TextYAlignment.Center
 		end,
 
-		onResult = function(id, value)
-			print("Update prompt result:", id, value)
-		end,
 
 		onClose = function(reason, result)
-			print("Update prompt closed:", reason, result)
 
 			if progressConnection then
 				progressConnection:Disconnect()
