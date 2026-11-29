@@ -13,7 +13,8 @@ local TOP, BOTTOM = 33, 73
 local MIN_ZOOM, MAX_ZOOM = 0.5, 1.6
 local POINTER, LEFT = Enum.UserInputType, Enum.UserInputType.MouseButton1
 local portColors = { Color = "success", Number = "accent", Texture = "warning" }
-local instructions = "Connect matching sockets. Middle drag pans. Scroll to zoom."
+local socketImage = "builtin://icons/ArrowRight.svg"
+local instructions = "Drag the grid to pan. Space-drag or middle-drag over nodes. Scroll to zoom."
 
 local function offset(x, y)
 	return UDim2.fromOffset(math.round(x), math.round(y))
@@ -61,11 +62,18 @@ local function new(parent, graph, isVisible, onChange)
 	local views, wires = {}, {}
 	local vertical, horizontal = {}, {}
 	local selected, drag, pending, pointerStart
+	local panMode = false
+	local colorPrompt
+	local syncInspector
 	local ghost = newPath(wireLayer)
 	ghost.Visible = false
 
 	local function setStatus(message)
 		status.Text = message or instructions
+	end
+
+	local function wantsPan()
+		return panMode or (UserInputService:IsKeyDown(Enum.KeyCode.Space) and not UserInputService:GetFocusedTextBox())
 	end
 
 	local function layoutGrid(lines, origin, axisSize, crossSize, isVertical)
@@ -179,23 +187,84 @@ local function new(parent, graph, isVisible, onChange)
 				local node = view.node
 				local value = graph:GetValueText(node)
 				if node.kind == "Texture" then
-					view.value.Text = if value == "" then "No image" else value:match("[^/\\]+$") or value
+					view.value.Text = if value == "" then "Choose image…" else value:match("[^/\\]+$") or value
 					view.thumbnail.Image = value
 					view.thumbnail.Visible = value ~= ""
 				else
 					view.value.Text = value
 					if view.swatch then
-						local hex = value:sub(2)
-						view.swatch.BackgroundColor3 = Color3.fromRGB(tonumber(hex:sub(1, 2), 16),
-							tonumber(hex:sub(3, 4), 16), tonumber(hex:sub(5, 6), 16))
+						view.swatch.BackgroundColor3 = graph:GetValue(node)
 					end
 				end
 			end
 		end
 	end
 
+	local function nodeChanged(node)
+		refreshValues()
+		if selected == node.id and syncInspector then syncInspector() end
+		onChange()
+		setStatus()
+	end
+
+	local function commitValue(node, text)
+		if graph.nodes[node.id] ~= node then return end
+		if text == graph:GetValueText(node) then return end
+		if graph:SetValue(node, text) then
+			nodeChanged(node)
+		else
+			if selected == node.id and syncInspector then syncInspector() end
+			setStatus("Enter a finite number.")
+		end
+	end
+
+	local function pickTexture(node)
+		local currentGraph = graph
+		local ok, path = pcall(function() return DialogService:PickFile() end)
+		if graph ~= currentGraph or graph.nodes[node.id] ~= node then return end
+		if not ok then
+			setStatus(tostring(path))
+		elseif path and path ~= "" then
+			commitValue(node, path)
+		end
+	end
+
+	local function pickColor(node)
+		if colorPrompt then return end
+		local initial = graph:GetValue(node)
+		local chosen = initial
+		local _, _, controller = UI.prompt({
+			title = "Choose Color",
+			width = 294,
+			contentHeight = 286,
+			buttonLayout = "horizontal",
+			destroyOnClose = true,
+			buttons = {
+				{ id = "cancel", text = "Cancel", role = "secondary" },
+				{ id = "apply", text = "Apply", role = "primary", callback = function()
+					if graph.nodes[node.id] == node and chosen ~= initial then
+						graph:SetColor(node, chosen)
+						nodeChanged(node)
+					end
+				end },
+			},
+			build = function(content)
+				local picker = UI.colorPicker(content, UDim2.new(0.5, -113, 0, 0), UDim2.fromOffset(226, 286), initial,
+					function(color) chosen = color end)
+				picker.Visible, picker.Active, picker.InputSink = true, true, true
+				picker.ZIndex = content.ZIndex + 1
+				for _, child in ipairs(picker:GetDescendants()) do
+					if child:IsA("GuiObject") then child.ZIndex = picker.ZIndex + 1 end
+				end
+			end,
+			onClose = function() colorPrompt = nil end,
+		})
+		colorPrompt = controller
+	end
+
 	local removeButton
 	local function refreshInspector()
+		syncInspector = nil
 		UI.clear(inspector)
 		removeButton.Visible = selected ~= nil and selected ~= "output"
 		local node = selected and graph.nodes[selected]
@@ -206,48 +275,38 @@ local function new(parent, graph, isVisible, onChange)
 		local value = node.kind and graph:GetValueText(node)
 		if value == nil then
 			local spec = graph:GetSpec(node)
-			local description = if not spec then "Unlinked inputs use the Surface and Textures settings."
-				elseif spec.id == "Mix" then "Unlinked defaults are white, black and a factor of 0.5."
-				else "Unlinked inputs default to 1."
-			local label = UI.label(inspector, description, UDim2.fromOffset(7, 24), UDim2.new(1, -14, 0, 24),
+			local description = if spec then spec.description else "Unlinked inputs use the Surface and Textures settings."
+			local label = UI.label(inspector, description, UDim2.fromOffset(7, 23), UDim2.new(1, -14, 0, 28),
 				textSize.caption, colors.subtext)
-			label.TextTruncate = Enum.TextTruncate.AtEnd
+			label.TextWrapped = true
 			return
 		end
 
 		local browseWidth = if node.kind == "Texture" then 65 else 0
 		local resetWidth = if node.baseKey then 94 else 0
-		local field = UI.input(inspector, if node.kind == "Texture" then "Image path or content URI" else node.kind,
-			UDim2.fromOffset(7, 24), UDim2.new(1, -14 - browseWidth - resetWidth, 0, 24), { text = value })
-		local function commit(text)
-			if graph.nodes[node.id] ~= node then return end
-			if text == graph:GetValueText(node) then return end
-			if graph:SetValue(node, text) then
-				onChange()
-				setStatus()
-				refreshValues()
-			else
-				setStatus(if node.kind == "Color" then "Enter a six-digit hex color." else "Enter a finite number.")
-			end
-			if UI.isAlive(field) then field.Text = graph:GetValueText(node) end
+		local position = UDim2.fromOffset(7, 24)
+		local size = UDim2.new(1, -14 - browseWidth - resetWidth, 0, 24)
+		if node.kind == "Color" then
+			local button, label = UI.button(inspector, "Choose color  " .. value, position, size, function() pickColor(node) end)
+			button.Name = "ChooseColor"
+			syncInspector = function() label.Text = "Choose color  " .. graph:GetValueText(node) end
+		else
+			local field = UI.input(inspector, if node.kind == "Texture" then "Image path or content URI" else node.kind,
+				position, size, { text = value })
+			syncInspector = function() field.Text = graph:GetValueText(node) end
+			field.FocusLost:Connect(function()
+				if UI.isAlive(field) then commitValue(node, field.Text) end
+			end)
 		end
-		field.FocusLost:Connect(function()
-			if UI.isAlive(field) then commit(field.Text) end
-		end)
 		if browseWidth > 0 then
 			UI.button(inspector, "Browse", UDim2.new(1, -7 - browseWidth - resetWidth, 0, 24),
-				UDim2.fromOffset(browseWidth - 5, 24), function()
-					local path = DialogService:PickFile()
-					if path and path ~= "" then commit(path) end
-				end)
+				UDim2.fromOffset(browseWidth - 5, 24), function() pickTexture(node) end)
 		end
 		if resetWidth > 0 then
 			UI.button(inspector, "Use property", UDim2.new(1, -7 - resetWidth, 0, 24),
 				UDim2.fromOffset(resetWidth - 5, 24), function()
 					node.value = nil
-					field.Text = graph:GetValueText(node)
-					refreshValues()
-					onChange()
+					nodeChanged(node)
 					setStatus("The node now follows the material property.")
 				end)
 		end
@@ -304,29 +363,38 @@ local function new(parent, graph, isVisible, onChange)
 		part(label, 7, 0, WIDTH - 16, TITLE - 2, 5, textSize.small)
 		view.header = record
 		button.InputBegan:Connect(function(input)
-			if input.UserInputType ~= LEFT then return end
+			if input.UserInputType ~= LEFT or wantsPan() then return end
 			clearPending()
 			selectNode(node.id)
-			drag = { node = node, mouse = UserInputService:GetMouseLocation(), origin = Vector2.new(node.x, node.y), button = LEFT }
+			drag = {
+				node = node, mouse = Vector2.new(input.Position.X, input.Position.Y),
+				origin = Vector2.new(node.x, node.y), button = LEFT,
+			}
 		end)
 
-		local function socket(x, y, kind)
-			local dot = UI.button(card, "", nil, nil, nil, {
-				color = colors[portColors[kind]], hoverColor = colors.text,
-				borderColor = colors.panel, radius = 6, paddingX = 0,
+		local function socket(x, y, kind, label, direction)
+			local button = UI.button(card, "", nil, nil, nil, {
+				bgTransparency = 1, hoveringEnabled = false, border = false, radius = 0, paddingX = 0,
 			})
-			part(dot, x - 6, y - 6, 12, 12, 6)
-			return dot
+			button.Name = direction .. "Port_" .. label
+			part(button, x - 8, y - 8, 16, 16, 6)
+			local image = part(UI.image(button, socketImage), 1, 1, 14, 14, 7)
+			image.Name = "PortTexture"
+			image.ImageColor3 = colors[portColors[kind]]
+			image.Active, image.InputSink = false, false
+			UI.bindTheme(image, "ImageColor3", "color." .. portColors[kind])
+			UI.tooltip(button, label .. " · " .. kind .. " " .. direction:lower(), { placement = "above" })
+			return button
 		end
 
 		for index, input in ipairs(inputs) do
 			local y = TITLE + (index - 0.5) * ROW
-			local dot = socket(0, y, input.kind)
+			local dot = socket(0, y, input.kind, input.label, "Input")
 			view.inputs[input.key] = { gui = dot, y = y, spec = input }
 			part(UI.label(card, input.label, nil, nil, textSize.caption, colors.subtext),
 				13, y - ROW / 2, WIDTH - 30, ROW, 5, textSize.caption)
 			dot.InputBegan:Connect(function(event)
-				if event.UserInputType == LEFT and pending then
+				if event.UserInputType == LEFT and pending and not wantsPan() then
 					connect(node.id, input.key)
 					pointerStart = nil
 				elseif event.UserInputType == POINTER.MouseButton2 and graph.links[node.id][input.key] then
@@ -340,28 +408,40 @@ local function new(parent, graph, isVisible, onChange)
 
 		if spec then
 			local y = TITLE + ROW / 2
-			local dot = socket(WIDTH, y, spec.output)
+			local dot = socket(WIDTH, y, spec.output, spec.output, "Output")
 			view.output = { y = y }
 			dot.InputBegan:Connect(function(input)
-				if input.UserInputType ~= LEFT then return end
+				if input.UserInputType ~= LEFT or wantsPan() then return end
 				selectNode(node.id)
 				pending = node.id
-				pointerStart = UserInputService:GetMouseLocation()
+				pointerStart = Vector2.new(input.Position.X, input.Position.Y)
 				setStatus("Connect " .. graph:GetTitle(node) .. " to a " .. spec.output:lower() .. " input.")
 				layoutGhost()
 			end)
 			if spec.initial then
-				local x = 8
-				if node.kind == "Texture" then
-					view.thumbnail = part(UI.image(card, "", nil, nil), 8, 31, 31, 25, 5)
-					view.thumbnail.ScaleType = Enum.ScaleType.Fit
-					x = 44
-				elseif node.kind == "Color" then
-					view.swatch = part(UI.frame(card, nil, nil, colors.input, UI.tokens.radius.xs), 8, 33, 23, 20, 5)
-					x = 37
+				local valueParent = card
+				if node.kind == "Texture" or node.kind == "Color" then
+					local edit = UI.button(card, "", nil, nil, function()
+						if wantsPan() or (drag and not drag.node) then return end
+						selectNode(node.id)
+						if node.kind == "Texture" then pickTexture(node) else pickColor(node) end
+					end, { color = colors.surface, border = false, radius = UI.tokens.radius.xs })
+					edit.Name = if node.kind == "Texture" then "PickTexture" else "PickColor"
+					valueParent = part(edit, 5, 29, WIDTH - 15, 29, 4)
+					UI.tooltip(edit, if node.kind == "Texture" then "Choose an image file" else "Choose a color",
+						{ placement = "below" })
 				end
-				view.value = part(UI.label(card, "", nil, nil, textSize.caption, colors.subtext),
-					x, 30, WIDTH - x - 16, 28, 5, textSize.caption)
+				local x, valueY = 8, 30
+				if node.kind == "Texture" then
+					view.thumbnail = part(UI.image(valueParent, "", nil, nil), 3, 2, 31, 25, 5)
+					view.thumbnail.ScaleType = Enum.ScaleType.Fit
+					x, valueY = 39, 0
+				elseif node.kind == "Color" then
+					view.swatch = part(UI.frame(valueParent, nil, nil, colors.input, UI.tokens.radius.xs), 3, 4, 23, 20, 5)
+					x, valueY = 32, 0
+				end
+				view.value = part(UI.label(valueParent, "", nil, nil, textSize.caption, colors.subtext),
+					x, valueY, WIDTH - x - 21, 28, 5, textSize.caption)
 				view.value.TextTruncate = Enum.TextTruncate.AtEnd
 			end
 		end
@@ -385,7 +465,7 @@ local function new(parent, graph, isVisible, onChange)
 	for _, kind in ipairs(Graph.Kinds) do table.insert(items, { value = kind.id, label = kind.title }) end
 	local _, _, addMenu = UI.dropdown(parent, "Add node", UDim2.fromOffset(0, 0), UDim2.fromOffset(105, 25),
 		"builtin://global-icons/chevron-down.svg", {
-			items = items, keepLabel = true, showSearch = false, onChanged = function(kind)
+			items = items, keepLabel = true, showSearch = true, menuWidth = 185, onChanged = function(kind)
 				local point = (canvas.AbsoluteSize * 0.5 - pan) / zoom
 				local x, y = point.X - WIDTH * 0.5, point.Y - 32
 				-- Stagger repeated adds at the same view center so each header stays reachable.
@@ -402,7 +482,16 @@ local function new(parent, graph, isVisible, onChange)
 			end,
 		})
 	UI.button(parent, "Frame all", UDim2.fromOffset(110, 0), UDim2.fromOffset(73, 25), fit)
-	removeButton = UI.button(parent, "Delete node", UDim2.fromOffset(188, 0), UDim2.fromOffset(97, 25), function()
+	local panRecord
+	local _, _, panButtonRecord = UI.button(parent, "Pan", UDim2.fromOffset(188, 0), UDim2.fromOffset(51, 25), function()
+		panMode = not panMode
+		clearPending()
+		UI.setButtonState(panRecord, panMode and "selected" or nil)
+		setStatus(if panMode then "Pan mode. Drag anywhere on the graph." else nil)
+	end)
+	panRecord = panButtonRecord
+	UI.tooltip(panRecord.gui, "Toggle pan mode", { placement = "below" })
+	removeButton = UI.button(parent, "Delete node", UDim2.fromOffset(244, 0), UDim2.fromOffset(97, 25), function()
 		local target = selected and graph.nodes[selected]
 		local current = graph
 		if not target or target.id == "output" then return end
@@ -436,27 +525,26 @@ local function new(parent, graph, isVisible, onChange)
 			layout()
 		end
 	end))
+	local function startPan(mouse, button, deselectOnClick)
+		clearPending()
+		drag = { mouse = mouse, origin = pan, button = button, deselectOnClick = deselectOnClick }
+	end
+
 	table.insert(connections, UserInputService.InputBegan:Connect(function(input)
-		if not isVisible() or addMenu:IsOpen() then return end
+		if not isVisible() or addMenu:IsOpen() or colorPrompt then return end
 		if input.KeyCode == Enum.KeyCode.Escape and pending then
 			clearPending()
 			setStatus()
 		end
 		local mouse = UserInputService:GetMouseLocation()
-		if input.UserInputType == POINTER.MouseButton3 and UI.pointInside(canvas, mouse) then
-			clearPending()
-			drag = { mouse = mouse, origin = pan, button = POINTER.MouseButton3 }
+		local button = input.UserInputType
+		if (button == POINTER.MouseButton3 or (button == LEFT and wantsPan())) and UI.pointInside(canvas, mouse) then
+			startPan(mouse, button, false)
 		end
 	end))
 	canvas.InputBegan:Connect(function(input)
-		if input.UserInputType ~= LEFT then return end
-		local mouse = UserInputService:GetMouseLocation()
-		for _, view in pairs(views) do
-			if UI.pointInside(view.card, mouse) then return end
-		end
-		clearPending()
-		selectNode(nil)
-		setStatus()
+		if input.UserInputType ~= LEFT or wantsPan() or colorPrompt then return end
+		startPan(Vector2.new(input.Position.X, input.Position.Y), LEFT, true)
 	end)
 
 	table.insert(connections, UserInputService.InputChanged:Connect(function(input)
@@ -481,7 +569,7 @@ local function new(parent, graph, isVisible, onChange)
 			elseif pending then
 				layoutGhost()
 			end
-		elseif input.UserInputType == POINTER.MouseWheel and not drag and not addMenu:IsOpen()
+		elseif input.UserInputType == POINTER.MouseWheel and not drag and not addMenu:IsOpen() and not colorPrompt
 			and UI.pointInside(canvas, mouse) then
 			local point = mouse - canvas.AbsolutePosition
 			local nextZoom = math.clamp(zoom * 1.14 ^ input.Position.Z, MIN_ZOOM, MAX_ZOOM)
@@ -492,7 +580,14 @@ local function new(parent, graph, isVisible, onChange)
 	end))
 
 	table.insert(connections, UserInputService.InputEnded:Connect(function(input)
-		if drag and input.UserInputType == drag.button then drag = nil end
+		if drag and input.UserInputType == drag.button then
+			local mouse = UserInputService:GetMouseLocation()
+			if drag.deselectOnClick and (mouse - drag.mouse).Magnitude < 4 then
+				selectNode(nil)
+				setStatus()
+			end
+			drag = nil
+		end
 		if input.UserInputType ~= LEFT or not pending or not pointerStart then return end
 		local mouse = UserInputService:GetMouseLocation()
 		local start = pointerStart
@@ -508,12 +603,14 @@ local function new(parent, graph, isVisible, onChange)
 	end))
 
 	parent.Destroying:Connect(function()
+		if colorPrompt then colorPrompt:Close("graph closed") end
 		for _, connection in ipairs(connections) do connection:Disconnect() end
 	end)
 
 	rebuild()
 	return {
 		SetGraph = function(nextGraph)
+			if colorPrompt then colorPrompt:Close("graph changed") end
 			clearPending()
 			graph, drag, selected = nextGraph, nil, nil
 			rebuild()
@@ -525,6 +622,7 @@ local function new(parent, graph, isVisible, onChange)
 			if refreshField then refreshInspector() end
 		end,
 		CancelInteraction = function()
+			if colorPrompt then colorPrompt:Close("graph hidden") end
 			drag = nil
 			clearPending()
 			setStatus()

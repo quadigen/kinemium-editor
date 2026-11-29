@@ -10,11 +10,17 @@ Keeping the editor separate from the engine allows the UI and editor tooling to 
 
 ## Material Maker
 
-Open **Material Maker** from the Home toolbar. In the **Graph** tab, add a
-Texture, Color, Number, Mix Colors, or Multiply Numbers node. Drag a wire from
-an output socket to a matching input, or click the two sockets in order.
-Right-click an input socket to disconnect it. Drag a node header to move the
-node, drag with the middle mouse button to pan, and use the wheel to zoom.
+Open **Material Editor** from the Home toolbar and select **Graph**. Use **Add
+node** to search for sources, color operations, number operations, or Switch
+Texture. Click a Color node's swatch to open the color picker. Click the image
+row of a Texture node to open the native file picker. Its inspector also
+accepts a path or content URI.
+
+Drag a wire between matching port icons, or click the output and input in
+order. Right-click an input to disconnect it. Drag a node header to move it.
+Drag the grid to pan, hold Space or the middle mouse button to drag over
+nodes, or toggle **Pan** in the toolbar. Scroll to zoom and use **Frame all**
+to recenter the graph.
 
 The sphere updates as the graph changes. Unlinked material inputs use the
 Surface and Textures settings. **Save Variant** stores the graph and its

@@ -24,20 +24,93 @@ Graph.Outputs = {
 	port("StudsPerTile", "Studs per tile", "Number", 0.001),
 }
 
+local function input(key, label, kind, default)
+	return { key = key, label = label, kind = kind, default = default }
+end
+
+local function numberInput(key, label, default)
+	return input(key, label, "Number", default)
+end
+
+local function numberOperator(id, title, description, defaults, evaluate)
+	return {
+		id = id, title = title, output = "Number", description = description,
+		inputs = { numberInput("a", "A", defaults[1]), numberInput("b", "B", defaults[2]) },
+		evaluate = function(read) return evaluate(read("a"), read("b")) end,
+	}
+end
+
+local WHITE, BLACK = Color3.new(1, 1, 1), Color3.new()
+
 Graph.Kinds = {
 	{ id = "Texture", title = "Texture", output = "Texture", initial = "" },
 	{ id = "Color", title = "Color", output = "Color", initial = "#FFFFFF" },
 	{ id = "Number", title = "Number", output = "Number", initial = "0.5" },
-	{ id = "Mix", title = "Mix Colors", output = "Color", inputs = {
-		port("a", "Color A", "Color"), port("b", "Color B", "Color"), port("factor", "Factor", "Number"),
-	} },
-	{ id = "Multiply", title = "Multiply Numbers", output = "Number", inputs = {
-		port("a", "A", "Number"), port("b", "B", "Number"),
-	} },
+	{
+		id = "Mix", title = "Mix Colors", output = "Color",
+		description = "Blends A into B. Unlinked defaults are white, black, and a factor of 0.5.",
+		inputs = {
+			input("a", "Color A", "Color", WHITE), input("b", "Color B", "Color", BLACK),
+			numberInput("factor", "Factor", 0.5),
+		},
+		evaluate = function(read) return read("a"):Lerp(read("b"), math.clamp(read("factor"), 0, 1)) end,
+	},
+	{
+		id = "MultiplyColor", title = "Multiply Colors", output = "Color",
+		description = "Multiplies matching RGB channels. Unlinked inputs are white.",
+		inputs = { input("a", "Color A", "Color", WHITE), input("b", "Color B", "Color", WHITE) },
+		evaluate = function(read)
+			local a, b = read("a"), read("b")
+			return Color3.new(a.R * b.R, a.G * b.G, a.B * b.B)
+		end,
+	},
+	{
+		id = "InvertColor", title = "Invert Color", output = "Color",
+		description = "Inverts each RGB channel. The unlinked input is white.",
+		inputs = { input("color", "Color", "Color", WHITE) },
+		evaluate = function(read)
+			local color = read("color")
+			return Color3.new(1 - color.R, 1 - color.G, 1 - color.B)
+		end,
+	},
+	numberOperator("Add", "Add Numbers", "Adds A and B. Unlinked inputs default to 0.", { 0, 0 }, function(a, b)
+		return a + b
+	end),
+	numberOperator("Subtract", "Subtract Numbers", "Subtracts B from A. Unlinked inputs default to 0.", { 0, 0 }, function(a, b)
+		return a - b
+	end),
+	numberOperator("Multiply", "Multiply Numbers", "Multiplies A and B. Unlinked inputs default to 1.", { 1, 1 }, function(a, b)
+		return a * b
+	end),
+	numberOperator("Divide", "Divide Numbers", "Divides A by B. Unlinked inputs default to 1. A zero divisor gives 0.", { 1, 1 }, function(a, b)
+		return if b == 0 then 0 else a / b
+	end),
+	{
+		id = "Clamp", title = "Clamp Number", output = "Number",
+		description = "Limits the value to the input bounds. Unlinked defaults are 0, 0, and 1.",
+		inputs = { numberInput("value", "Value", 0), numberInput("min", "Minimum", 0), numberInput("max", "Maximum", 1) },
+		evaluate = function(read)
+			local a, b = read("min"), read("max")
+			return math.clamp(read("value"), math.min(a, b), math.max(a, b))
+		end,
+	},
+	{
+		id = "TextureSwitch", title = "Switch Texture", output = "Texture",
+		description = "Uses texture A below 0.5 and texture B at 0.5 or above. The selector defaults to 0.",
+		inputs = {
+			input("a", "Texture A", "Texture", ""), input("b", "Texture B", "Texture", ""),
+			numberInput("selector", "Selector", 0),
+		},
+		evaluate = function(read) return read(if read("selector") < 0.5 then "a" else "b") end,
+	},
 }
 
 local kinds, outputs = {}, {}
-for _, kind in ipairs(Graph.Kinds) do kinds[kind.id] = kind end
+for _, kind in ipairs(Graph.Kinds) do
+	kinds[kind.id] = kind
+	kind.inputsByKey = {}
+	for _, entry in ipairs(kind.inputs or {}) do kind.inputsByKey[entry.key] = entry end
+end
 for _, output in ipairs(Graph.Outputs) do outputs[output.key] = output end
 
 local function finite(value)
@@ -84,7 +157,7 @@ function Graph:Seed()
 end
 
 function Graph:Add(kind, x, y, baseKey)
-	if #self.order >= 65 then return nil end
+	if #self.order >= 65 or not kinds[kind] then return nil end
 	self.serial += 1
 	local id = tostring(self.serial)
 	local node = { id = id, kind = kind, x = x, y = y, baseKey = baseKey }
@@ -126,6 +199,15 @@ function Graph:GetValueText(node)
 	return spec.initial
 end
 
+function Graph:GetValue(node)
+	if node.baseKey and node.value == nil then return self.base[node.baseKey] end
+	return (parse(node.kind, self:GetValueText(node)))
+end
+
+function Graph:SetColor(node, color)
+	return self:SetValue(node, format("Color", color))
+end
+
 function Graph:SetValue(node, text)
 	local _, normalized = parse(node.kind, text)
 	if normalized == nil then return false end
@@ -165,22 +247,16 @@ function Graph:Resolve()
 	local function value(id)
 		if evaluated[id] ~= nil then return evaluated[id] end
 		local node, inputs = self.nodes[id], self.links[id]
-		local function read(key, fallback)
-			return if inputs[key] then value(inputs[key]) else fallback
-		end
+		local spec = kinds[node.kind]
 		local current
-		if node.kind == "Mix" then
-			local a = read("a", Color3.new(1, 1, 1))
-			local b = read("b", Color3.new())
-			current = a:Lerp(b, math.clamp(read("factor", 0.5), 0, 1))
-		elseif node.kind == "Multiply" then
-			current = read("a", 1) * read("b", 1)
-			if not finite(current) then current = 0 end
-		elseif node.baseKey and node.value == nil then
-			current = self.base[node.baseKey]
+		if spec.evaluate then
+			current = spec.evaluate(function(key)
+				return if inputs[key] then value(inputs[key]) else spec.inputsByKey[key].default
+			end)
 		else
-			current = parse(node.kind, self:GetValueText(node))
+			current = self:GetValue(node)
 		end
+		if spec.output == "Number" and not finite(current) then current = 0 end
 		evaluated[id] = current
 		return current
 	end
