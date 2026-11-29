@@ -10,6 +10,7 @@ local docker = require("@internal/docker")
 local UIEditor = require("@internal/ui_editor")
 local material_editor = require("@internal/material_editor")
 local MultiTransform = require("@internal/multi_transform")
+local SelectionActions = require("@internal/viewport_selection_actions")
 local picker = require("@internal/picker")
 
 local StudioThemeService = game:GetService("StudioThemeService")
@@ -1347,6 +1348,158 @@ renderer.Pool.new("2da", function()
 	uiEditor.showSelectionOutline = viewportSettings.viewportSelectionOutline
 	uiEditor.showGizmos = viewportSettings.viewportGizmos
 	uiEditor:Update()
+end)
+
+local viewportActionMenu
+local viewportActionSelection = {}
+local viewportRightPress
+
+local viewportContextRaycast = RaycastParams.new()
+viewportContextRaycast.FilterType = Enum.RaycastFilterType.Exclude
+viewportContextRaycast.RespectCanCollide = false
+
+local function pointOverControl(point, control)
+	if not control or not control.Visible then return false end
+	local position, size = control.AbsolutePosition, control.AbsoluteSize
+	return point.X >= position.X and point.Y >= position.Y
+		and point.X < position.X + size.X and point.Y < position.Y + size.Y
+end
+
+local function canOpenViewportContext(point)
+	if renderer.Dimension ~= "3D" or not panel.Visible or not rootOverlay.Enabled
+		or scriptRoot.Visible or picker.isActive() or selectionTool ~= nil then
+		return false
+	end
+	local origin, size = getRenderBounds()
+	if size.X <= 0 or size.Y <= 0 or point.X < origin.X or point.Y < origin.Y
+		or point.X >= origin.X + size.X or point.Y >= origin.Y + size.Y then
+		return false
+	end
+	for _, control in ipairs({ toolbar, frame, breadcrumb }) do
+		if pointOverControl(point, control) then return false end
+	end
+	if pointOverControl(point, styleBar) or pointOverControl(point, gizmoFrame) then
+		return false
+	end
+	return true
+end
+
+local function viewportContextPart(point)
+	local camera = workspace.CurrentCamera
+	local pixel = screenToViewportPoint(point)
+	if not camera or not pixel then return nil end
+	viewportContextRaycast.FilterDescendantsInstances = { UI.editorSceneFolder() }
+	local ray = camera:ViewportPointToRay(pixel.X, pixel.Y)
+	local result = workspace:Raycast(ray.Origin, ray.Direction * 5000, viewportContextRaycast)
+	local part = result and result.Instance
+	if part and part:IsA("BasePart") and not part.Locked
+		and part.Parent and not UI.isEditorSceneObject(part) then
+		return part
+	end
+	return nil
+end
+
+local function viewportContextSelected(part)
+	for _, instance in ipairs(Selection:Get()) do
+		if part == instance or part:IsDescendantOf(instance) then return true end
+	end
+	return false
+end
+
+local function focusViewportSelection(instances)
+	local camera = workspace.CurrentCamera
+	if not camera then return end
+	local lower, upper
+	for _, instance in ipairs(instances) do
+		if UI.isAlive(instance) then
+			local center, size
+			if instance:IsA("BasePart") then
+				center, size = instance.Position, instance.Size
+			elseif instance:IsA("Model") then
+				local cf
+				cf, size = instance:GetBoundingBox()
+				center = cf.Position
+			end
+			if center and size then
+				local minimum, maximum = center - size * 0.5, center + size * 0.5
+				if not lower then
+					lower, upper = minimum, maximum
+				else
+					lower = Vector3.new(math.min(lower.X, minimum.X), math.min(lower.Y, minimum.Y), math.min(lower.Z, minimum.Z))
+					upper = Vector3.new(math.max(upper.X, maximum.X), math.max(upper.Y, maximum.Y), math.max(upper.Z, maximum.Z))
+				end
+			end
+		end
+	end
+	if not lower then return end
+	local center = (lower + upper) * 0.5
+	local radius = (upper - lower).Magnitude * 0.5
+	camera.CFrame = CFrame.lookAt(center - camera.CFrame.LookVector * math.max(radius * 2.5, 4), center)
+end
+
+local function openViewportContext(point, part)
+	if not UI.isAlive(part) or not part.Parent then return end
+	if not viewportContextSelected(part) then Selection:Set({ part }) end
+	viewportActionSelection = table.clone(Selection:Get())
+	local items = SelectionActions.items(viewportActionSelection)
+	if #items == 0 then return end
+	if not viewportActionMenu then
+		viewportActionMenu = UI.contextMenu(UI.contextMenuOverlay(), "", UDim2.fromOffset(-400, -400),
+			UDim2.fromOffset(1, 1), nil, {
+				menuWidth = 235,
+				itemHeight = UI.metrics.inputHeight,
+				maxVisibleItems = 11,
+				showSearch = false,
+				itemBgTransparency = 1,
+				onChanged = function(action)
+					if SelectionActions.execute(action, viewportActionSelection) == "focus" then
+						focusViewportSelection(viewportActionSelection)
+					end
+				end,
+			})
+	end
+	viewportActionMenu:SetItems(items)
+	viewportActionMenu:Open(point)
+end
+
+UserInputService.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton2 then
+		viewportRightPress = nil
+		local point = Vector2.new(input.Position.X, input.Position.Y)
+		if viewportActionMenu and viewportActionMenu:IsOpen() then
+			if viewportActionMenu:ContainsPoint(point.X, point.Y) then return end
+			viewportActionMenu:Close()
+		end
+		if canOpenViewportContext(point) then
+			local part = viewportContextPart(point)
+			if part then viewportRightPress = { point = point, part = part, motion = 0 } end
+		end
+	elseif input.UserInputType == Enum.UserInputType.MouseButton1
+		and viewportActionMenu and viewportActionMenu:IsOpen() then
+		local point = Vector2.new(input.Position.X, input.Position.Y)
+		if not viewportActionMenu:ContainsPoint(point.X, point.Y) then
+			viewportActionMenu:Close()
+		end
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if viewportRightPress and input.UserInputType == Enum.UserInputType.MouseMovement then
+		viewportRightPress.motion += math.abs(input.Delta.X) + math.abs(input.Delta.Y)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType ~= Enum.UserInputType.MouseButton2 then return end
+	local press = viewportRightPress
+	viewportRightPress = nil
+	if press and press.motion <= 4 and canOpenViewportContext(press.point) then
+		openViewportContext(press.point, press.part)
+	end
+end)
+
+Selection.SelectionChanged:Connect(function()
+	if viewportActionMenu and viewportActionMenu:IsOpen() then viewportActionMenu:Close() end
 end)
 
 local API = {
