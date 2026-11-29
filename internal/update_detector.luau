@@ -16,6 +16,10 @@ local function ShowEngineUpdatePrompt(report)
 
 	local progressLabel
 	local progressConnection
+	local progressPanel
+	local progressTitle
+	local progressDetail
+	local progressBar
 	local installing = false
 
 	local function formatBytes(bytes)
@@ -90,6 +94,12 @@ local function ShowEngineUpdatePrompt(report)
 					end
 
 					installing = true
+					if progressPanel then
+						progressPanel.Visible = true
+						progressTitle.Text = "Checking for updates"
+						progressDetail.Text = "Preparing download..."
+						progressBar:SetValue(0, true)
+					end
 
 					progressConnection = RunService.Heartbeat:Connect(function()
 						local progress = UpdateService:GetUpdateProgress()
@@ -98,6 +108,23 @@ local function ShowEngineUpdatePrompt(report)
 						end
 
 						local status = progress.status or "waiting"
+						local percent = typeof(progress.percent) == "number"
+							and math.clamp(progress.percent, 0, 100) or 0
+						if progressBar then
+							progressBar:SetValue(percent / 100)
+						end
+						if progressPanel then
+							if status == "downloading" then
+								progressTitle.Text = string.format("Downloading update - %d%%", math.floor(percent + 0.5))
+								progressDetail.Text = formatBytes(progress.downloaded) .. " / " .. formatBytes(progress.total)
+							elseif status == "extracting" then
+								progressTitle.Text = "Download verified"
+								progressDetail.Text = "Unpacking and preparing the new version..."
+							elseif status == "fetching" then
+								progressTitle.Text = "Checking for updates"
+								progressDetail.Text = "Finding the latest release..."
+							end
+						end
 
 						if status == "ready" then
 							if progressConnection then
@@ -121,6 +148,10 @@ local function ShowEngineUpdatePrompt(report)
 							progressConnection = nil
 							installing = false
 							controller:SetBusy(false)
+							if progressPanel then
+								progressTitle.Text = "Update failed"
+								progressDetail.Text = tostring(progress.message or "Try again.")
+							end
 							warn("Update failed: " .. tostring(progress.message or "unknown error"))
 							return
 						end
@@ -250,11 +281,46 @@ local function ShowEngineUpdatePrompt(report)
 			notes.TextYAlignment = Enum.TextYAlignment.Top
 			notes.TextWrapped = true
 
+			progressPanel = UI.frame(
+				notesPanel,
+				UDim2.fromOffset(0, 0),
+				UDim2.fromScale(1, 1),
+				UI.tokens.color.panel,
+				6
+			)
+			progressPanel.Visible = false
+			progressTitle = UI.label(
+				progressPanel,
+				"Downloading update",
+				UDim2.fromOffset(16, 26),
+				UDim2.new(1, -32, 0, 24),
+				16,
+				UI.tokens.color.text
+			)
+			progressTitle.TextXAlignment = Enum.TextXAlignment.Center
+			local _, bar = UI.progressBar(
+				progressPanel,
+				UDim2.new(0, 16, 0.5, -6),
+				UDim2.new(1, -32, 0, 12),
+				0,
+				{ animate = true }
+			)
+			progressBar = bar
+			progressDetail = UI.label(
+				progressPanel,
+				"Preparing download...",
+				UDim2.fromOffset(16, 100),
+				UDim2.new(1, -32, 0, 20),
+				12,
+				UI.tokens.color.subtext
+			)
+			progressDetail.TextXAlignment = Enum.TextXAlignment.Center
+
 			y += 157
 
 			local restartNotice = UI.label(
 				content,
-				"Kinemium will close, install the update, and restart.",
+				"Kinemium stays open while downloading, then restarts when ready.",
 				UDim2.fromOffset(0, y),
 				UDim2.new(1, 0, 0, 20),
 				11,
