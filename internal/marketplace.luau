@@ -381,8 +381,11 @@ return function(page, windowControls, gui)
 			end
 			if type(value.tags) == "table" then
 				for _, tag in ipairs(value.tags) do
-					if type(tag) == "string" and (string.lower(tag) == "native" or string.lower(tag) == "native-plugin") then
-						return true
+					if type(tag) == "string" then
+						local lower = string.lower(tag)
+						if lower == "native" or lower == "native-plugin" or lower == "native-extension" then
+							return true
+						end
 					end
 				end
 			end

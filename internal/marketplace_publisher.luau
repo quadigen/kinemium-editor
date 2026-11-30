@@ -142,54 +142,99 @@ local function editPlugin(session, plugin, updated)
 	end)
 end
 
+local function isNativeExtension(item)
+	if type(item) ~= "table" then
+		return false
+	end
+	local kind = item.itemType or item.type or item.runtime
+	if type(kind) == "string" then
+		kind = kind:lower():gsub("_", "-")
+		if kind == "native" or kind == "native-plugin" or kind == "native-extension" then
+			return true
+		end
+	end
+	if item.native == true or item.isNative == true or item.nativePlugin == true then
+		return true
+	end
+	for _, tag in ipairs(item.tags or {}) do
+		if type(tag) == "string" then
+			tag = tag:lower()
+			if tag == "native" or tag == "native-plugin" or tag == "native-extension" then
+				return true
+			end
+		end
+	end
+	if type(item.manifest) == "table" and item.manifest ~= item then
+		return isNativeExtension(item.manifest)
+	end
+	return false
+end
+
 local function uploadVersion(session, plugin, previous, uploaded)
+	local nativeExtension = isNativeExtension(plugin)
 	local version, entrypoint, engine, dependencies
 	local archivePath, target
 	local dependencyLabels = {}
 	for _, dependency in ipairs(previous and previous.dependencies or {}) do
 		table.insert(dependencyLabels, `{dependency.namespace}/{dependency.name}@{dependency.constraint}`)
 	end
-	local content = form("Upload new version", 355, "Upload", function()
+	local content = form(nativeExtension and "Upload native extension version" or "Upload new version", 355, "Upload", function()
 		local versionName = trim(version.Text)
 		if not versionName:match("^%d+%.%d+%.%d+[%w%.%+%-]*$") then
 			error("Enter a version such as 1.2.0.", 0)
 		end
-		local entry = trim(entrypoint.Text)
-		if entry == "" then
+		local entry = not nativeExtension and trim(entrypoint.Text) or nil
+		if not nativeExtension and (entry == nil or entry == "") then
 			error("Enter the plugin entry point inside the package.", 0)
+		end
+		if nativeExtension and not archivePath then
+			error("Choose a ZIP archive containing extension.json and the native library.", 0)
 		end
 		if not archivePath and not target then
 			error("Choose a ZIP archive or use a selected instance.", 0)
 		end
 		local requirements = {}
-		for item in dependencies.Text:gmatch("[^,]+") do
-			local key, constraint = trim(item):match("^([%w%.%-%_]+/[%w%.%-%_]+)@(.+)$")
-			if not key then
-				error("Use namespace/name@constraint for each dependency.", 0)
+		if not nativeExtension then
+			for item in dependencies.Text:gmatch("[^,]+") do
+				local key, constraint = trim(item):match("^([%w%.%-%_]+/[%w%.%-%_]+)@(.+)$")
+				if not key then
+					error("Use namespace/name@constraint for each dependency.", 0)
+				end
+				if requirements[key] then
+					error(`Duplicate dependency {key}.`, 0)
+				end
+				requirements[key] = trim(constraint)
 			end
-			if requirements[key] then
-				error(`Duplicate dependency {key}.`, 0)
-			end
-			requirements[key] = trim(constraint)
 		end
-		local engineConstraint = trim(engine.Text)
-		API.publishVersion(session, {
+		local manifest = {
 			namespace = plugin.namespace,
 			name = plugin.name,
 			spaceId = plugin.spaceId,
 			version = versionName,
-			entrypoint = entry,
-			engineConstraint = engineConstraint ~= "" and engineConstraint or nil,
-			dependencies = next(requirements) and requirements or nil,
-		}, archivePath, target)
+		}
+		if nativeExtension then
+			manifest.type = "native-extension"
+			manifest.itemType = "native-extension"
+			manifest.runtime = "native"
+			manifest.native = true
+			manifest.tags = { "native", "native-extension" }
+		else
+			local engineConstraint = trim(engine.Text)
+			manifest.entrypoint = entry
+			manifest.engineConstraint = engineConstraint ~= "" and engineConstraint or nil
+			manifest.dependencies = next(requirements) and requirements or nil
+		end
+		API.publishVersion(session, manifest, archivePath, target)
 		uploaded(`Version {versionName} uploaded for review.`)
 	end)
 	local y
 	version, y = addField(content, "Version", "", 0, 128)
-	entrypoint, y = addField(content, "Entry point", previous and previous.entrypoint or plugin.name .. ".kine", y, 255)
-	engine, y = addField(content, "Engine constraint", previous and previous.engineConstraint or plugin.engineConstraint, y, 512)
-	dependencies, y = addField(content, "Dependencies (comma separated)", table.concat(dependencyLabels, ", "), y, 5000)
-	local source = UI.label(content, "Choose what to upload", UDim2.fromOffset(0, y), UDim2.new(1, 0, 0, rowHeight), tokens.type.small, colors.subtext)
+	if not nativeExtension then
+		entrypoint, y = addField(content, "Entry point", previous and previous.entrypoint or plugin.name .. ".kine", y, 255)
+		engine, y = addField(content, "Engine constraint", previous and previous.engineConstraint or plugin.engineConstraint, y, 512)
+		dependencies, y = addField(content, "Dependencies (comma separated)", table.concat(dependencyLabels, ", "), y, 5000)
+	end
+	local source = UI.label(content, nativeExtension and "Choose native extension ZIP" or "Choose what to upload", UDim2.fromOffset(0, y), UDim2.new(1, 0, 0, rowHeight), tokens.type.small, colors.subtext)
 	source.TextTruncate = Enum.TextTruncate.AtEnd
 	UI.button(content, "Choose ZIP", UDim2.fromOffset(0, y + rowHeight), UDim2.fromOffset(96, buttonHeight), function()
 		local ok, path = pcall(function()
@@ -206,15 +251,106 @@ local function uploadVersion(session, plugin, previous, uploaded)
 			source.Text = path:match("[^/\\]+$") or path
 		end
 	end)
-	UI.button(content, "Use selected instance", UDim2.fromOffset(96 + gap, y + rowHeight), UDim2.fromOffset(148, buttonHeight), function()
-		local selected = Selection:Get() or {}
-		if #selected ~= 1 then
-			toast("error", "Upload new version", "Select one plugin instance in Explorer before uploading.")
-			return
+	if not nativeExtension then
+		UI.button(content, "Use selected instance", UDim2.fromOffset(96 + gap, y + rowHeight), UDim2.fromOffset(148, buttonHeight), function()
+			local selected = Selection:Get() or {}
+			if #selected ~= 1 then
+				toast("error", "Upload new version", "Select one plugin instance in Explorer before uploading.")
+				return
+			end
+			archivePath, target = nil, selected[1]
+			source.Text = target.Name
+		end)
+	end
+end
+
+local function uploadNativeExtension(session, uploaded)
+	local name, version, description
+	local archivePath
+	local visibility = "private"
+	local content = form("Publish native extension", 390, "Submit for review", function()
+		local packageName = trim(name.Text):lower()
+		if packageName == "" or not packageName:match("^[%w%.%-_]+$") then
+			error("Use a package name containing only letters, numbers, dots, dashes, and underscores.", 0)
 		end
-		archivePath, target = nil, selected[1]
-		source.Text = target.Name
+		local versionName = trim(version.Text)
+		if not versionName:match("^%d+%.%d+%.%d+[%w%.%+%-]*$") then
+			error("Enter a version such as 1.2.0.", 0)
+		end
+		if not archivePath then
+			error("Choose a ZIP containing extension.json and the native library.", 0)
+		end
+		local manifest = {
+			name = packageName,
+			version = versionName,
+			type = "native-extension",
+			itemType = "native-extension",
+			runtime = "native",
+			native = true,
+			tags = { "native", "native-extension" },
+			visibility = visibility,
+		}
+		local namespace = type(session.userId) == "string" and string.match(session.userId, "^@([^:]+):")
+		if namespace and namespace ~= "" then
+			manifest.namespace = string.lower(namespace)
+		end
+		local summary = trim(description.Text)
+		if summary ~= "" then
+			manifest.description = summary
+		end
+		if type(session.spaceId) == "string" and session.spaceId ~= "" then
+			manifest.spaceId = session.spaceId
+		end
+		API.publishVersion(session, manifest, archivePath, nil)
+		uploaded(`Native extension {packageName} v{versionName} submitted for review.`)
 	end)
+	local y
+	name, y = addField(content, "Package name", "", 0, 64)
+	version, y = addField(content, "Version", "1.0.0", y, 128)
+	description, y = addField(content, "Marketplace description", "", y, 1000)
+	UI.label(content, "Visibility", UDim2.fromOffset(0, y), UDim2.fromOffset(110, buttonHeight), tokens.type.small, colors.subtext)
+	UI.dropdown(content, visibility, UDim2.fromOffset(110, y), UDim2.fromOffset(116, buttonHeight),
+		"builtin://global-icons/chevron-down.svg", {
+			items = { "private", "unlisted", "public" },
+			showSearch = false,
+			onChanged = function(value)
+				visibility = value
+			end,
+		})
+	y += buttonHeight + gap
+	local source = UI.label(
+		content,
+		"Choose a native extension ZIP",
+		UDim2.fromOffset(0, y),
+		UDim2.new(1, 0, 0, rowHeight),
+		tokens.type.small,
+		colors.subtext
+	)
+	source.TextTruncate = Enum.TextTruncate.AtEnd
+	UI.button(content, "Choose ZIP", UDim2.fromOffset(0, y + rowHeight), UDim2.fromOffset(96, buttonHeight), function()
+		local ok, selectedPath = pcall(function()
+			return DialogService:PickFile()
+		end)
+		if not ok then
+			toast("error", "Publish native extension", "Could not open the file picker.")
+		elseif type(selectedPath) == "string" and selectedPath ~= "" and UI.isAlive(source) then
+			if not selectedPath:lower():match("%.zip$") then
+				toast("error", "Publish native extension", "Choose a ZIP archive.")
+				return
+			end
+			archivePath = selectedPath
+			source.Text = selectedPath:match("[^/\\\\]+$") or selectedPath
+		end
+	end)
+	y += rowHeight + buttonHeight + gap
+	UI.label(
+		content,
+		"The ZIP must contain extension.json at its root and the native library referenced by its manifest. Native code runs outside the Luau sandbox and can access the host system.",
+		UDim2.fromOffset(0, y),
+		UDim2.new(1, 0, 0, rowHeight * 2),
+		tokens.type.caption,
+		colors.muted
+	)
 end
 
 local function editChangelog(session, plugin, version, updated)
@@ -239,7 +375,7 @@ function Publisher.open(onChanged)
 
 	local busy = false
 	local _, content, manager = UI.prompt({
-		title = "My Plugins",
+		title = "My Plugins & Extensions",
 		titleSize = tokens.type.title,
 		size = UDim2.fromOffset(596, 366),
 		padding = tokens.space.lg,
@@ -283,7 +419,7 @@ function Publisher.open(onChanged)
 			end
 			local matches = {}
 			for _, item in ipairs(items) do
-				if plugin or item.itemType == "plugin" or table.find(item.tags or {}, "plugin") then
+				if plugin or item.itemType == "plugin" or table.find(item.tags or {}, "plugin") or isNativeExtension(item) then
 					table.insert(matches, item)
 				end
 			end
@@ -390,7 +526,12 @@ function Publisher.open(onChanged)
 
 	local function renderToolbar()
 		if not plugin then
-			UI.label(body, session.homeserver, UDim2.fromOffset(0, 0), UDim2.new(1, -90, 0, buttonHeight), tokens.type.small, colors.subtext)
+			UI.label(body, session.homeserver, UDim2.fromOffset(0, 0), UDim2.new(1, -200, 0, buttonHeight), tokens.type.small, colors.subtext)
+			button(body, "Publish native extension", UDim2.new(1, -185, 0, 0), 150, function()
+				uploadNativeExtension(session, function(message)
+					versionsUpdated(message, true)
+				end)
+			end)
 		else
 			button(body, "Back", UDim2.fromOffset(0, 0), 56, function()
 				showPlugins(pluginPage)
@@ -456,7 +597,7 @@ function Publisher.open(onChanged)
 				return
 			end
 			local empty = UI.card(body, UDim2.fromOffset(0, listTop), UDim2.new(1, 0, 0, rowHeight * 2), { color = colors.panel })
-			UI.label(empty, plugin and "No versions uploaded." or "You haven’t published any plugins.",
+			UI.label(empty, plugin and "No versions uploaded." or "You haven’t published any plugins or native extensions.",
 				UDim2.fromOffset(inset, 0), UDim2.new(1, -inset * 2, 1, 0), tokens.type.small, colors.muted)
 			return
 		end
