@@ -10,6 +10,7 @@ local docker = require("@internal/docker")
 local UIEditor = require("@internal/ui_editor")
 local material_editor = require("@internal/material_editor")
 local MultiTransform = require("@internal/multi_transform")
+local ClothSelection = require("@internal/cloth_selection")
 local SelectionActions = require("@internal/viewport_selection_actions")
 local picker = require("@internal/picker")
 
@@ -183,7 +184,7 @@ local function updateSelectionBoxes(selected, enabled)
 					if
 						#parts < MAX_SELECTION_BOXES
 						and not seen[part]
-						and part:IsA("BasePart")
+						and (part:IsA("BasePart") or part:IsA("Cloth"))
 						and UI.isAlive(part)
 					then
 						seen[part] = true
@@ -378,17 +379,25 @@ local uiEditor = UIEditor.new({
 local colorPicker
 local colorPickerController
 
+local function selectedStyleTarget()
+	local first = (Selection:Get() or {})[1]
+	if UI.isAlive(first) and first:IsA("Cloth") then
+		return first
+	end
+	return selectedTransformTarget()
+end
+
 local function selectedColor()
-	local object = selectedTransformTarget()
-	if UI.isAlive(object) and (object:IsA("Part") or object:IsA("SoftBody") or object:IsA("MeshPart")) then
+	local object = selectedStyleTarget()
+	if UI.isAlive(object) and (object:IsA("Part") or object:IsA("SoftBody") or object:IsA("MeshPart") or object:IsA("Cloth")) then
 		return object.Color
 	end
 	return Color3.new(1, 1, 1)
 end
 
 local function applyColor(color)
-	local object = selectedTransformTarget()
-	if UI.isAlive(object) and (object:IsA("Part") or object:IsA("SoftBody") or object:IsA("MeshPart")) then
+	local object = selectedStyleTarget()
+	if UI.isAlive(object) and (object:IsA("Part") or object:IsA("SoftBody") or object:IsA("MeshPart") or object:IsA("Cloth")) then
 		local previous = object.Color
 		if previous ~= color then
 			object.Color = color
@@ -1392,8 +1401,11 @@ local function viewportContextPart(point)
 	local ray = camera:ViewportPointToRay(pixel.X, pixel.Y)
 	local result = workspace:Raycast(ray.Origin, ray.Direction * 5000, viewportContextRaycast)
 	local part = result and result.Instance
-	if part and part:IsA("BasePart") and not part.Locked
-		and part.Parent and not UI.isEditorSceneObject(part) then
+	if part and not part:IsA("BasePart") then part = nil end
+	local partDistance = result and (result.Position - ray.Origin).Magnitude or 5000
+	local cloth = ClothSelection.pick(ray, partDistance)
+	if cloth then return cloth end
+	if part and not part.Locked and part.Parent and not UI.isEditorSceneObject(part) then
 		return part
 	end
 	return nil
@@ -1415,6 +1427,15 @@ local function focusViewportSelection(instances)
 			local center, size
 			if instance:IsA("BasePart") then
 				center, size = instance.Position, instance.Size
+			elseif instance:IsA("Attachment") then
+				center, size = instance.WorldPosition, Vector3.one
+			elseif instance:IsA("Cloth") then
+				local ok, vertex = pcall(function()
+					return instance:GetVertexPosition(1)
+				end)
+				if ok and vertex then
+					center, size = vertex, Vector3.new(instance.Size.X, instance.Size.Y, 0.5)
+				end
 			elseif instance:IsA("Model") then
 				local cf
 				cf, size = instance:GetBoundingBox()

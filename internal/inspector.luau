@@ -45,11 +45,18 @@ local instanceFilters = {
 	Part1 = function(i)
 		return i:IsA("BasePart")
 	end,
+	Attachment0 = function(i)
+		return i:IsA("Attachment")
+	end,
+	Attachment1 = function(i)
+		return i:IsA("Attachment")
+	end,
 }
 
 local function resolveDatatype(object, name, value)
 	if value == nil then
-		if instanceProperties[name] or (name == "Value" and object:IsA("ObjectValue")) then
+		if instanceProperties[name] or string.match(name, "^PinAttachment%d+$")
+			or (name == "Value" and object:IsA("ObjectValue")) then
 			return "Instance"
 		end
 	end
@@ -109,6 +116,9 @@ local categories = {
 	Volume = "Sound",
 	Pitch = "Sound",
 	SoundId = "Sound",
+	Attachment0 = "Cloth Pins",
+	Attachment1 = "Cloth Pins",
+	CustomPins = "Cloth Pins",
 }
 
 local categoryOrder = {
@@ -118,7 +128,8 @@ local categoryOrder = {
 	Text = 4,
 	Behavior = 5,
 	Sound = 6,
-	Uncategorized = 7,
+	["Cloth Pins"] = 7,
+	Uncategorized = 8,
 	Uniforms = 8,
 	Attributes = 9,
 	Tags = 10,
@@ -341,6 +352,32 @@ local function propertiesFor(object)
 		end
 	end
 
+	if object:IsA("Cloth") and object.CustomPins then
+		-- The grid can contain thousands of vertices. Expose only assigned
+		-- pins instead of creating thousands of property rows every frame.
+		local okPins, pins = pcall(function()
+			return object:GetPins()
+		end)
+		local indices = {}
+		if okPins and type(pins) == "table" then
+			for index, attachment in pairs(pins) do
+				if type(index) == "number" and attachment then
+					table.insert(indices, index)
+				end
+			end
+		end
+		table.sort(indices)
+		for _, index in ipairs(indices) do
+			for _, prefix in ipairs({ "PinAttachment", "PinOffset", "PinWeight" }) do
+				local name = prefix .. index
+				if not seen[name] then
+					seen[name] = true
+					table.insert(names, name)
+				end
+			end
+		end
+	end
+
 	return names
 end
 
@@ -461,7 +498,7 @@ local function buildStructure(object, searchQuery)
 					value = value,
 					referenceId = referenceId,
 					datatype = datatype,
-					category = categories[name] or "Uncategorized",
+					category = categories[name] or (string.match(name, "^Pin[A-Z]") and "Cloth Pins") or "Uncategorized",
 				})
 				table.insert(pieces, name .. ":" .. datatype)
 			end
@@ -488,7 +525,7 @@ local function buildStructure(object, searchQuery)
 				name = name,
 				value = value,
 				datatype = datatype,
-				category = categories[name] or "Uncategorized",
+				category = categories[name] or (string.match(name, "^Pin[A-Z]") and "Cloth Pins") or "Uncategorized",
 			})
 
 			table.insert(pieces, name .. ":" .. datatype)
@@ -689,7 +726,7 @@ local function buildMergedStructure(objects, searchQuery)
 					value = value,
 					mixed = mixed,
 					datatype = datatype,
-					category = categories[name] or "Uncategorized",
+					category = categories[name] or (string.match(name, "^Pin[A-Z]") and "Cloth Pins") or "Uncategorized",
 				})
 				table.insert(pieces, name .. ":" .. datatype)
 			end
@@ -1855,7 +1892,7 @@ registerAdapter("Instance", {
 		local picking = false
 
 		local field = valueField(row, property.mixed and "" or instanceName(property.value), {
-			size = UDim2.new(0.55, -12 - 46, 0, 18),
+			size = UDim2.new(0.55, -12 - 75, 0, 18),
 			textEditable = false,
 		})
 
@@ -1866,6 +1903,13 @@ registerAdapter("Instance", {
 			end
 		end
 
+		UI.button(row, "Go", UDim2.new(1, -83, 0, 2), UDim2.fromOffset(27, 18), function()
+			local target = propertyValue(object, property.name)
+			if target and UI.isAlive(target) and target.Parent then
+				Selection:Set({ target })
+			end
+		end, smallButtonOptions())
+
 		UI.button(row, "Pick", UDim2.new(1, -52, 0, 2), UDim2.fromOffset(28, 18), function()
 			if picker.isActive(field) then
 				picker.cancel()
@@ -1873,6 +1917,11 @@ registerAdapter("Instance", {
 			end
 
 			local filter = instanceFilters[property.name]
+			if string.match(property.name, "^PinAttachment%d+$") then
+				filter = function(instance)
+					return instance:IsA("Attachment")
+				end
+			end
 			picker.pick({
 				owner = field,
 				filter = filter and function(instance)

@@ -5,6 +5,8 @@ end
 local Preferences = require("@internal/preferences")
 local PartSnap = require("@internal/part_snap")
 local MultiTransform = require("@internal/multi_transform")
+local ClothSelection = require("@internal/cloth_selection")
+local ClothMarkers = require("@internal/cloth_attachment_markers")
 local RunService = game:GetService("RunService")
 local Selection = game:GetService("Selection")
 local UserInputService = game:GetService("UserInputService")
@@ -32,7 +34,7 @@ local state = {
 	moveMode = false,
 	gridIndex = 3,
 	lastClickTime = 0,
-	lastClickPart = nil :: BasePart?,
+	lastClickPart = nil :: Instance?,
 }
 
 local drag = {
@@ -371,7 +373,7 @@ local function updateReadout(info)
 end
 
 local hoveredPart
-local function setHover(part: BasePart?)
+local function setHover(part: Instance?)
 	if part and not editor_ui.isAlive(part) then
 		part = nil
 	end
@@ -519,7 +521,7 @@ local function getMouseRay(point: Vector2?): Ray?
 	return camera:ViewportPointToRay(pos.X, pos.Y)
 end
 
-local function pickPart(forReference: boolean?, point: Vector2?): (BasePart?, RaycastResult?)
+local function pickPart(forReference: boolean?, point: Vector2?): (Instance?, RaycastResult?)
 	local ray = getMouseRay(point)
 	if not ray then
 		return nil, nil
@@ -532,17 +534,30 @@ local function pickPart(forReference: boolean?, point: Vector2?): (BasePart?, Ra
 		raycastParams.FilterDescendantsInstances = excluded
 		local result = workspace:Raycast(ray.Origin, ray.Direction * MAX_RAY_DISTANCE, raycastParams)
 		if not result then
-			return nil, nil
+			break
 		end
 		if isPickable(result.Instance, forReference) then
+			if not forReference then
+				local distance = (result.Position - ray.Origin).Magnitude
+				local cloth = ClothSelection.pick(ray, distance)
+				if cloth then
+					return cloth, nil
+				end
+			end
 			return result.Instance :: BasePart, result
 		end
 		table.insert(excluded, result.Instance)
 	end
+	if not forReference then
+		local cloth = ClothSelection.pick(ray, MAX_RAY_DISTANCE)
+		if cloth then
+			return cloth, nil
+		end
+	end
 	return nil, nil
 end
 
-local function isSelected(part: BasePart): boolean
+local function isSelected(part: Instance): boolean
 	for _, inst in ipairs(Selection:Get()) do
 		if inst == part or part:IsDescendantOf(inst) then
 			return true
@@ -564,7 +579,7 @@ local function toggleInSelection(inst: Instance)
 	Selection:Set(current)
 end
 
-local function getSelectableModel(part: BasePart): Instance?
+local function getSelectableModel(part: Instance): Instance?
 	local model = part:FindFirstAncestorOfClass("Model")
 	if model and model ~= workspace then
 		return model
@@ -1065,6 +1080,7 @@ local function setMoveMode(enabled: boolean)
 end
 
 RunService.RenderStepped:Connect(function(dt)
+	ClothMarkers.update(viewport)
 	if gizmoPointerCaptured and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
 		gizmoPointerCaptured = false
 	end
@@ -1149,7 +1165,7 @@ RunService.RenderStepped:Connect(function(dt)
 	setHover(pickPart(false, point))
 end)
 
-local function handleClick(target: BasePart?)
+local function handleClick(target: Instance?)
 	local additive = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
 		or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
 		or UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
@@ -1222,7 +1238,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		local target = pickPart(false, point)
 		handleClick(target)
 
-		if state.moveMode and target and isSelected(target) then
+		if state.moveMode and target and target:IsA("BasePart") and isSelected(target) then
 			drag.pending = true
 			drag.grabbed = target
 			drag.startMouse = UserInputService:GetMouseLocation()
@@ -1284,6 +1300,16 @@ local function focusOn(target: Instance)
 	if target:IsA("BasePart") then
 		center = target.CFrame.Position
 		radius = target.Size.Magnitude / 2
+	elseif target:IsA("Attachment") then
+		center = target.WorldPosition
+		radius = 0.5
+	elseif target:IsA("Cloth") then
+		local ok, position = pcall(function()
+			return target:GetVertexPosition(1)
+		end)
+		if not ok or not position then return end
+		center = position
+		radius = math.max(target.Size.X, target.Size.Y) / 2
 	elseif target:IsA("Model") then
 		local cf, size = target:GetBoundingBox()
 		center = cf.Position
