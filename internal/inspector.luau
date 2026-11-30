@@ -17,6 +17,13 @@ local objectPreview = require("@internal/inspector_preview")
 local colors = UI.colors
 local tokens = UI.tokens
 local inspectorColorPopup
+local inspectorSequencePopup
+
+local function closeInspectorSequenceEditor()
+	if inspectorSequencePopup then
+		inspectorSequencePopup.close()
+	end
+end
 
 local function closeInspectorColorPicker()
 	if inspectorColorPopup then
@@ -877,6 +884,7 @@ end
 
 local function openInspectorColorPicker(anchor, color, callback)
 	closeInspectorColorPicker()
+	closeInspectorSequenceEditor()
 	UI.closeDropdown(true)
 	local root = UI.create("Frame", {
 		Name = "InspectorColorPopup",
@@ -946,6 +954,90 @@ local function openInspectorColorPicker(anchor, color, callback)
 			popup.close()
 		end
 	end)
+end
+
+local function openInspectorSequenceEditor(anchor, object, property, value, isColor)
+	closeInspectorColorPicker()
+	closeInspectorSequenceEditor()
+	UI.closeDropdown(true)
+	local root = UI.create("Frame", {
+		Name = "InspectorSequencePopup",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 99999,
+	}, UI.contextMenuOverlay())
+	local destroyConnection, keyConnection
+	local popup = { anchor = anchor }
+	function popup.close()
+		if inspectorSequencePopup ~= popup then
+			return
+		end
+		inspectorSequencePopup = nil
+		if destroyConnection then
+			destroyConnection:Disconnect()
+		end
+		if keyConnection then
+			keyConnection:Disconnect()
+		end
+		UI.forgetButtons(root)
+		root:Destroy()
+	end
+	inspectorSequencePopup = popup
+	local outside = UI.create("TextButton", {
+		Name = "Dismiss",
+		Text = "",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Active = true,
+		InputSink = true,
+		AutoButtonColor = false,
+		ZIndex = 99999,
+	}, root)
+	outside.MouseButton1Click:Connect(popup.close)
+
+	local popupWidth = 336
+	local popupHeight = isColor and 196 or 260
+	local anchorX = tonumber(anchor.AbsolutePosition.X) or 0
+	local anchorY = tonumber(anchor.AbsolutePosition.Y) or 0
+	local anchorHeight = tonumber(anchor.AbsoluteSize.Y) or 0
+	local bounds = workspace:GetWindowDimensions()
+	local x = math.clamp(anchorX, 4, math.max(4, bounds.X - popupWidth - 4))
+	local y = anchorY + anchorHeight + 6
+	if y + popupHeight > bounds.Y - 4 then
+		y = anchorY - popupHeight - 6
+	end
+	y = math.clamp(y, 4, math.max(4, bounds.Y - popupHeight - 4))
+
+	local okName, objectName = pcall(function()
+		return object.Name
+	end)
+	if not okName or type(objectName) ~= "string" then
+		objectName = "Selection"
+	end
+	local frame, controller = UI.sequenceEditor(
+		root,
+		UDim2.fromOffset(x, y),
+		UDim2.fromOffset(popupWidth, popupHeight),
+		value,
+		{
+			isColor = isColor,
+			title = objectName .. "." .. (property.label or property.name),
+			onChange = function(nextValue)
+				setProperty(object, property.name, nextValue)
+			end,
+			onClose = popup.close,
+		}
+	)
+	popup.controller = controller
+	keyConnection = game:GetService("UserInputService").InputBegan:Connect(function(input)
+		if input.KeyCode == Enum.KeyCode.Escape then
+			popup.close()
+		end
+	end)
+	destroyConnection = anchor.Destroying:Connect(popup.close)
+	return frame
 end
 
 local adapters = {}
@@ -2545,9 +2637,168 @@ registerAdapter("Region3int16", readonlyAdapter())
 
 registerAdapter("BrickColor", readonlyAdapter())
 
-registerAdapter("NumberSequence", readonlyAdapter())
+local function drawNumberSequencePreview(preview, value)
+	UI.clear(preview)
+	local width, height = preview.AbsoluteSize.X, preview.AbsoluteSize.Y
+	if width < 4 or height < 4 then
+		return
+	end
+	local points = {}
+	local ok = pcall(function()
+		for _, keypoint in ipairs(value.Keypoints) do
+			table.insert(points, {
+				Time = keypoint.Time,
+				Value = keypoint.Value,
+				Envelope = math.max(0, keypoint.Envelope or 0),
+			})
+		end
+	end)
+	if not ok or #points == 0 then
+		return
+	end
+	table.sort(points, function(a, b)
+		return a.Time < b.Time
+	end)
+	if #points == 1 then
+		table.insert(points, { Time = 1, Value = points[1].Value, Envelope = points[1].Envelope })
+	end
+	local low, high = math.huge, -math.huge
+	for _, keypoint in ipairs(points) do
+		low = math.min(low, keypoint.Value - keypoint.Envelope)
+		high = math.max(high, keypoint.Value + keypoint.Envelope)
+	end
+	if low == math.huge or high - low < 0.000001 then
+		local center = low == math.huge and 0 or low
+		low, high = center - 0.5, center + 0.5
+	end
+	local pad = (high - low) * 0.15
+	low -= pad
+	high += pad
+	local function sample(time)
+		for index = 1, #points - 1 do
+			local a, b = points[index], points[index + 1]
+			if time <= b.Time or index == #points - 1 then
+				local span = b.Time - a.Time
+				local alpha = span > 0 and math.clamp((time - a.Time) / span, 0, 1) or 0
+				return a.Value + (b.Value - a.Value) * alpha,
+					math.max(0, a.Envelope + (b.Envelope - a.Envelope) * alpha)
+			end
+		end
+		return points[#points].Value, points[#points].Envelope
+	end
+	local steps = math.clamp(math.floor(width / 2), 8, 64)
+	for index = 0, steps - 1 do
+		local startTime, endTime = index / steps, (index + 1) / steps
+		local startValue, startEnvelope = sample(startTime)
+		local endValue, endEnvelope = sample(endTime)
+		local top = (high - math.max(startValue + startEnvelope, endValue + endEnvelope)) / (high - low) * height
+		local bottom = (high - math.min(startValue - startEnvelope, endValue - endEnvelope)) / (high - low) * height
+		top = math.clamp(top, 0, height)
+		bottom = math.clamp(bottom, 0, height)
+		if bottom - top < 0.5 then
+			bottom = math.min(height, top + 1)
+		end
+		local column = UI.frame(
+			preview,
+			UDim2.fromOffset(index / steps * width, top),
+			UDim2.fromOffset(math.max(2, width / steps + 1), math.max(1, bottom - top)),
+			tokens.color.error,
+			0
+		)
+		column.BackgroundTransparency = 0.6
+		column.ZIndex = 3
+	end
+end
 
-registerAdapter("ColorSequence", readonlyAdapter())
+local function sequenceAdapter(isColor)
+	local typeName = isColor and "ColorSequence" or "NumberSequence"
+	return {
+		height = PROPERTY_HEIGHT,
+		render = function(row, object, property)
+			local button
+			button = UI.button(
+				row,
+				"",
+				UDim2.new(0.45, 6, 0, 2),
+				UDim2.new(0.55, -12, 0, 18),
+				function()
+					local ok, current = pcall(propertyValue, object, property.name)
+					if not ok or typeof(current) ~= typeName then
+						current = property.value
+					end
+					openInspectorSequenceEditor(button, object, property, current, isColor)
+				end,
+				{
+					color = tokens.color.input,
+					hoverColor = tokens.color.hover,
+					textSize = tokens.type.caption,
+					radius = tokens.radius.xs,
+					border = false,
+				}
+			)
+			button.Name = typeName .. "Editor"
+			UI.tooltip(button, "Edit " .. typeName, { placement = "below" })
+			local preview = UI.frame(
+				button,
+				UDim2.fromOffset(2, 2),
+				UDim2.new(1, -4, 1, -4),
+				tokens.color.input,
+				0
+			)
+			preview.Name = "Preview"
+			preview.ZIndex = 2
+			if isColor then
+				preview.BackgroundTransparency = 0
+				preview.ClipsDescendants = true
+				local gradient = UI.create("UIGradient", {
+					Color = typeof(property.value) == "ColorSequence" and property.value
+						or ColorSequence.new(Color3.new(1, 1, 1)),
+					Rotation = 0,
+				}, preview)
+				local lastValue = property.value
+				return {
+					refresh = function(newValue, current)
+						if typeof(newValue) == "ColorSequence" then
+							lastValue = newValue
+						end
+						gradient.Color = lastValue or ColorSequence.new(Color3.new(1, 1, 1))
+						if current and current.mixed then
+							preview.BackgroundTransparency = 0.15
+						else
+							preview.BackgroundTransparency = 0
+						end
+					end,
+				}
+			end
+			preview.BackgroundTransparency = 1
+			preview.ClipsDescendants = true
+			preview.ZIndex = 2
+			local lastValue = property.value
+			local function render(nextValue)
+				if typeof(nextValue) ~= "NumberSequence" then
+					return
+				end
+				lastValue = nextValue
+				drawNumberSequencePreview(preview, nextValue)
+			end
+			render(lastValue)
+			preview:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+				render(lastValue)
+			end)
+			return {
+				refresh = function(newValue)
+					if newValue ~= lastValue then
+						render(newValue)
+					end
+				end,
+			}
+		end,
+	}
+end
+
+registerAdapter("NumberSequence", sequenceAdapter(false))
+
+registerAdapter("ColorSequence", sequenceAdapter(true))
 
 registerAdapter("TweenInfo", readonlyAdapter())
 
@@ -3035,13 +3286,19 @@ renderer.Pool.new("2d", function()
 	if lastRuntimeRole ~= PlaytestTree.role then
 		lastRuntimeRole = PlaytestTree.role
 		closeInspectorColorPicker()
+		closeInspectorSequenceEditor()
 		objectPreview.clear()
 		lastStructure = ""
 		signatureClock = SIGNATURE_INTERVAL
 	end
 	objectPreview.update(
 		list,
-		panel.Visible and not PlaytestTree.role and not dragging and not picker.isActive() and not inspectorColorPopup
+		panel.Visible
+			and not PlaytestTree.role
+			and not dragging
+			and not picker.isActive()
+			and not inspectorColorPopup
+			and not inspectorSequencePopup
 	)
 
 	signatureClock += 1

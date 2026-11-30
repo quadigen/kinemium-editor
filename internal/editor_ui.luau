@@ -1844,6 +1844,7 @@ local componentModules = {
 	require("./Components/graph"),
 	require("./Components/flamegraph"),
 	require("./Components/color_picker"),
+	require("./Components/sequence_editor"),
 	require("./Components/separator"),
 	require("./Components/group"),
 	require("./Components/tab"),
