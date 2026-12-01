@@ -14,6 +14,7 @@ local testCategory = require("@internal/topbar_test")
 local viewCategory = require("@internal/topbar_view")
 local scriptCategory = require("@internal/topbar_script")
 local EditorCategory = require("@internal/topbar_studio")
+local NativePlugins = require("@internal/native_plugins")
 local menuBarController
 local user = require("@internal/user")
 
@@ -88,6 +89,14 @@ local pluginsCategory = {
 						return
 					end
 				end
+			end,
+		},
+		{
+			name = "Native Plugins",
+			section = "Plugins",
+			icon = "Script.svg",
+			callback = function()
+				NativePlugins.openWindow()
 			end,
 		},
 	},
@@ -775,6 +784,9 @@ rebuildFlyout()
 setExpanded(true)
 applyTheme()
 applyBackground()
+task.defer(function()
+	NativePlugins.notifyPending()
+end)
 
 local backgroundConnection = UI.onThemeChanged(applyBackground)
 topbar.Destroying:Connect(function()
