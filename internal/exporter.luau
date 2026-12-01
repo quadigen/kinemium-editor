@@ -961,7 +961,7 @@ local function openOutputFolder(folder)
 	HttpService:OpenURL(prefix .. encoded)
 end
 
-local function exportPlatform(name, config, project, buildFolder, gameFile)
+local function exportPlatform(name, config, project, buildFolder, gameFile, onProgress)
 	local platformFolder = platformOutputFolder(buildFolder, name, config.general.gameType)
 	local singleplayer = config.general.gameType == "Single Player"
 	local icon = config.icon and trim(config.icon) or ""
@@ -982,6 +982,24 @@ local function exportPlatform(name, config, project, buildFolder, gameFile)
 			icon = name == "Windows" and icon ~= "" and projectPath(project, icon) or "",
 		}
 	)
+
+	-- ExportExecutable starts a native worker. Do not re-enable Export until
+	-- that worker has been collected; otherwise a quick retry hits "already running".
+	while ExporterService:IsExporting() do
+		local current = ExporterService:GetExportProgress()
+		if onProgress then
+			onProgress(current)
+		end
+		sleep(0.05)
+	end
+
+	local exportError = ExporterService:GetExportError()
+	if exportError ~= "" then
+		error(exportError, 0)
+	end
+	if onProgress then
+		onProgress(1)
+	end
 	print("Exported " .. name .. " to " .. platformFolder)
 end
 
@@ -1072,7 +1090,17 @@ local function runExport(names)
 		statusLabel.Text = string.format("Exporting %s (%d/%d)...", name, i, #names)
 		setProgress((i - 1) / #names)
 
-		local success, err = pcall(exportPlatform, name, configs[i], project, buildFolder, gameFile)
+		local success, err = pcall(
+			exportPlatform,
+			name,
+			configs[i],
+			project,
+			buildFolder,
+			gameFile,
+			function(current)
+				setProgress(((i - 1) + math.clamp(current or 0, 0, 1)) / #names)
+			end
+		)
 
 		if not success then
 			table.insert(failures, name .. ": " .. tostring(err))

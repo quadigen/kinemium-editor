@@ -530,6 +530,7 @@ local lastViewportWidth = -1
 local lastViewportCount = -1
 local drag = nil
 local selectedSet = {}
+local pendingReveal = nil
 local dragLayer = nil
 local clipboard = nil
 local renaming = nil
@@ -1057,8 +1058,22 @@ local function advanceLayoutBuild(deadline)
 					visibleIndex = job.indices
 					local canvasHeight = #visibleRows * UI.metrics.treeRow + 5
 					list.CanvasSize = UDim2.new(1, 0, 0, canvasHeight)
-					list.CanvasPosition =
-						Vector2.new(0, math.min(list.CanvasPosition.Y, math.max(0, canvasHeight - list.AbsoluteSize.Y)))
+					local canvasY = math.min(list.CanvasPosition.Y, math.max(0, canvasHeight - list.AbsoluteSize.Y))
+					if pendingReveal ~= nil then
+						local revealIndex = visibleIndex[pendingReveal]
+						if revealIndex ~= nil then
+							local rowHeight = UI.metrics.treeRow
+						local rowTop = (revealIndex - 1) * rowHeight
+						local rowBottom = rowTop + rowHeight
+						if rowTop < canvasY then
+							canvasY = rowTop
+						elseif rowBottom > canvasY + list.AbsoluteSize.Y then
+							canvasY = rowBottom - list.AbsoluteSize.Y
+						end
+					end
+					pendingReveal = nil
+				end
+					list.CanvasPosition = Vector2.new(0, math.max(0, canvasY))
 					updateViewport(true)
 				end
 				layoutJob = nil
@@ -1108,8 +1123,10 @@ Selection.SelectionChanged:Connect(function()
 	if PlaytestTree.role then
 		return
 	end
+	local selection = Selection:Get() or {}
+	local primary = selection[1]
 	local nextSelected = {}
-	for _, instance in ipairs(Selection:Get()) do
+	for _, instance in ipairs(selection) do
 		nextSelected[instance] = true
 		if not selectedSet[instance] then
 			updateRowSelection(instance, true)
@@ -1121,6 +1138,36 @@ Selection.SelectionChanged:Connect(function()
 		end
 	end
 	selectedSet = nextSelected
+
+	-- Selection from the viewport/properties panel should reveal its Explorer
+	-- row. A row already mounted in the visible viewport needs no scroll.
+	pendingReveal = nil
+	if primary ~= nil then
+		local index = visibleIndex[primary]
+		if index ~= nil then
+			local rowHeight = UI.metrics.treeRow
+			local rowTop = (index - 1) * rowHeight
+			local rowBottom = rowTop + rowHeight
+			local viewTop = list.CanvasPosition.Y
+			local viewBottom = viewTop + list.AbsoluteSize.Y
+			if rowTop < viewTop then
+				viewTop = rowTop
+			elseif rowBottom > viewBottom then
+				viewTop = rowBottom - list.AbsoluteSize.Y
+			end
+			list.CanvasPosition = Vector2.new(0, math.max(0, viewTop))
+		else
+			-- A collapsed ancestor hides the row from the current index. Expand
+			-- the complete ancestor chain and reveal it after the next layout.
+			pendingReveal = primary
+			local ancestor = primary.Parent
+			while ancestor ~= nil and ancestor ~= game do
+				expanded[ancestor] = true
+				ancestor = ancestor.Parent
+			end
+			invalidateTree(true)
+		end
+	end
 end)
 searchField.TextChanged:Connect(function()
 	filter = string.lower(searchField.Text or "")
