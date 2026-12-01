@@ -414,6 +414,16 @@ local serviceOrder = {
 local showAllServices = Preferences.get("showAllExplorerServices")
 local function sortedChildren(parent)
 	local children = parent:GetChildren()
+	-- Internal union source folders live in ServerStorage so their meshes and
+	-- asset references are saved with the project, but they are not user content.
+	local filtered = {}
+	for _, child in ipairs(children) do
+		local isInternal = type(child) ~= "table" and child:GetAttribute("KinemiumInternal") == true
+		if not isInternal then
+			table.insert(filtered, child)
+		end
+	end
+	children = filtered
 	-- Keep the ordinary DataModel objects intact. Hide only extra top-level
 	-- services, including when Explorer builds its search index.
 	if parent == game and not showAllServices and not PlaytestTree.role then

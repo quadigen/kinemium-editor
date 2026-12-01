@@ -439,6 +439,7 @@ rebuildFlyout = function()
 			colors = colors,
 			radius = buttonRadius(),
 			selected = definition.selected == true,
+			enabled = definition.enabled ~= false,
 			onClick = safeAction(function(item)
 				fireRoute(definition.route)
 

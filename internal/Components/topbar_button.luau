@@ -97,9 +97,12 @@ return function(ctx)
 			hovered = false,
 			pressed = false,
 			selected = options.selected == true,
+			enabled = options.enabled ~= false,
 			running = true,
 			destroyed = false,
 		}
+		item.Active = state.enabled
+		item.Selectable = state.enabled
 
 		state.select = state.selected and 1 or 0
 
@@ -113,9 +116,12 @@ return function(ctx)
 			item.BackgroundColor3 = color
 
 			-- label brightens with hover / selection
-			label.TextColor3 = p.subtext:Lerp(p.text, math.max(state.hover, state.select))
+			label.TextColor3 = state.enabled
+				and p.subtext:Lerp(p.text, math.max(state.hover, state.select))
+				or p.subtext:Lerp(p.surface, 0.45)
 
 			if icon then
+				icon.ImageTransparency = state.enabled and 0 or 0.55
 				local scale = 1 + hoverScale * state.hover - pressScale * state.press
 				local px = math.max(math.floor(iconSize * scale + 0.5), 1)
 				local lift = hoverLift * state.hover * (1 - state.press)
@@ -149,7 +155,7 @@ return function(ctx)
 
 		local inputEnded
 		item.MouseButton1Down:Connect(function()
-			if state.destroyed then return end
+			if state.destroyed or not state.enabled then return end
 			state.pressed = true
 			if not inputEnded then
 				inputEnded = UserInputService.InputEnded:Connect(function(input)
@@ -166,7 +172,9 @@ return function(ctx)
 
 		if onClick then
 			item.MouseButton1Click:Connect(function()
-				onClick(item, definition)
+				if state.enabled then
+					onClick(item, definition)
+				end
 			end)
 		end
 
@@ -223,8 +231,8 @@ return function(ctx)
 					inputEnded = nil
 				end
 			end
-			local hoverTarget = (hoverEnabled and state.hovered and not state.pressed) and 1 or 0
-			local pressTarget = (hoverEnabled and state.pressed) and 1 or 0
+			local hoverTarget = (state.enabled and hoverEnabled and state.hovered and not state.pressed) and 1 or 0
+			local pressTarget = (state.enabled and hoverEnabled and state.pressed) and 1 or 0
 			local selectTarget = state.selected and 1 or 0
 
 			local moving = false
@@ -282,6 +290,21 @@ return function(ctx)
 
 		function controller:IsSelected()
 			return state.selected
+		end
+
+		function controller:SetEnabled(enabled)
+			state.enabled = enabled == true
+			item.Active = state.enabled
+			item.Selectable = state.enabled
+			if not state.enabled then
+				state.hovered = false
+				state.pressed = false
+			end
+			wake()
+		end
+
+		function controller:IsEnabled()
+			return state.enabled
 		end
 
 		function controller:SetText(text)
