@@ -358,6 +358,7 @@ function NativePlugins.notifyPending(onReview)
 	if count == 0 then
 		return
 	end
+	local reviewRequested = false
 	local _, _, controller = UI.prompt({
 		name = "NativePluginsStartupWarning",
 		title = "Native plugins detected",
@@ -376,15 +377,22 @@ function NativePlugins.notifyPending(onReview)
 				text = "Review Plugins",
 				role = "primary",
 				callback = function()
-					if onReview then
-						onReview()
-					else
-						NativePlugins.openWindow()
-					end
+					reviewRequested = true
 				end,
 			},
 		},
 	})
+	controller.screenGui.Destroying:Connect(function()
+		if reviewRequested then
+			task.defer(function()
+				if onReview then
+					onReview()
+				else
+					NativePlugins.openWindow()
+				end
+			end)
+		end
+	end)
 	controller:Open()
 end
 
