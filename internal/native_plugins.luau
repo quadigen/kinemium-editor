@@ -341,8 +341,6 @@ function NativePlugins.openWindow()
 	)
 	local overlay = UI.widgetOverlay()
 	overlay.Enabled = true
-	overlay.DisplayOrder = 5000
-	overlay.RenderOnTop = true
 	panel.AnchorPoint = Vector2.new(0.5, 0.5)
 	panel.ZIndex = 500000
 	panel.Visible = true
