@@ -5,6 +5,7 @@ local ExportService = game:GetService("ExportService")
 local Project = game:GetService("Project")
 local Filesystem = game:GetService("Filesystem")
 local ExporterService = game:GetService("ExporterService")
+local NativeExtensionDependencies = require("@internal/native_extension_dependencies")
 
 local tokens = UI.tokens
 
@@ -961,7 +962,7 @@ local function openOutputFolder(folder)
 	HttpService:OpenURL(prefix .. encoded)
 end
 
-local function exportPlatform(name, config, project, buildFolder, gameFile, onProgress)
+local function exportPlatform(name, config, project, buildFolder, gameFile, nativeExtensions, onProgress)
 	local platformFolder = platformOutputFolder(buildFolder, name, config.general.gameType)
 	local singleplayer = config.general.gameType == "Single Player"
 	local icon = config.icon and trim(config.icon) or ""
@@ -979,6 +980,7 @@ local function exportPlatform(name, config, project, buildFolder, gameFile, onPr
 			console = config.console,
 			clean = config.general.clean,
 			compression = config.compression,
+			nativeExtensions = nativeExtensions,
 			icon = name == "Windows" and icon ~= "" and projectPath(project, icon) or "",
 		}
 	)
@@ -1063,6 +1065,7 @@ local function runExport(names)
 	local failures = {}
 
 	local project, buildFolder, gameFile
+	local nativeExtensions = {}
 	local prepared, prepareError = pcall(function()
 		local active = Project:GetActiveProject()
 		assert(active and active.Path and active.Path ~= "", "Open a project before exporting.")
@@ -1073,6 +1076,7 @@ local function runExport(names)
 			assert(Filesystem:CreateFolder(project, "build") ~= "", "Could not create " .. snapshotFolder)
 		end
 		gameFile = snapshotFolder .. "/game.kine"
+		nativeExtensions = NativeExtensionDependencies.GetRequiredArchivePaths()
 		assert(ExportService:ExportToFile(gameFile, buildFolder), "Could not save the game map for export.")
 	end)
 	if not prepared then
@@ -1097,6 +1101,7 @@ local function runExport(names)
 			project,
 			buildFolder,
 			gameFile,
+			nativeExtensions,
 			function(current)
 				setProgress(((i - 1) + math.clamp(current or 0, 0, 1)) / #names)
 			end

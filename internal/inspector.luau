@@ -813,6 +813,9 @@ local function setProperty(object, propertyName, value, suppressHistory)
 	end
 	local attribute = attributeName(propertyName)
 	local before = propertyValue(object, propertyName)
+	if typeof(before) == "Content" and type(value) == "string" then
+		value = Content.fromUri(value)
+	end
 	local success = pcall(function()
 		if attribute then
 			object:SetAttribute(attribute, value)
@@ -1763,6 +1766,44 @@ registerAdapter("string", {
 		return textFieldController(field, function(value)
 			return tostring(value or "")
 		end)
+	end,
+})
+
+registerAdapter("Content", {
+	height = PROPERTY_HEIGHT,
+
+	render = function(row, object, property)
+		local function contentUri(value)
+			return value and value.Uri or ""
+		end
+
+		if readonlyProperties[property.name] then
+			return textFieldController(readonlyField(row, contentUri(property.value)), contentUri)
+		end
+
+		local field = valueField(row, property.mixed and "" or contentUri(property.value), {
+			placeholder = "Asset URI or file path",
+		})
+		local edited = false
+		field.Focused:Connect(function()
+			edited = false
+		end)
+		field:GetPropertyChangedSignal("Text"):Connect(function()
+			if field:IsFocused() then
+				edited = true
+			end
+		end)
+
+		watchEditor(field, function()
+			if not edited then
+				return
+			end
+			edited = false
+			local uri = clean(field.Text or "")
+			setProperty(object, property.name, Content.fromUri(uri))
+		end)
+
+		return textFieldController(field, contentUri)
 	end,
 })
 
