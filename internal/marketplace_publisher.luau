@@ -343,14 +343,23 @@ local function uploadNativeExtension(session, uploaded)
 		end
 	end)
 	y += rowHeight + buttonHeight + gap
-	UI.label(
+	local warningIcon = UI.image(
+		content,
+		"builtin://global-icons/Warning.svg",
+		UDim2.fromOffset(0, y + 3),
+		UDim2.fromOffset(14, 14)
+	)
+	warningIcon.ImageColor3 = colors.warning
+	local warningText = UI.label(
 		content,
 		"The ZIP must contain extension.json at its root and the native library referenced by its manifest. Native code runs outside the Luau sandbox and can access the host system.",
-		UDim2.fromOffset(0, y),
-		UDim2.new(1, 0, 0, rowHeight * 2),
+		UDim2.fromOffset(20, y),
+		UDim2.new(1, -20, 0, rowHeight * 2),
 		tokens.type.caption,
 		colors.muted
 	)
+	warningText.TextWrapped = true
+	warningText.TextYAlignment = Enum.TextYAlignment.Top
 end
 
 local function editChangelog(session, plugin, version, updated)

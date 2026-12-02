@@ -61,7 +61,7 @@ local function capabilities(plugin)
 end
 
 local function approval(plugin, refresh)
-	if plugin.Loaded or plugin.Enabled == false or plugin.Warning ~= "" then
+	if plugin.Loaded or plugin.Enabled == false or tostring(plugin.Warning or "") ~= "" then
 		return
 	end
 	local name = tostring(plugin.Name or plugin.Id)
@@ -181,7 +181,7 @@ local function rebuild(mount)
 
 	local pending = 0
 	for _, plugin in ipairs(entries) do
-		if not plugin.Loaded and plugin.Enabled ~= false and plugin.Warning == "" then
+		if not plugin.Loaded and plugin.Enabled ~= false and tostring(plugin.Warning or "") == "" then
 			pending += 1
 		end
 	end
@@ -369,6 +369,207 @@ function NativePlugins.mount(page, options)
 	mounted[page] = mount
 	page.Destroying:Connect(function()
 		mounted[page] = nil
+	end)
+	mount.refresh()
+	return mount.refresh
+end
+
+
+local inlineMounted = {}
+
+local function rebuildInline(mount)
+	local parent = mount.page
+	if not UI.isAlive(parent) then
+		return 0, 0
+	end
+	UI.forgetButtons(parent)
+	UI.clear(parent)
+
+	local entries, err, extensionDirectory = query()
+	local needle = mount.filter or ""
+	if not err and needle ~= "" then
+		local filtered = {}
+		for _, plugin in ipairs(entries) do
+			local fields = {
+				tostring(plugin.Name or ""),
+				tostring(plugin.Id or ""),
+				tostring(plugin.Description or ""),
+				tostring(plugin.Author or ""),
+				tostring(plugin.Library or ""),
+			}
+			if string.find(string.lower(table.concat(fields, " ")), needle, 1, true) then
+				table.insert(filtered, plugin)
+			end
+		end
+		entries = filtered
+	end
+
+	local y = 0
+	local warningIcon = UI.image(
+		parent,
+		"builtin://global-icons/Warning.svg",
+		UDim2.fromOffset(2, 8),
+		UDim2.fromOffset(16, 16)
+	)
+	warningIcon.ImageColor3 = colors.warning
+	local warningText = text(
+		parent,
+		"Native code runs outside the Luau sandbox and can access your computer. Review each plugin before loading.",
+		UDim2.fromOffset(24, 0),
+		UDim2.new(1, -30, 0, 34),
+		colors.warning,
+		UI.tokens.type.caption
+	)
+	warningText.TextWrapped = true
+	warningText.TextYAlignment = Enum.TextYAlignment.Center
+	y = 36
+
+	local summary
+	if err then
+		summary = "Native plugin service unavailable: " .. tostring(err)
+	else
+		local pending = 0
+		for _, plugin in ipairs(entries) do
+			if not plugin.Loaded and plugin.Enabled ~= false and tostring(plugin.Warning or "") == "" then
+				pending += 1
+			end
+		end
+		summary = string.format("%d native plugin(s), %d awaiting review", #entries, pending)
+	end
+	local status = text(
+		parent,
+		summary,
+		UDim2.fromOffset(2, y),
+		UDim2.new(1, -4, 0, 17),
+		err and colors.error or colors.muted,
+		UI.tokens.type.caption
+	)
+	status.TextTruncate = Enum.TextTruncate.AtEnd
+	y += 18
+
+	if not err and type(extensionDirectory) == "string" and extensionDirectory ~= "" then
+		local directory = text(
+			parent,
+			"Extensions: " .. extensionDirectory,
+			UDim2.fromOffset(2, y),
+			UDim2.new(1, -4, 0, 16),
+			colors.muted,
+			UI.tokens.type.caption
+		)
+		directory.TextTruncate = Enum.TextTruncate.AtEnd
+		directory.TextWrapped = false
+		y += 18
+	end
+
+	if err then
+		return y + 2, 0
+	end
+	if #entries == 0 then
+		local empty = UI.card(
+			parent,
+			UDim2.fromOffset(1, y + 1),
+			UDim2.new(1, -8, 0, 30),
+			{ color = colors.panel, radius = UI.tokens.radius.xs, border = true, borderColor = colors.border }
+		)
+		local label = text(
+			empty,
+			needle ~= "" and "No native plugins match this search." or "No native plugins installed.",
+			UDim2.fromOffset(8, 4),
+			UDim2.new(1, -16, 0, 22),
+			colors.muted,
+			UI.tokens.type.caption
+		)
+		label.TextTruncate = Enum.TextTruncate.AtEnd
+		return y + 34, 0
+	end
+
+	for index, plugin in ipairs(entries) do
+		local row = UI.frame(
+			parent,
+			UDim2.fromOffset(1, y),
+			UDim2.new(1, -8, 0, 23),
+			index % 2 == 0 and colors.rowEven or colors.rowOdd
+		)
+		row.BackgroundTransparency = 0.12
+
+		local icon = UI.image(
+			row,
+			"builtin://icons/File.svg",
+			UDim2.fromOffset(4, 4),
+			UDim2.fromOffset(14, 14)
+		)
+		icon.ImageColor3 = colors.subtext
+
+		local name = tostring(plugin.Name or plugin.Id)
+		local version = tostring(plugin.Version or "?")
+		local title = text(
+			row,
+			name .. "  v" .. version,
+			UDim2.fromOffset(24, 0),
+			UDim2.new(0.48, -24, 1, 0),
+			colors.text,
+			UI.tokens.type.caption
+		)
+		title.TextTruncate = Enum.TextTruncate.AtEnd
+
+		local isUnavailable = tostring(plugin.Warning or "") ~= ""
+		local state = plugin.Loaded and "Loaded"
+			or (isUnavailable and "Unavailable" or (plugin.Enabled == false and "Disabled" or "Awaiting review"))
+		local stateLabel = text(
+			row,
+			state,
+			UDim2.new(0.5, 0, 0, 0),
+			UDim2.new(0.22, -4, 1, 0),
+			plugin.Loaded and colors.success or (isUnavailable and colors.error or (plugin.Enabled == false and colors.muted or colors.warning)),
+			UI.tokens.type.caption
+		)
+		stateLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+		if plugin.Loaded then
+			UI.button(
+				row,
+				"Unload",
+				UDim2.new(1, -76, 0.5, -10),
+				UDim2.fromOffset(70, 20),
+				function()
+					unload(plugin, mount.refresh)
+				end,
+				{ icon = "builtin://global-icons/x.svg", iconSize = 12, radius = UI.tokens.radius.xs }
+			)
+		elseif plugin.Enabled ~= false and not isUnavailable then
+			UI.button(
+				row,
+				"Review and Load",
+				UDim2.new(1, -116, 0.5, -10),
+				UDim2.fromOffset(110, 20),
+				function()
+					approval(plugin, mount.refresh)
+				end,
+				{ icon = "builtin://global-icons/Warning.svg", iconSize = 12, textColor = colors.warning, radius = UI.tokens.radius.xs }
+			)
+		end
+		y += 25
+	end
+
+	return y + 2, #entries
+end
+
+function NativePlugins.mountInline(page)
+	local existing = inlineMounted[page]
+	if existing then
+		return existing.refresh
+	end
+	local mount = { page = page, filter = "" }
+	mount.refresh = function(filter)
+		if filter ~= nil then
+			mount.filter = string.lower(tostring(filter))
+		end
+		return rebuildInline(mount)
+	end
+	inlineMounted[page] = mount
+	page.Destroying:Connect(function()
+		UI.forgetButtons(page)
+		inlineMounted[page] = nil
 	end)
 	mount.refresh()
 	return mount.refresh
