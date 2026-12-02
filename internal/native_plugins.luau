@@ -173,6 +173,7 @@ local function rebuild(mount)
 				tostring(plugin.Description or ""),
 				tostring(plugin.Author or ""),
 				tostring(plugin.Library or ""),
+				tostring(plugin.MarketplacePackage or ""),
 			}
 			if string.find(string.lower(table.concat(fields, " ")), needle, 1, true) then
 				table.insert(filtered, plugin)
@@ -226,6 +227,9 @@ local function rebuild(mount)
 		)
 		icon.ImageColor3 = colors.subtext
 		local title = tostring(plugin.Name or plugin.Id)
+		if tostring(plugin.MarketplacePackage or "") ~= "" then
+			title = tostring(plugin.MarketplacePackage) .. "  ·  " .. title
+		end
 		text(
 			card,
 			title .. "   v" .. tostring(plugin.Version or "?"),
@@ -396,6 +400,7 @@ local function rebuildInline(mount)
 				tostring(plugin.Description or ""),
 				tostring(plugin.Author or ""),
 				tostring(plugin.Library or ""),
+				tostring(plugin.MarketplacePackage or ""),
 			}
 			if string.find(string.lower(table.concat(fields, " ")), needle, 1, true) then
 				table.insert(filtered, plugin)
@@ -418,6 +423,7 @@ local function rebuildInline(mount)
 			tostring(plugin.Enabled),
 			tostring(plugin.Warning or ""),
 			tostring(plugin.Library or ""),
+			tostring(plugin.MarketplacePackage or ""),
 			capabilities(plugin),
 		}, "\\31"))
 	end
@@ -529,6 +535,9 @@ local function rebuildInline(mount)
 		icon.ImageColor3 = colors.subtext
 
 		local name = tostring(plugin.Name or plugin.Id)
+		if tostring(plugin.MarketplacePackage or "") ~= "" then
+			name = tostring(plugin.MarketplacePackage) .. "  ·  " .. name
+		end
 		local version = tostring(plugin.Version or "?")
 		local title = text(
 			row,
