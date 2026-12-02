@@ -123,6 +123,28 @@ local function responseError(response)
 	return "HTTP " .. tostring(response.StatusCode)
 end
 
+local function RequestAwait(request)
+	local current = coroutine.running()
+	if current == nil then
+		return HttpService:RequestAsync(request)
+	end
+
+	local queued, queueError = pcall(function()
+		HttpService:RequestAsync(request, function(response)
+			if coroutine.status(current) == "suspended" then
+				local resumed, resumeError = coroutine.resume(current, response)
+				if not resumed then
+					warn("[PackageUpload] request continuation failed:", tostring(resumeError))
+				end
+			end
+		end)
+	end)
+	if not queued then
+		error(queueError, 0)
+	end
+	return coroutine.yield()
+end
+
 local function uploadPackageImage(session, namespace, name, asset, path)
 	if path == nil then
 		return
@@ -145,7 +167,7 @@ local function uploadPackageImage(session, namespace, name, asset, path)
 	)
 
 	local requestOk, response = pcall(function()
-		return HttpService:RequestAsync({
+		return RequestAwait({
 			Url = url,
 			Method = "POST",
 			Headers = {

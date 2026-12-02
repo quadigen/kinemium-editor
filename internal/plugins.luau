@@ -6,6 +6,7 @@ local Plugins = {}
 local colors = UI.tokens.color
 local tokens = UI.tokens
 local Packages = game:GetService("Packages")
+local PluginService = game:GetService("Plugin")
 local RunService = game:GetService("RunService")
 
 local INSET = UI.metrics.panelInset
@@ -22,6 +23,8 @@ local luauList
 local nativeSection
 local nativeSectionHeader
 local nativeRefresh
+local activeSection
+local activeSectionHeader
 local refreshConnection
 local refreshAll
 local sourceEntries = {}
@@ -44,20 +47,27 @@ local function packageFields(entry)
 	local package = type(packageData.package) == "table" and packageData.package or {}
 	local version = type(packageData.version) == "table" and packageData.version or {}
 	local manifest = type(version.manifest) == "table" and version.manifest or {}
-	return package, version, manifest
+	return package, version, manifest, packageData
 end
 
 local function isNativePlugin(entry)
 	if entry.isNativePlugin == true then
 		return true
 	end
-	local package, _, manifest = packageFields(entry)
+	local package, version, manifest, packageData = packageFields(entry)
 	local types = {
 		entry.itemType,
 		entry.type,
+		entry.packageType,
+		packageData.itemType,
+		packageData.type,
 		package.itemType,
 		package.type,
+		version.itemType,
+		version.type,
+		manifest.itemType,
 		manifest.type,
+		manifest.runtime,
 	}
 	for _, value in ipairs(types) do
 		if type(value) == "string" then
@@ -68,11 +78,20 @@ local function isNativePlugin(entry)
 		end
 	end
 	return entry.native == true
+		or packageData.native == true
 		or package.native == true
+		or version.native == true
+		or manifest.native == true
+		or tagExists(entry.tags, "native")
 		or tagExists(entry.tags, "native-plugin")
 		or tagExists(entry.tags, "native-extension")
+		or tagExists(packageData.tags, "native")
+		or tagExists(packageData.tags, "native-plugin")
+		or tagExists(packageData.tags, "native-extension")
+		or tagExists(package.tags, "native")
 		or tagExists(package.tags, "native-plugin")
 		or tagExists(package.tags, "native-extension")
+		or tagExists(manifest.tags, "native")
 		or tagExists(manifest.tags, "native-plugin")
 		or tagExists(manifest.tags, "native-extension")
 end
@@ -84,12 +103,18 @@ local function isLuauPlugin(entry)
 	if entry.isPlugin == true then
 		return true
 	end
-	local package, _, manifest = packageFields(entry)
+	local package, version, manifest, packageData = packageFields(entry)
 	local types = {
 		entry.itemType,
 		entry.type,
+		entry.packageType,
+		packageData.itemType,
+		packageData.type,
 		package.itemType,
 		package.type,
+		version.itemType,
+		version.type,
+		manifest.itemType,
 		manifest.type,
 	}
 	for _, value in ipairs(types) do
@@ -98,7 +123,9 @@ local function isLuauPlugin(entry)
 		end
 	end
 	return tagExists(entry.tags, "plugin")
+		or tagExists(packageData.tags, "plugin")
 		or tagExists(package.tags, "plugin")
+		or tagExists(version.tags, "plugin")
 		or tagExists(manifest.tags, "plugin")
 end
 
@@ -127,7 +154,10 @@ local function latestLuauPlugins(entries)
 	local latest = {}
 	for _, entry in ipairs(entries) do
 		if type(entry) == "table" and isLuauPlugin(entry) then
-			local id = tostring(entry.pluginId or (tostring(entry.namespace) .. "/" .. tostring(entry.name)))
+			local namespace = tostring(entry.namespace or "")
+			local name = tostring(entry.name or "")
+			local packageId = namespace ~= "" and name ~= "" and (namespace .. "/" .. name) or ""
+			local id = packageId ~= "" and packageId or tostring(entry.pluginId or (name .. "@" .. tostring(entry.version or "")))
 			local current = latest[id]
 			local downloadedAt = tonumber(entry.downloadedAt) or 0
 			local previousAt = current and (tonumber(current.downloadedAt) or 0) or -1
@@ -210,10 +240,30 @@ local function clearLuauRows()
 	UI.clear(luauList)
 end
 
-local function renderLuauPlugins()
-	clearLuauRows()
+local renderedLuauSignature = nil
+local renderedLuauHeight = 0
 
+local function renderLuauPlugins()
 	local entries = filteredLuauPlugins()
+	local signatureParts = { query }
+	for _, entry in ipairs(entries) do
+		table.insert(signatureParts, table.concat({
+			tostring(entry.pluginId or ""),
+			tostring(entry.namespace or ""),
+			tostring(entry.name or ""),
+			tostring(entry.version or ""),
+			tostring(entry.downloadedAt or ""),
+			tostring(entry.enabled),
+			tostring(entry.loaded),
+		}, "|"))
+	end
+	local signature = table.concat(signatureParts, "\\n")
+	if signature == renderedLuauSignature then
+		return #entries, renderedLuauHeight
+	end
+	renderedLuauSignature = signature
+
+	clearLuauRows()
 	local y = 0
 
 	if #entries == 0 then
@@ -296,7 +346,97 @@ local function renderLuauPlugins()
 	end
 
 	luauList.Size = UDim2.new(1, -2 * INSET, 0, math.max(y, 1))
+	renderedLuauHeight = y
 	return #entries, y
+end
+
+local activeToolbarSignature = nil
+local activeToolbarHeight = 0
+
+local function renderActiveToolbars()
+	local ok, entries = pcall(function()
+		return PluginService:__GetLoadedPluginToolbars()
+	end)
+	if not ok or type(entries) ~= "table" then
+		entries = {}
+	end
+
+	local filtered = {}
+	for _, entry in ipairs(entries) do
+		if type(entry) == "table" then
+			local values = { tostring(entry.title or "") }
+			for _, button in ipairs(entry.buttons or {}) do
+				table.insert(values, tostring(button))
+			end
+			if query == "" or string.find(string.lower(table.concat(values, " ")), query, 1, true) then
+				table.insert(filtered, entry)
+			end
+		end
+	end
+
+	local signatureParts = { query }
+	for _, entry in ipairs(filtered) do
+		table.insert(signatureParts, tostring(entry.title or "") .. "|" .. tostring(entry.buttonCount or #entry.buttons))
+		for _, button in ipairs(entry.buttons or {}) do
+			table.insert(signatureParts, tostring(button))
+		end
+	end
+	local signature = table.concat(signatureParts, "\\n")
+	if signature == activeToolbarSignature then
+		return activeToolbarHeight, #filtered
+	end
+	activeToolbarSignature = signature
+	UI.forgetButtons(activeSection)
+	UI.clear(activeSection)
+
+	local y = 0
+	if #filtered == 0 then
+		local empty = UI.label(
+			activeSection,
+			query == "" and "No plugin toolbars are active in this session." or "No active plugin toolbars match this search.",
+			UDim2.fromOffset(8, 5),
+			UDim2.new(1, -16, 0, 24),
+			tokens.type.caption,
+			colors.muted
+		)
+		empty.TextTruncate = Enum.TextTruncate.AtEnd
+		y = 32
+	else
+		for index, entry in ipairs(filtered) do
+			local title = tostring(entry.title or "Unnamed toolbar")
+			local buttons = entry.buttons or {}
+			local buttonNames = #buttons > 0 and table.concat(buttons, ", ") or "No buttons"
+			local row = UI.frame(
+				activeSection,
+				UDim2.fromOffset(1, y),
+				UDim2.new(1, -8, 0, ROW_HEIGHT),
+				index % 2 == 0 and colors.rowEven or colors.rowOdd
+			)
+			row.BackgroundTransparency = 0.12
+			local titleLabel = UI.label(
+				row,
+				title,
+				UDim2.fromOffset(8, 2),
+				UDim2.new(0.42, -8, 0, 20),
+				tokens.type.small,
+				colors.text
+			)
+			titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			local detail = UI.label(
+				row,
+				string.format("%d button(s)  ·  %s", tonumber(entry.buttonCount) or #buttons, buttonNames),
+				UDim2.new(0.42, 0, 0, 2),
+				UDim2.new(0.58, -12, 0, 20),
+				tokens.type.caption,
+				colors.muted
+			)
+			detail.TextTruncate = Enum.TextTruncate.AtEnd
+			y += ROW_HEIGHT + 1
+		end
+	end
+
+	activeToolbarHeight = y
+	return y, #filtered
 end
 
 local function scrollToSection(section)
@@ -316,9 +456,25 @@ local function updateLayout()
 	local nativeHeight, nativeCount = nativeRefresh(query)
 	nativeHeight = math.max(1, tonumber(nativeHeight) or 1)
 	nativeSection.Size = UDim2.new(1, -2 * INSET, 0, nativeHeight)
-	scroll.CanvasSize = UDim2.new(1, 0, 0, y + UI.metrics.sectionRow + nativeHeight + INSET)
 
-	countLabel.Text = string.format("%d Luau / %d native", luauCount, tonumber(nativeCount) or 0)
+	local activeY = y + UI.metrics.sectionRow + nativeHeight + tokens.space.md
+	activeSectionHeader.Position = UDim2.fromOffset(1, activeY)
+	activeSection.Position = UDim2.fromOffset(1, activeY + UI.metrics.sectionRow)
+	local activeHeight, activeCount = renderActiveToolbars()
+	activeSection.Size = UDim2.new(1, -2 * INSET, 0, math.max(1, activeHeight))
+	scroll.CanvasSize = UDim2.new(
+		1,
+		0,
+		0,
+		activeY + UI.metrics.sectionRow + activeHeight + INSET
+	)
+
+	countLabel.Text = string.format(
+		"%d installed / %d active / %d native",
+		luauCount,
+		activeCount or 0,
+		nativeCount or 0
+	)
 	return luauCount, nativeCount
 end
 
@@ -336,6 +492,11 @@ refreshAll = function()
 end
 
 local function createWindow()
+	renderedLuauSignature = nil
+	renderedLuauHeight = 0
+	activeToolbarSignature = nil
+	activeToolbarHeight = 0
+
 	local panel, content = UI.window(
 		"PluginsManager",
 		UDim2.fromScale(0.5, 0.5),
@@ -455,6 +616,24 @@ local function createWindow()
 	nativeSection.BackgroundTransparency = 1
 	nativeRefresh = NativePlugins.mountInline(nativeSection)
 
+	local activeY = nativeY + UI.metrics.sectionRow + tokens.space.md
+	local activeHeader, activeTitle = UI.sectionHeader(
+		scroll,
+		"Active Plugin Toolbars",
+		UDim2.fromOffset(1, activeY),
+		UDim2.new(1, -8, 0, UI.metrics.sectionRow),
+		{ transparent = true, separator = true }
+	)
+	activeTitle.TextColor3 = colors.text
+	activeSectionHeader = activeHeader
+	activeSection = UI.frame(
+		scroll,
+		UDim2.fromOffset(1, activeY + UI.metrics.sectionRow),
+		UDim2.new(1, -2 * INSET, 0, 1),
+		colors.panel
+	)
+	activeSection.BackgroundTransparency = 1
+
 	statusLabel = UI.label(
 		content,
 		"",
@@ -467,19 +646,31 @@ local function createWindow()
 
 	local pendingQuery = ""
 	local countdown = -1
+	local inventoryElapsed = 0
 	search:GetPropertyChangedSignal("Text"):Connect(function()
 		pendingQuery = string.lower(search.Text or "")
 		countdown = SEARCH_DELAY
 	end)
 
 	refreshConnection = RunService.Heartbeat:Connect(function(dt)
-		if countdown < 0 then
+		if not UI.isAlive(window) or not window.Visible then
 			return
 		end
-		countdown -= dt
-		if countdown < 0 then
-			query = pendingQuery
-			updateLayout()
+
+		if countdown >= 0 then
+			countdown -= dt
+			if countdown < 0 then
+				query = pendingQuery
+				updateLayout()
+			end
+		end
+
+		inventoryElapsed += dt
+		if inventoryElapsed >= 2 then
+			inventoryElapsed = 0
+			if countdown < 0 then
+				refreshAll()
+			end
 		end
 	end)
 
@@ -492,6 +683,9 @@ local function createWindow()
 		UI.forgetButtons(content)
 		if nativeSection then
 			UI.forgetButtons(nativeSection)
+		end
+		if activeSection then
+			UI.forgetButtons(activeSection)
 		end
 		window = nil
 		search = nil

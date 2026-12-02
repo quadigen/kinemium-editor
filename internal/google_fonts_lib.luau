@@ -22,8 +22,30 @@ local MAX_ROWS = 100
 local PAD = 8
 local PREVIEW_HEIGHT = 132
 
+local function RequestAwait(request)
+	local current = coroutine.running()
+	if current == nil then
+		return HttpService:RequestAsync(request)
+	end
+
+	local queued, queueError = pcall(function()
+		HttpService:RequestAsync(request, function(response)
+			if coroutine.status(current) == "suspended" then
+				local resumed, resumeError = coroutine.resume(current, response)
+				if not resumed then
+					warn("[GoogleFonts] request continuation failed:", tostring(resumeError))
+				end
+			end
+		end)
+	end)
+	if not queued then
+		error(queueError, 0)
+	end
+	return coroutine.yield()
+end
+
 local function Get(url, userAgent)
-	local response = HttpService:RequestAsync({
+	local response = RequestAwait({
 		Url = url,
 		Method = "GET",
 		Headers = {

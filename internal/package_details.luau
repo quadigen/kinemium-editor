@@ -1262,6 +1262,38 @@ return function(parent, options)
 
 		local previewRendered, previewError = renderSafely(plugin, plugin.Raw)
 
+		local function finishFetch(ok, data, fetchError)
+			if serial ~= state.serial or not state.open then
+				return
+			end
+
+			setCrumb(plugin)
+			if ok then
+				local rendered, err = renderSafely(plugin, data)
+				if not rendered then
+					reportRenderFailure(err)
+				end
+			else
+				UI.toast("marketplace-details-fetch", {
+					type = "error",
+					title = "Could not load package details",
+					message = tostring(fetchError or "Request failed."),
+				})
+				if not previewRendered then
+					reportRenderFailure(previewError)
+				end
+			end
+		end
+
+		if options.fetchAsync then
+			setCrumb(plugin, "LOADING")
+			local started, startError = pcall(options.fetchAsync, plugin, finishFetch)
+			if not started then
+				finishFetch(false, nil, startError)
+			end
+			return
+		end
+
 		if not options.fetch then
 			if not previewRendered then
 				reportRenderFailure(previewError)
@@ -1270,30 +1302,8 @@ return function(parent, options)
 		end
 
 		setCrumb(plugin, "LOADING")
-
 		local called, ok, data = pcall(options.fetch, plugin)
-
-		if serial ~= state.serial or not state.open then
-			return
-		end
-
-		setCrumb(plugin)
-
-		if called and ok then
-			local rendered, err = renderSafely(plugin, data)
-			if not rendered then
-				reportRenderFailure(err)
-			end
-		else
-			UI.toast("marketplace-details-fetch", {
-				type = "error",
-				title = "Could not load package details",
-				message = tostring(called and data or ok),
-			})
-			if not previewRendered then
-				reportRenderFailure(previewError)
-			end
-		end
+		finishFetch(called and ok, data, called and data or ok)
 	end
 
 	function controller:Close()

@@ -39,8 +39,30 @@ local setInfo = { name = "Lucide", license = "ISC", author = "Lucide Contributor
 
 local entries = {}
 
+local function RequestAwait(request)
+	local current = coroutine.running()
+	if current == nil then
+		return HttpService:RequestAsync(request)
+	end
+
+	local queued, queueError = pcall(function()
+		HttpService:RequestAsync(request, function(response)
+			if coroutine.status(current) == "suspended" then
+				local resumed, resumeError = coroutine.resume(current, response)
+				if not resumed then
+					warn("[IconLibrary] request continuation failed:", tostring(resumeError))
+				end
+			end
+		end)
+	end)
+	if not queued then
+		error(queueError, 0)
+	end
+	return coroutine.yield()
+end
+
 local function GetJSON(url)
-	local response = HttpService:RequestAsync({
+	local response = RequestAwait({
 		Url = url,
 		Method = "GET",
 	})

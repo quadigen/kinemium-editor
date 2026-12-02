@@ -3,11 +3,13 @@ if (IsServer or IsClient) or IsPlaytest then
 end
 
 local UI = require("@internal/editor_ui")
+local RunService = game:GetService("RunService")
 local colors = UI.tokens.color
 local NativePlugins = {}
 local mounted = {}
 local window
 local windowRefresh
+local windowRefreshConnection
 local startupWarningShown = false
 
 local RISK_TEXT = "Native libraries run inside the Kinemium process, NOT the Luau sandbox. "
@@ -382,8 +384,6 @@ local function rebuildInline(mount)
 	if not UI.isAlive(parent) then
 		return 0, 0
 	end
-	UI.forgetButtons(parent)
-	UI.clear(parent)
 
 	local entries, err, extensionDirectory = query()
 	local needle = mount.filter or ""
@@ -403,6 +403,32 @@ local function rebuildInline(mount)
 		end
 		entries = filtered
 	end
+
+	local signatureParts = {
+		mount.filter or "",
+		err or "",
+		extensionDirectory or "",
+	}
+	for _, plugin in ipairs(entries) do
+		table.insert(signatureParts, table.concat({
+			tostring(plugin.Id or ""),
+			tostring(plugin.Name or ""),
+			tostring(plugin.Version or ""),
+			tostring(plugin.Loaded),
+			tostring(plugin.Enabled),
+			tostring(plugin.Warning or ""),
+			tostring(plugin.Library or ""),
+			capabilities(plugin),
+		}, "\\31"))
+	end
+	local signature = table.concat(signatureParts, "\\30")
+	if signature == mount.signature then
+		return mount.lastHeight or 0, #entries
+	end
+	mount.signature = signature
+
+	UI.forgetButtons(parent)
+	UI.clear(parent)
 
 	local y = 0
 	local warningIcon = UI.image(
@@ -462,7 +488,8 @@ local function rebuildInline(mount)
 	end
 
 	if err then
-		return y + 2, 0
+		mount.lastHeight = y + 2
+		return mount.lastHeight, 0
 	end
 	if #entries == 0 then
 		local empty = UI.card(
@@ -480,7 +507,8 @@ local function rebuildInline(mount)
 			UI.tokens.type.caption
 		)
 		label.TextTruncate = Enum.TextTruncate.AtEnd
-		return y + 34, 0
+		mount.lastHeight = y + 34
+		return mount.lastHeight, 0
 	end
 
 	for index, plugin in ipairs(entries) do
@@ -551,7 +579,8 @@ local function rebuildInline(mount)
 		y += 25
 	end
 
-	return y + 2, #entries
+	mount.lastHeight = y + 2
+	return mount.lastHeight, #entries
 end
 
 function NativePlugins.mountInline(page)
@@ -597,6 +626,39 @@ function NativePlugins.openWindow()
 	panel.Parent = overlay
 	window = panel
 	windowRefresh = NativePlugins.mount(content)
+
+	local elapsed = 0
+	windowRefreshConnection = RunService.Heartbeat:Connect(function(dt)
+		if not UI.isAlive(panel) then
+			if windowRefreshConnection then
+				windowRefreshConnection:Disconnect()
+				windowRefreshConnection = nil
+			end
+			return
+		end
+		if not panel.Visible then
+			elapsed = 0
+			return
+		end
+		elapsed += dt
+		if elapsed >= 2 then
+			elapsed = 0
+			if windowRefresh then
+				windowRefresh()
+			end
+		end
+	end)
+
+	panel.Destroying:Connect(function()
+		if windowRefreshConnection then
+			windowRefreshConnection:Disconnect()
+			windowRefreshConnection = nil
+		end
+		if window == panel then
+			window = nil
+			windowRefresh = nil
+		end
+	end)
 end
 
 function NativePlugins.notifyPending(onReview)

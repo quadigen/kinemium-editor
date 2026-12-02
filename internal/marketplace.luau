@@ -188,6 +188,37 @@ return function(page, windowControls, gui)
 		return {}
 	end
 
+	local function marketplaceRequest(path, callback)
+		local server = Packages.MarketplaceServer
+		if type(server) ~= "string" or server == "" then
+			callback(false, nil, "No marketplace server configured.")
+			return
+		end
+
+		local url = string.gsub(server, "/+$", "") .. "/_kinemium/v1" .. path
+		local started, startError = pcall(function()
+			HttpService:GetAsync(url, function(success, body)
+				if not success then
+					callback(false, nil, "Marketplace request failed.")
+					return
+				end
+
+				local decoded, data = pcall(function()
+					return HttpService:JSONDecode(body)
+				end)
+				if not decoded or type(data) ~= "table" then
+					callback(false, nil, "Marketplace returned invalid JSON.")
+					return
+				end
+				callback(true, data)
+			end)
+		end)
+
+		if not started then
+			callback(false, nil, tostring(startError))
+		end
+	end
+
 	local function normalizePackage(entry)
 		if type(entry) ~= "table" then
 			return nil
@@ -355,22 +386,19 @@ return function(page, windowControls, gui)
 			return
 		end
 
-		local ok, content = pcall(function()
-			if headers then
-				return HttpService:GetImageBytes(url, headers)
-			end
-
-			return HttpService:GetImageBytes(url)
+		local started, startError = pcall(function()
+			HttpService:GetImageBytesAsync(url, headers or {}, function(ok, content)
+				if ok and content and UI.isAlive(image) then
+					marketplaceImageCache[url] = content
+					image.Image = content
+				end
+			end)
 		end)
-
-		if ok and content then
-			marketplaceImageCache[url] = content
-			image.Image = content
+		if not started then
+			print("[Marketplace] Image request could not start:", tostring(startError))
 		end
 	end
 
-	-- Marketplace entries can be either Luau plugins or native extensions.
-	-- Detect explicit native metadata only; being a "plugin" is not enough.
 	local function isNativePackage(plugin, data, versionEntry)
 		local function hasNativeMarker(value)
 			if type(value) ~= "table" then
@@ -450,7 +478,8 @@ return function(page, windowControls, gui)
 			return
 		end
 		data = type(data) == "table" and data or {}
-		local namespace = firstValue(data.namespace, data.Namespace, data.package and data.package.namespace, plugin.Namespace)
+		local namespace =
+			firstValue(data.namespace, data.Namespace, data.package and data.package.namespace, plugin.Namespace)
 		local name = firstValue(data.name, data.Name, data.package and data.package.name, plugin.Name)
 		local latest = firstValue(data.latestVersion, data.latest_version, data.version, plugin.Manifest.Version)
 		local version = firstValue(
@@ -458,20 +487,50 @@ return function(page, windowControls, gui)
 			versionEntry and versionEntry.Version,
 			type(latest) == "table" and firstValue(latest.version, latest.Version) or latest
 		)
-		if type(namespace) ~= "string" or namespace == "" or type(name) ~= "string" or name == "" or type(version) ~= "string" or version == "" then
-			UI.toast("marketplace-download", { type = "error", title = "Cannot download package", message = "The package name or version is missing." })
+		if
+			type(namespace) ~= "string"
+			or namespace == ""
+			or type(name) ~= "string"
+			or name == ""
+			or type(version) ~= "string"
+			or version == ""
+		then
+			UI.toast("marketplace-download", {
+				type = "error",
+				title = "Cannot download package",
+				message = "The package name or version is missing.",
+			})
 			return
 		end
 
 		local function proceed()
-			local ok, success, result = pcall(function()
-				return Packages:DownloadPackage(namespace, name, version)
+			local started, startError = pcall(function()
+				Packages:DownloadPackageAsync(namespace, name, version, function(success, result)
+					downloadPending = false
+					if not success then
+						UI.toast(
+							"marketplace-download",
+							{ type = "error", title = "Download failed", message = tostring(result or "Unknown error") }
+						)
+						return
+					end
+
+					UI.toast(
+						"marketplace-download",
+						{ type = "success", title = "Package downloaded", message = name .. " v" .. version }
+					)
+					local managerLoaded, pluginManager = pcall(require, "@internal/plugins")
+					if managerLoaded and type(pluginManager.Refresh) == "function" then
+						pluginManager.Refresh()
+					end
+				end)
 			end)
-			downloadPending = false
-			if not ok or not success then
-				UI.toast("marketplace-download", { type = "error", title = "Download failed", message = tostring(ok and result or success) })
-			else
-				UI.toast("marketplace-download", { type = "success", title = "Package downloaded", message = name .. " v" .. version })
+			if not started then
+				downloadPending = false
+				UI.toast(
+					"marketplace-download",
+					{ type = "error", title = "Download failed", message = tostring(startError) }
+				)
 			end
 		end
 
@@ -486,10 +545,18 @@ return function(page, windowControls, gui)
 				destroyOnClose = true,
 				modal = true,
 				dim = true,
+				height = 400,
 				closeOnBackdrop = false,
 				buttonAlignment = "right",
 				buttons = {
-					{ id = "cancel", text = "Cancel", role = "secondary", callback = function() downloadPending = false end },
+					{
+						id = "cancel",
+						text = "Cancel",
+						role = "secondary",
+						callback = function()
+							downloadPending = false
+						end,
+					},
 					{ id = "continue", text = "Install anyway", role = "danger", callback = proceed },
 				},
 			})
@@ -501,8 +568,12 @@ return function(page, windowControls, gui)
 
 	local details = PackageDetails(marketplacePage, {
 		setImage = setCardImage,
-		fetch = function(plugin)
-			return Packages:GetMarketplacePackage(plugin.Namespace, plugin.Name)
+		fetchAsync = function(plugin, callback)
+			local path = "/marketplace/"
+				.. HttpService:UrlEncode(plugin.Namespace)
+				.. "/"
+				.. HttpService:UrlEncode(plugin.Name)
+			marketplaceRequest(path, callback)
 		end,
 		onOpen = function()
 			marketplaceControls.Visible = false
@@ -806,32 +877,39 @@ return function(page, windowControls, gui)
 	end
 
 	local loaded = false
+	local marketplaceLoadSerial = 0
 	local function loadMarketplace()
-		local params = { sort = "recent", limit = 24 }
+		marketplaceLoadSerial += 1
+		local serial = marketplaceLoadSerial
 		local query = marketplaceSearch.Text
-
+		local queryParts = {
+			"sort=" .. HttpService:UrlEncode("recent"),
+			"limit=" .. HttpService:UrlEncode("24"),
+		}
 		if query and query ~= "" then
-			params.q = query
+			table.insert(queryParts, "q=" .. HttpService:UrlEncode(query))
 		end
 
-		local ok, data, meta = Packages:BrowseMarketplace(params)
-
-		marketplacePlugins = {}
-
-		if ok then
-			loaded = true
-			for _, entry in ipairs(packageEntries(data)) do
-				local package = normalizePackage(entry)
-
-				if package then
-					table.insert(marketplacePlugins, package)
-				end
+		marketplaceRequest("/marketplace?" .. table.concat(queryParts, "&"), function(ok, data, requestError)
+			if serial ~= marketplaceLoadSerial then
+				return
 			end
-		else
-			print("Marketplace load failed:", tostring(data), tostring(meta and meta.status))
-		end
 
-		renderMarketplace()
+			marketplacePlugins = {}
+			if ok then
+				loaded = true
+				for _, entry in ipairs(packageEntries(data)) do
+					local package = normalizePackage(entry)
+					if package then
+						table.insert(marketplacePlugins, package)
+					end
+				end
+			else
+				loaded = false
+				print("Marketplace load failed:", tostring(requestError))
+			end
+			renderMarketplace()
+		end)
 	end
 
 	local layoutButton

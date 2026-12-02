@@ -58,13 +58,35 @@ local function responseError(body, status)
 	return "Could not reach the Marketplace."
 end
 
+local function RequestAwait(request)
+	local current = coroutine.running()
+	if current == nil then
+		return HttpService:RequestAsync(request)
+	end
+
+	local queued, queueError = pcall(function()
+		HttpService:RequestAsync(request, function(response)
+			if coroutine.status(current) == "suspended" then
+				local resumed, resumeError = coroutine.resume(current, response)
+				if not resumed then
+					warn("[MarketplacePublisher] request continuation failed:", tostring(resumeError))
+				end
+			end
+		end)
+	end)
+	if not queued then
+		error(queueError, 0)
+	end
+	return coroutine.yield()
+end
+
 local function request(session, method, path, body)
 	checkSession(session)
 	local headers = { Authorization = "Bearer " .. session.accessToken, Accept = "application/json" }
 	if body then
 		headers["Content-Type"] = "application/json"
 	end
-	local response = HttpService:RequestAsync({
+	local response = RequestAwait({
 		Url = session.homeserver:gsub("/+$", "") .. "/_kinemium/v1" .. path,
 		Method = method,
 		Headers = headers,
