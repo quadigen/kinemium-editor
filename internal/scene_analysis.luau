@@ -19,6 +19,7 @@ local OVERSCAN = 6
 
 local modes = {
 	{ value = "scripts", label = "Script Memory Usage" },
+	{ value = "memory", label = "Memory Overview" },
 	{ value = "unparented", label = "Unparented Instances" },
 	{ value = "instances", label = "Instance Composition" },
 	{ value = "audio", label = "Audio Memory" },
@@ -27,12 +28,7 @@ local modes = {
 	{ value = "render", label = "Profiler Render Stats" },
 }
 
-local unavailable = {
-	unparented = "ProfilerService does not expose an unparented-instance query. This view requires an engine-side reference scan.",
-	audio = "ProfilerService does not expose audio asset-memory measurements.",
-	animation = "ProfilerService does not expose animation asset-memory measurements.",
-	triangles = "ProfilerService does not expose triangle composition or per-mesh triangle counts.",
-}
+local modeStats
 
 local function safeCall(methodName, ...)
 	local method = ProfilerService[methodName]
@@ -129,7 +125,7 @@ local function collectScripts()
 end
 
 local function collectInstances()
-	local stats, err = safeCall("GetObjectStats")
+	local stats, err = safeCall("GetInstanceStats")
 	if type(stats) ~= "table" or type(stats.classes) ~= "table" then
 		return {}, 0, err or "Instance composition is unavailable."
 	end
@@ -137,16 +133,30 @@ local function collectInstances()
 	local result = {}
 	for _, item in ipairs(stats.classes) do
 		local name = tostring(item.name or "Unknown")
-		local count = math.max(0, tonumber(item.count) or 0)
-		if count > 0 then
+		local live = math.max(0, tonumber(item.live) or 0)
+		local destroyed = math.max(0, tonumber(item.destroyed) or 0)
+		if live > 0 then
 			result[#result + 1] = makeEntry(
-				"instance|" .. name,
+				"instance|live|" .. name,
 				name,
-				"Class registry",
-				count,
-				formatInt(count),
-				"Instance Classes",
-				"Instances"
+				"Live instances · " .. name,
+				live,
+				formatInt(live),
+				"Live Instances",
+				string.format("%s tracked · %s destroyed · %s parented · %s unparented",
+					formatInt(item.tracked), formatInt(destroyed),
+					formatInt(item.parented), formatInt(item.unparented))
+			)
+		end
+		if destroyed > 0 then
+			result[#result + 1] = makeEntry(
+				"instance|destroyed|" .. name,
+				name .. " (destroyed)",
+				"Retained userdata · " .. name,
+				destroyed,
+				formatInt(destroyed),
+				"Destroyed but Retained",
+				"Destroyed instances still retained by userdata"
 			)
 		end
 	end
@@ -156,7 +166,299 @@ local function collectInstances()
 		end
 		return a.name < b.name
 	end)
-	return result, tonumber(stats.total) or 0
+	modeStats = stats
+	return result, tonumber(stats.live) or 0
+end
+
+local function collectUnparented()
+	local stats, err = safeCall("GetUnparentedInstances", 1024)
+	if type(stats) ~= "table" or type(stats.instances) ~= "table" then
+		return {}, 0, err or "Unparented-instance statistics are unavailable."
+	end
+
+	local result = {}
+	for index, item in ipairs(stats.instances) do
+		local name = tostring(item.name or "Unknown")
+		local className = tostring(item.className or "Unknown")
+		result[#result + 1] = makeEntry(
+			"orphan|" .. className .. "|" .. name .. "|" .. index,
+			name,
+			"<No Parent> / " .. className,
+			1,
+			"1",
+			className,
+			"Live instance with no parent"
+		)
+	end
+	modeStats = stats
+	local detail = stats.truncated and "Results are capped; increase the GetUnparentedInstances limit to inspect more." or nil
+	return result, tonumber(stats.total) or 0, detail
+end
+
+local function collectAudio()
+	local stats, err = safeCall("GetAudioStats")
+	if type(stats) ~= "table" then
+		return {}, 0, err or "Audio statistics are unavailable."
+	end
+
+	local result = {}
+	local function addBytes(id, name, value, group, source)
+		value = math.max(0, tonumber(value) or 0)
+		if value > 0 then
+			result[#result + 1] = makeEntry(id, name, source, value, formatMemory(value), group, "Sample payload or source bytes")
+		end
+	end
+	local function addCount(id, name, value, detail)
+		value = math.max(0, tonumber(value) or 0)
+		if value > 0 then
+			result[#result + 1] = makeEntry(id, name, "ProfilerService.GetAudioStats", value, formatInt(value), "Runtime Counts", detail)
+		end
+	end
+
+	for _, asset in ipairs(stats.assets or {}) do
+		local bytes = math.max(0, tonumber(asset.bytes) or 0)
+		if bytes > 0 then
+			result[#result + 1] = makeEntry(
+				"audioasset|" .. tostring(asset.name),
+				tostring(asset.name or "Audio asset"),
+				tostring(asset.path or "AssetStore Audio"),
+				bytes,
+				formatMemory(bytes),
+				"Audio Asset Store",
+				"Encoded/source asset bytes"
+			)
+		end
+	end
+	addBytes("audio|editable", "EditableSound sample arrays", stats.editableSampleBytes, "Editable PCM Buffers", "EditableSound samples")
+	for _, sound in ipairs(stats.soundDetails or {}) do
+		if sound.isLoaded then
+			local name = tostring(sound.name or "Sound")
+			local source = tostring(sound.source or "")
+			local pcmBytes = math.max(0, tonumber(sound.pcmSamplePayloadBytes) or 0)
+			if pcmBytes > 0 then
+				result[#result + 1] = makeEntry(
+					"audiosound|pcm|" .. name .. "|" .. source,
+					name,
+					source,
+					pcmBytes,
+					formatMemory(pcmBytes),
+					"Loaded PCM Buffers",
+					"PCM sample payload; excludes allocator/decoder overhead"
+				)
+			else
+				result[#result + 1] = makeEntry(
+					"audiosound|file|" .. name .. "|" .. source,
+					name,
+					source,
+					1,
+					"Decoder-managed",
+					"File-backed Sound Instances",
+					"Loaded file-backed sound; miniaudio decoder memory is not exposed"
+				)
+			end
+		end
+	end
+	addCount("audio|sounds", "Sound instances", stats.sounds, "Live Sound objects")
+	addCount("audio|loaded", "Loaded sounds", stats.loadedSounds, "Loaded Sound objects")
+	addCount("audio|playing", "Playing sounds", stats.playingSounds, "Currently playing Sound objects")
+	addCount("audio|file", "File-backed sounds", stats.loadedFileSounds, "Loaded file-backed sounds")
+	addCount("audio|pcm", "PCM-backed sounds", stats.loadedPcmSounds, "Loaded PCM-backed sounds")
+	addCount("audio|editablecount", "EditableSound instances", stats.editableSounds, "Live EditableSound objects")
+
+	modeStats = stats
+	local notes = {}
+	if stats.fileDecoderMemoryMeasured == false then
+		notes[#notes + 1] = "File decoder resident memory is not exposed by miniaudio; only PCM sample payload and asset-store source bytes are shown."
+	end
+	if stats.soundDetailsTruncated or stats.audioAssetsTruncated then
+		notes[#notes + 1] = "Audio detail rows are capped at 1,024; aggregate counts and bytes remain complete."
+	end
+	return result, 0, #notes > 0 and table.concat(notes, " ") or nil
+end
+
+local function collectAnimation()
+	local stats, err = safeCall("GetAnimationStats")
+	if type(stats) ~= "table" then
+		return {}, 0, err or "Animation statistics are unavailable."
+	end
+
+	local result = {}
+	local function addCount(key, name, value, detail)
+		value = math.max(0, tonumber(value) or 0)
+		if value > 0 then
+			result[#result + 1] = makeEntry(
+				"animation|" .. key,
+				name,
+				"ProfilerService.GetAnimationStats",
+				value,
+				formatInt(value),
+				"Animation Runtime",
+				detail
+			)
+		end
+	end
+
+	addCount("animations", "Animation objects", stats.animations, "Live Animation instances")
+	addCount("animators", "Animator objects", stats.animators, "Live Animator instances")
+	addCount("tracks", "Animation tracks", stats.tracks, "Live AnimationTrack instances")
+	addCount("playing", "Playing tracks", stats.playingTracks, "Tracks currently playing")
+	addCount("sequences", "Keyframe sequences", stats.keyframeSequences, "KeyframeSequence instances")
+	addCount("keyframes", "Keyframes", stats.keyframes, "Keyframe instances")
+	addCount("poses", "Poses", stats.poses, "Pose instances")
+	addCount("nativeClips", "Native mesh animation clips", stats.nativeAnimationClipCount, "Unique native mesh clip records")
+	local nativeClipBytes = math.max(0, tonumber(stats.nativeClipCpuBufferBytes) or 0)
+	if nativeClipBytes > 0 then
+		result[#result + 1] = makeEntry(
+			"animation|nativeclipbuffers",
+			"Native animation clip buffers",
+			"Loaded KineMesh animations",
+			nativeClipBytes,
+			formatMemory(nativeClipBytes),
+			"Native Clip CPU Buffers",
+			tostring(stats.nativeClipCpuBufferBytesScope or "CPU vector capacities")
+		)
+	end
+	for _, animation in ipairs(stats.animationDetails or {}) do
+		local name = tostring(animation.name or "Animation")
+		local source = tostring(animation.source or "")
+		result[#result + 1] = makeEntry(
+			"animation|object|" .. name .. "|" .. source,
+			name,
+			source,
+			1,
+			"1",
+			"Animation Objects",
+			"Clip index " .. formatInt(animation.clipIndex)
+		)
+	end
+	for _, track in ipairs(stats.trackDetails or {}) do
+		local name = tostring(track.name or "AnimationTrack")
+		local isPlaying = track.isPlaying == true
+		result[#result + 1] = makeEntry(
+			"animation|track|" .. name .. "|" .. tostring(track.animation),
+			name,
+			tostring(track.animation or "Unbound animation"),
+			1,
+			isPlaying and "Playing" or "Stopped",
+			"Animation Tracks",
+			string.format("%.2f / %.2f s · speed %.2f · weight %.2f",
+				tonumber(track.timePosition) or 0,
+				tonumber(track.length) or 0,
+				tonumber(track.speed) or 0,
+				tonumber(track.weightCurrent) or 0)
+		)
+	end
+	for _, asset in ipairs(stats.assets or {}) do
+		local bytes = math.max(0, tonumber(asset.bytes) or 0)
+		if bytes > 0 then
+			result[#result + 1] = makeEntry(
+				"animation|asset|" .. tostring(asset.name),
+				tostring(asset.name or "Animation asset"),
+				tostring(asset.path or "AssetStore Animation"),
+				bytes,
+				formatMemory(bytes),
+				"Animation Asset Store",
+				"Encoded/source asset bytes, not decoded native clip memory"
+			)
+		end
+	end
+
+	modeStats = stats
+	local notes = {}
+	if stats.nativeClipCpuBufferBytesMeasured == false then
+		notes[#notes + 1] = "Native clip CPU buffers are not available on this target; source assets and live tracks are still reported."
+	end
+	if stats.animationsTruncated or stats.tracksTruncated or stats.assetsTruncated then
+		notes[#notes + 1] = "Animation, track, and asset detail rows are capped at 1,024; aggregate counts and bytes remain complete."
+	end
+	return result, 0, #notes > 0 and table.concat(notes, " ") or nil
+end
+
+local function collectTriangles()
+	local stats, err = safeCall("GetMeshStats", 1024)
+	if type(stats) ~= "table" or type(stats.meshes) ~= "table" then
+		return {}, 0, err or "Native mesh statistics are unavailable."
+	end
+
+	local result = {}
+	for _, mesh in ipairs(stats.meshes) do
+		local name = tostring(mesh.name or mesh.className or "Mesh")
+		local className = tostring(mesh.className or "Mesh")
+		local references = tonumber(mesh.references) or 1
+		local triangles = math.max(0, tonumber(mesh.triangleCount) or 0)
+		local cpuBytes = math.max(0, tonumber(mesh.cpuGeometryBufferBytes) or 0)
+		if triangles > 0 then
+			result[#result + 1] = makeEntry(
+				"mesh|triangles|" .. className .. "|" .. name,
+				name,
+				className .. " · " .. formatInt(references) .. " references",
+				triangles * references,
+				formatInt(triangles * references),
+				"Triangles",
+				formatInt(mesh.vertexCount) .. " vertices · " .. formatInt(mesh.indexCount) .. " indices"
+			)
+		end
+		if cpuBytes > 0 then
+			result[#result + 1] = makeEntry(
+				"mesh|cpu|" .. className .. "|" .. name,
+				name,
+				className .. " CPU geometry",
+				cpuBytes,
+				formatMemory(cpuBytes),
+				"CPU Geometry Buffers",
+				"Vector capacity bytes for unique loaded mesh"
+			)
+		end
+	end
+
+	modeStats = stats
+	if stats.nativeMeshMetricsAvailable == false then
+		return result, tonumber(stats.triangleCount) or 0, "Native mesh counters are not available on this target."
+	end
+	local note = stats.truncated and "The mesh details list is capped; summary totals include all loaded meshes." or nil
+	return result, tonumber(stats.triangleCount) or 0, note
+end
+
+local function collectMemory()
+	local stats, err = safeCall("GetMemoryStats")
+	if type(stats) ~= "table" then
+		return {}, 0, err or "Memory statistics are unavailable."
+	end
+
+	local result = {}
+	local function addBytes(id, name, value, group, source)
+		value = math.max(0, tonumber(value) or 0)
+		if value > 0 then
+			result[#result + 1] = makeEntry(id, name, source, value, formatMemory(value), group, "Reported byte payload/capacity")
+		end
+	end
+
+	addBytes("memory|luau", "Luau heap", stats.luauHeapBytes, "Memory Components", "ProfilerService Lua VM heap")
+	if stats.assetStore and type(stats.assetStore.assets) == "table" then
+		for _, item in ipairs(stats.assetStore.assets) do
+			addBytes(
+				"memory|asset|" .. tostring(item.kind) .. "|" .. tostring(item.name),
+				tostring(item.name or "Asset"),
+				item.bytes,
+				"Asset Store · " .. tostring(item.kind),
+				tostring(item.path or "Stored source/encoded bytes")
+			)
+		end
+	else
+		addBytes("memory|assets", "Asset store", stats.assetStore and stats.assetStore.totalBytes, "Asset Store", "Stored source/encoded bytes")
+	end
+	addBytes("memory|editable", "EditableSound samples", stats.audio and stats.audio.editableSampleBytes, "Memory Components", "PCM sample arrays")
+	addBytes("memory|pcm", "Loaded PCM samples", stats.audio and stats.audio.pcmSamplePayloadBytes, "Memory Components", "PCM sample payload")
+	addBytes("memory|mesh", "Mesh CPU geometry", stats.meshes and stats.meshes.cpuGeometryBufferBytes, "Memory Components", "Unique native mesh vector capacities")
+	addBytes("memory|animation", "Native animation clip buffers", stats.animation and stats.animation.nativeClipCpuBufferBytes, "Memory Components", "Unique KineMesh animation vector/string capacities")
+	addBytes("memory|compute", "Compute textures", stats.computeTextures and stats.computeTextures.bytes, "Compute Texture Bytes", "Vulkan compute texture allocations")
+
+	modeStats = stats
+	local note = "Subsystem byte counters have different ownership scopes; do not sum them into a process-RAM total."
+	if stats.assetStore and stats.assetStore.truncated then
+		note ..= " Asset detail rows are capped at 2,048; kind totals and byte totals remain complete."
+	end
+	return result, 0, note
 end
 
 local function collectRenderStats()
@@ -166,6 +468,7 @@ local function collectRenderStats()
 	end
 
 	local result = {}
+	modeStats = stats
 	local function addMetric(group, name, value, suffix)
 		value = tonumber(value)
 		if value == nil then
@@ -672,9 +975,7 @@ local function drawTreemap()
 	end
 	if #mapEntries == 0 then
 		local message
-		if unavailable[mode] then
-			message = unavailable[mode]
-		elseif query ~= "" and #visibleEntries == 0 then
+		if query ~= "" and #visibleEntries == 0 then
 			message = "No results match the current search."
 		elseif #allEntries == 0 then
 			message = refreshError or "No data is available for this analysis mode."
@@ -701,7 +1002,10 @@ local function drawTreemap()
 		(UI.axisColors and UI.axisColors.Y) or colors.success,
 		(UI.axisColors and UI.axisColors.Z) or colors.warning,
 	}
-	local groups = groupedEntries(mapEntries, mode == "render")
+	local groups = groupedEntries(
+		mapEntries,
+		mode == "render" or mode == "audio" or mode == "animation" or mode == "triangles"
+	)
 	local groupRects = squarify(groups, { x = 0, y = 0, w = width, h = height })
 
 	for groupIndex, groupRect in ipairs(groupRects) do
@@ -806,19 +1110,67 @@ end
 
 local function updateStatus()
 	local modeInfo = getMode(mode)
-	valueTitle.Text = mode == "scripts" and "Memory" or mode == "instances" and "Instances" or "Value"
-	pathTitle.Text = mode == "scripts" and "Path" or "Source"
+	local stats = modeStats or {}
+	local valueLabel = "Value"
+	if mode == "scripts" or mode == "memory" or mode == "audio" then
+		valueLabel = "Memory"
+	elseif mode == "instances" or mode == "unparented" or mode == "animation" then
+		valueLabel = "Count"
+	elseif mode == "triangles" then
+		valueLabel = "Triangles / Bytes"
+	end
+	valueTitle.Text = valueLabel
+	pathTitle.Text = mode == "scripts" and "Path" or mode == "unparented" and "Parent / Class" or "Source"
+
 	if mode == "scripts" then
 		status.Text = string.format(
 			"Total Script Memory (tracked): %s  |  Total Scripts: %s",
 			formatMemory(totalValue),
 			formatInt(#allEntries)
 		)
+	elseif mode == "memory" then
+		status.Text = "Memory components are reported separately; values are not a process-RAM total."
+	elseif mode == "unparented" then
+		status.Text = string.format(
+			"Unparented instances: %s  |  Showing: %s%s",
+			formatInt(stats.total),
+			formatInt(stats.returned),
+			stats.truncated and " (truncated)" or ""
+		)
 	elseif mode == "instances" then
 		status.Text = string.format(
-			"Total Instances: %s  |  Instance Classes: %s",
-			formatInt(totalValue),
+			"Live instances: %s  |  Retained destroyed userdata: %s  |  Classes: %s",
+			formatInt(stats.live),
+			formatInt(stats.destroyed),
 			formatInt(#allEntries)
+		)
+	elseif mode == "audio" then
+		status.Text = string.format(
+			"%s sounds · %s loaded · %s playing  |  PCM payload: %s  |  Audio source assets: %s",
+			formatInt(stats.sounds),
+			formatInt(stats.loadedSounds),
+			formatInt(stats.playingSounds),
+			formatMemory(stats.pcmSamplePayloadBytes),
+			formatMemory(stats.audioAssetBytes)
+		)
+	elseif mode == "animation" then
+		status.Text = string.format(
+			"%s animations · %s animators · %s tracks (%s playing)  |  Native clip CPU buffers: %s · Source assets: %s",
+			formatInt(stats.animations),
+			formatInt(stats.animators),
+			formatInt(stats.tracks),
+			formatInt(stats.playingTracks),
+			formatMemory(stats.nativeClipCpuBufferBytes),
+			formatMemory(stats.animationAssetBytes)
+		)
+	elseif mode == "triangles" then
+		status.Text = string.format(
+			"%s triangles across instances · %s unique triangles  |  %s unique meshes · %s mesh instances · CPU geometry: %s",
+			formatInt(stats.triangleCount),
+			formatInt(stats.uniqueTriangleCount),
+			formatInt(stats.uniqueLoadedMeshes),
+			formatInt(stats.meshInstances),
+			formatMemory(stats.cpuGeometryBufferBytes)
 		)
 	elseif mode == "render" then
 		local frameText = renderStats and string.format("  |  Frame Time: %.2f ms  |  FPS: %.1f",
@@ -828,10 +1180,10 @@ local function updateStatus()
 		status.Text = "Profiler metrics: " .. formatInt(#allEntries)
 			.. "  |  Treemap tiles compare values only within each unit group" .. frameText
 	else
-		status.Text = modeInfo.label .. "  |  Not exposed by the current ProfilerService API"
+		status.Text = modeInfo.label
 	end
 	if refreshError then
-		status.Text = tostring(refreshError)
+		status.Text ..= "  |  " .. tostring(refreshError)
 	end
 end
 
@@ -850,18 +1202,25 @@ end
 local function refreshData()
 	refreshError = nil
 	renderStats = nil
+	modeStats = nil
 	if mode == "scripts" then
 		allEntries, totalValue, refreshError = collectScripts()
+	elseif mode == "memory" then
+		allEntries, totalValue, refreshError = collectMemory()
+	elseif mode == "unparented" then
+		allEntries, totalValue, refreshError = collectUnparented()
 	elseif mode == "instances" then
 		allEntries, totalValue, refreshError = collectInstances()
+	elseif mode == "audio" then
+		allEntries, totalValue, refreshError = collectAudio()
+	elseif mode == "animation" then
+		allEntries, totalValue, refreshError = collectAnimation()
+	elseif mode == "triangles" then
+		allEntries, totalValue, refreshError = collectTriangles()
 	elseif mode == "render" then
 		local result, stats, err = collectRenderStats()
 		allEntries, renderStats, refreshError = result, stats, err
 		totalValue = 0
-	else
-		allEntries = {}
-		totalValue = 0
-		refreshError = unavailable[mode]
 	end
 	lastRefresh = os.clock()
 	needsRefresh = false
