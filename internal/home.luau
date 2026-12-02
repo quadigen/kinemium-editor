@@ -272,7 +272,6 @@ SignalPipe:Connect(function(signal, value)
 				return color[key] or fallback
 			end
 
-			-- Native/custom themes may supply a full style spec in addition to colors.
 			UI.registerTheme(value.Name, {
 				basedOn = value.BasedOn,
 				font = type(value.Font) == "table" and value.Font or nil,

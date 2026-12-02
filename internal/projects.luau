@@ -131,8 +131,6 @@ return function(page, windowControls, gui)
 		end
 	end
 
-	-- Quick actions work from Home: load the selected project without opening
-	-- the editor chrome or activating another project by accident.
 	local function prepareProjectAction(project)
 		if type(project.Path) ~= "string" or project.Path == "" then
 			notify("error", "Project unavailable", "This project has no folder path.")
@@ -342,9 +340,6 @@ return function(page, windowControls, gui)
 
 				y += INPUT_HEIGHT + FIELD_GAP
 
-				-----------------------------------------------------------------
-				-- Game options (Create prompt only)
-				-----------------------------------------------------------------
 				local quality = DEFAULT_QUALITY
 				local dimension = DEFAULT_DIMENSION
 				local git = DEFAULT_GIT
@@ -1023,7 +1018,6 @@ return function(page, windowControls, gui)
 		description.TextYAlignment = Enum.TextYAlignment.Top
 		description.Parent = card
 
-		-- Keep quick actions separate from the card's select/double-click handler.
 		local _, _, playDropdown = UI.dropdown(
 			card,
 			"Playtest",

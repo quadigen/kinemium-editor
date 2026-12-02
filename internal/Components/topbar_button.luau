@@ -116,8 +116,7 @@ return function(ctx)
 			item.BackgroundColor3 = color
 
 			-- label brightens with hover / selection
-			label.TextColor3 = state.enabled
-				and p.subtext:Lerp(p.text, math.max(state.hover, state.select))
+			label.TextColor3 = state.enabled and p.subtext:Lerp(p.text, math.max(state.hover, state.select))
 				or p.subtext:Lerp(p.surface, 0.45)
 
 			if icon then
@@ -139,7 +138,9 @@ return function(ctx)
 		local function wake()
 			if not state.destroyed then
 				state.running = true
-				if animation then animation:Wake() end
+				if animation then
+					animation:Wake()
+				end
 			end
 		end
 
@@ -155,7 +156,9 @@ return function(ctx)
 
 		local inputEnded
 		item.MouseButton1Down:Connect(function()
-			if state.destroyed or not state.enabled then return end
+			if state.destroyed or not state.enabled then
+				return
+			end
 			state.pressed = true
 			if not inputEnded then
 				inputEnded = UserInputService.InputEnded:Connect(function(input)
@@ -270,7 +273,9 @@ return function(ctx)
 		end)
 
 		item.MouseButton1Up:Connect(function()
-			if not state.destroyed then wake() end
+			if not state.destroyed then
+				wake()
+			end
 		end)
 
 		item.Destroying:Connect(cleanup)

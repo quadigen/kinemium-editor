@@ -61,7 +61,11 @@ local function capabilities(plugin)
 end
 
 local function approval(plugin, refresh)
+	local homeGui = game.CoreGui:FindFirstChild("Home")
 	if plugin.Loaded or plugin.Enabled == false or plugin.Warning ~= "" then
+		return
+	end
+	if homeGui.Enabled then
 		return
 	end
 	local name = tostring(plugin.Name or plugin.Id)
@@ -203,8 +207,10 @@ local function rebuild(mount)
 			UI.tokens.type.body
 		)
 		local status = plugin.Loaded and "Running"
-			or (plugin.Warning ~= "" and "Unavailable on this platform"
-				or (plugin.Enabled == false and "Disabled by manifest" or "Approval required"))
+			or (
+				plugin.Warning ~= "" and "Unavailable on this platform"
+				or (plugin.Enabled == false and "Disabled by manifest" or "Approval required")
+			)
 		text(
 			card,
 			status,
@@ -223,7 +229,10 @@ local function rebuild(mount)
 		)
 		text(
 			card,
-			"Library: " .. tostring(plugin.Library or "Unspecified") .. "    Declared capabilities: " .. capabilities(plugin),
+			"Library: "
+				.. tostring(plugin.Library or "Unspecified")
+				.. "    Declared capabilities: "
+				.. capabilities(plugin),
 			UDim2.fromOffset(12, 68),
 			UDim2.new(1, -180, 0, 28),
 			colors.muted,
@@ -334,8 +343,14 @@ function NativePlugins.openWindow()
 		"Native Plugins",
 		{ closable = true }
 	)
+	local overlay = UI.widgetOverlay()
+	overlay.Enabled = true
+	overlay.DisplayOrder = 5000
+	overlay.RenderOnTop = true
 	panel.AnchorPoint = Vector2.new(0.5, 0.5)
-	panel.Parent = UI.widgetOverlay()
+	panel.ZIndex = 500000
+	panel.Visible = true
+	panel.Parent = overlay
 	window = panel
 	windowRefresh = NativePlugins.mount(content)
 end
@@ -358,7 +373,6 @@ function NativePlugins.notifyPending(onReview)
 	if count == 0 then
 		return
 	end
-	local reviewRequested = false
 	local _, _, controller = UI.prompt({
 		name = "NativePluginsStartupWarning",
 		title = "Native plugins detected",
@@ -370,30 +384,31 @@ function NativePlugins.notifyPending(onReview)
 		modal = true,
 		dim = true,
 		destroyOnClose = true,
+		animate = false,
 		buttons = {
 			{ id = "later", text = "Keep Disabled", role = "secondary" },
 			{
 				id = "review",
 				text = "Review Plugins",
 				role = "primary",
-				callback = function()
-					reviewRequested = true
+				callback = function(promptController)
+					promptController:Close("review")
+					local ok, openError = pcall(function()
+						if onReview then
+							onReview()
+						else
+							NativePlugins.openWindow()
+						end
+					end)
+					if not ok then
+						warn("[NativePlugins] failed to open review window: " .. tostring(openError))
+						notification("error", "Could not open native plugin review", tostring(openError))
+					end
+					return false
 				end,
 			},
 		},
 	})
-	controller.screenGui.Destroying:Connect(function()
-		if reviewRequested then
-			task.defer(function()
-				if onReview then
-					onReview()
-				else
-					NativePlugins.openWindow()
-				end
-			end)
-		end
-	end)
-	controller:Open()
 end
 
 return NativePlugins
