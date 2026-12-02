@@ -61,11 +61,7 @@ local function capabilities(plugin)
 end
 
 local function approval(plugin, refresh)
-	local homeGui = game.CoreGui:FindFirstChild("Home")
 	if plugin.Loaded or plugin.Enabled == false or plugin.Warning ~= "" then
-		return
-	end
-	if homeGui.Enabled then
 		return
 	end
 	local name = tostring(plugin.Name or plugin.Id)
@@ -359,6 +355,7 @@ function NativePlugins.notifyPending(onReview)
 	if startupWarningShown then
 		return
 	end
+
 	startupWarningShown = true
 	local plugins, err = query()
 	if err then

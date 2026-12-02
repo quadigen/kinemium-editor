@@ -785,6 +785,10 @@ setExpanded(true)
 applyTheme()
 applyBackground()
 task.defer(function()
+	local homeGui = game.CoreGui:FindFirstChild("Home")
+	if homeGui.Enabled then
+		return
+	end
 	NativePlugins.notifyPending()
 end)
 
