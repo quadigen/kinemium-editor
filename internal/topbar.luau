@@ -14,7 +14,7 @@ local testCategory = require("@internal/topbar_test")
 local viewCategory = require("@internal/topbar_view")
 local scriptCategory = require("@internal/topbar_script")
 local EditorCategory = require("@internal/topbar_studio")
-local NativePlugins = require("@internal/native_plugins")
+local Plugins = require("@internal/plugins")
 local menuBarController
 local user = require("@internal/user")
 
@@ -92,11 +92,19 @@ local pluginsCategory = {
 			end,
 		},
 		{
-			name = "Native Plugins",
+			name = "See Luau Plugins",
 			section = "Plugins",
 			icon = "Script.svg",
 			callback = function()
-				NativePlugins.openWindow()
+				Plugins.openWindow("luau")
+			end,
+		},
+		{
+			name = "See Native Plugins",
+			section = "Plugins",
+			icon = "Script.svg",
+			callback = function()
+				Plugins.openWindow("native")
 			end,
 		},
 	},
@@ -789,7 +797,7 @@ task.defer(function()
 	if homeGui.Enabled then
 		return
 	end
-	NativePlugins.notifyPending()
+	Plugins.NotifyPending()
 end)
 
 local backgroundConnection = UI.onThemeChanged(applyBackground)

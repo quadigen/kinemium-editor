@@ -161,6 +161,24 @@ local function rebuild(mount)
 		mount.status.Text = "Native plugin service unavailable"
 		return
 	end
+	local needle = mount.filter or ""
+	if needle ~= "" then
+		local filtered = {}
+		for _, plugin in ipairs(entries) do
+			local fields = {
+				tostring(plugin.Name or ""),
+				tostring(plugin.Id or ""),
+				tostring(plugin.Description or ""),
+				tostring(plugin.Author or ""),
+				tostring(plugin.Library or ""),
+			}
+			if string.find(string.lower(table.concat(fields, " ")), needle, 1, true) then
+				table.insert(filtered, plugin)
+			end
+		end
+		entries = filtered
+	end
+
 	local pending = 0
 	for _, plugin in ipairs(entries) do
 		if not plugin.Loaded and plugin.Enabled ~= false and plugin.Warning == "" then
@@ -168,139 +186,164 @@ local function rebuild(mount)
 		end
 	end
 	mount.status.Text = string.format(
-		"%d native plugin(s) found, %d awaiting approval. No native code is loaded during discovery.\nInstall extension ZIPs in: %s",
+		"%d native plugin(s) shown, %d awaiting review. No native code is loaded during discovery.\nExtension directory: %s",
 		#entries,
 		pending,
 		tostring(extensionDirectory or "Unavailable")
 	)
 	if #entries == 0 then
+		local emptyMessage = needle ~= "" and "No native plugins match this search."
+			or "No native plugins installed. Place an extension ZIP containing extension.json in the extensions directory."
 		text(
 			scroll,
-			"No native plugins found. Place an extension ZIP containing extension.json and the Windows, macOS, and Linux libraries in the extensions directory shown above.",
+			emptyMessage,
 			UDim2.fromOffset(12, 12),
-			UDim2.new(1, -24, 0, 85),
+			UDim2.new(1, -24, 0, 60),
 			colors.muted,
 			UI.tokens.type.small
 		)
-		scroll.CanvasSize = UDim2.fromOffset(0, 90)
+		scroll.CanvasSize = UDim2.fromOffset(0, 64)
 		return
 	end
 	local height = 0
 	for i, plugin in ipairs(entries) do
+		local hasWarning = plugin.Warning ~= ""
+		local rowHeight = hasWarning and 82 or 64
 		local card = UI.frame(
 			scroll,
-			UDim2.fromOffset(6, height + 5),
-			UDim2.new(1, -18, 0, 170),
+			UDim2.fromOffset(1, height + 2),
+			UDim2.new(1, -8, 0, rowHeight),
 			i % 2 == 0 and colors.rowEven or colors.rowOdd
 		)
+		card.BackgroundTransparency = 0.12
+		local icon = UI.image(
+			card,
+			"builtin://global-icons/package.svg",
+			UDim2.fromOffset(8, 8),
+			UDim2.fromOffset(14, 14)
+		)
+		icon.ImageColor3 = colors.subtext
 		local title = tostring(plugin.Name or plugin.Id)
 		text(
 			card,
 			title .. "   v" .. tostring(plugin.Version or "?"),
-			UDim2.fromOffset(12, 8),
-			UDim2.new(1, -166, 0, 20),
+			UDim2.fromOffset(29, 5),
+			UDim2.new(1, -190, 0, 18),
 			colors.text,
-			UI.tokens.type.body
+			UI.tokens.type.small
 		)
-		local status = plugin.Loaded and "Running"
-			or (
-				plugin.Warning ~= "" and "Unavailable on this platform"
-				or (plugin.Enabled == false and "Disabled by manifest" or "Approval required")
-			)
+		local status = plugin.Loaded and "Loaded for this session"
+			or (hasWarning and "Unavailable on this platform"
+				or (plugin.Enabled == false and "Disabled by manifest" or "Awaiting review"))
 		text(
 			card,
 			status,
-			UDim2.new(1, -156, 0, 8),
-			UDim2.fromOffset(146, 20),
-			plugin.Loaded and colors.success or (plugin.Warning ~= "" and colors.error or colors.warning),
+			UDim2.fromOffset(29, 24),
+			UDim2.new(1, -190, 0, 15),
+			plugin.Loaded and colors.success or (hasWarning and colors.error or colors.warning),
 			UI.tokens.type.caption
 		)
 		text(
 			card,
-			tostring(plugin.Description or ""),
-			UDim2.fromOffset(12, 32),
-			UDim2.new(1, -24, 0, 34),
-			colors.subtext,
-			UI.tokens.type.small
-		)
-		text(
-			card,
-			"Library: "
-				.. tostring(plugin.Library or "Unspecified")
-				.. "    Declared capabilities: "
-				.. capabilities(plugin),
-			UDim2.fromOffset(12, 68),
-			UDim2.new(1, -180, 0, 28),
+			"Library: " .. tostring(plugin.Library or "Unspecified")
+				.. "    Capabilities: " .. capabilities(plugin),
+			UDim2.fromOffset(29, 41),
+			UDim2.new(1, -190, 0, 15),
 			colors.muted,
 			UI.tokens.type.caption
 		)
-		if plugin.Warning ~= "" then
+		if hasWarning then
 			text(
 				card,
 				plugin.Warning,
-				UDim2.fromOffset(12, 96),
-				UDim2.new(1, -24, 0, 30),
+				UDim2.fromOffset(29, 58),
+				UDim2.new(1, -38, 0, 18),
 				colors.error,
 				UI.tokens.type.caption
 			)
 		end
 		if plugin.Loaded then
-			UI.button(card, "Unload", UDim2.new(1, -148, 1, -38), UDim2.fromOffset(136, 27), function()
-				unload(plugin, mount.refresh)
-			end, { icon = "builtin://global-icons/x.svg" })
-		elseif plugin.Enabled ~= false and plugin.Warning == "" then
-			UI.button(card, "Review and Load", UDim2.new(1, -148, 1, -38), UDim2.fromOffset(136, 27), function()
-				approval(plugin, mount.refresh)
-			end, { icon = "builtin://global-icons/Warning.svg", textColor = colors.warning })
+			UI.button(
+				card,
+				"Unload",
+				UDim2.new(1, -126, 0.5, -12),
+				UDim2.fromOffset(116, 24),
+				function()
+					unload(plugin, mount.refresh)
+				end,
+				{ icon = "builtin://global-icons/x.svg", iconSize = 14 }
+			)
+		elseif plugin.Enabled ~= false and not hasWarning then
+			UI.button(
+				card,
+				"Review and Load",
+				UDim2.new(1, -158, 0.5, -12),
+				UDim2.fromOffset(148, 24),
+				function()
+					approval(plugin, mount.refresh)
+				end,
+				{ icon = "builtin://global-icons/Warning.svg", iconSize = 14, textColor = colors.warning }
+			)
 		end
-		height += 178
+		height += rowHeight + 4
 	end
-	scroll.CanvasSize = UDim2.fromOffset(0, height + 10)
+	scroll.CanvasSize = UDim2.fromOffset(0, height + 4)
 end
 
-function NativePlugins.mount(page)
+function NativePlugins.mount(page, options)
 	local existing = mounted[page]
 	if existing then
 		existing.refresh()
 		return existing.refresh
 	end
+	options = options or {}
+	local embedded = options.embedded == true
 	local inset = UI.metrics.panelInset
-	text(
+	local bannerY = embedded and 6 or 46
+	local statusY = embedded and 48 or 90
+	local listY = embedded and 92 or 134
+	if not embedded then
+		text(
+			page,
+			"Native SDK Plugins",
+			UDim2.fromOffset(14, 8),
+			UDim2.new(1, -180, 0, 27),
+			colors.text,
+			UI.tokens.type.title
+		)
+		UI.button(page, "Refresh", UDim2.new(1, -118, 0, 9), UDim2.fromOffset(104, 25), function()
+			local mount = mounted[page]
+			if mount then
+				mount.refresh()
+			end
+		end, { icon = "builtin://global-icons/refresh.svg" })
+	end
+	local banner = UI.image(
 		page,
-		"Native SDK Plugins",
-		UDim2.fromOffset(14, 8),
-		UDim2.new(1, -180, 0, 27),
-		colors.text,
-		UI.tokens.type.title
+		"builtin://global-icons/Warning.svg",
+		UDim2.fromOffset(14, bannerY + 3),
+		UDim2.fromOffset(16, 16)
 	)
-	UI.button(page, "Refresh", UDim2.new(1, -118, 0, 9), UDim2.fromOffset(104, 25), function()
-		local mount = mounted[page]
-		if mount then
-			mount.refresh()
-		end
-	end, { icon = "builtin://global-icons/refresh.svg" })
-	local banner =
-		UI.image(page, "builtin://global-icons/Warning.svg", UDim2.fromOffset(14, 46), UDim2.fromOffset(19, 19))
 	banner.ImageColor3 = colors.warning
 	text(
 		page,
-		"Native plugins can access your computer, not just your project. Review each one before loading.",
-		UDim2.fromOffset(41, 43),
-		UDim2.new(1, -55, 0, 43),
+		"Native plugins run unrestricted code inside Kinemium. Review each plugin before loading.",
+		UDim2.fromOffset(37, bannerY),
+		UDim2.new(1, -49, 0, 38),
 		colors.warning,
 		UI.tokens.type.small
 	)
 	local status = text(
 		page,
 		"Scanning native extensions...",
-		UDim2.fromOffset(14, 90),
-		UDim2.new(1, -28, 0, 40),
+		UDim2.fromOffset(14, statusY),
+		UDim2.new(1, -28, 0, embedded and 38 or 40),
 		colors.muted,
 		UI.tokens.type.caption
 	)
 	local scroll = UI.create("ScrollingFrame", {
-		Position = UDim2.fromOffset(inset, 134),
-		Size = UDim2.new(1, -2 * inset, 1, -134 - inset),
+		Position = UDim2.fromOffset(inset, listY),
+		Size = UDim2.new(1, -2 * inset, 1, -listY - inset),
 		BackgroundColor3 = colors.panel,
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
@@ -311,15 +354,22 @@ function NativePlugins.mount(page)
 		ScrollingEnabled = true,
 		ScrollSpeed = 38,
 		SmoothScrollingEnabled = true,
+		ScrollSmoothness = 18,
 		ClipsDescendants = true,
 		Active = true,
 		InputSink = true,
 	}, page)
-	local mount = { page = page, list = scroll, status = status }
-	mount.refresh = function()
+	local mount = { page = page, list = scroll, status = status, filter = "" }
+	mount.refresh = function(filter)
+		if filter ~= nil then
+			mount.filter = string.lower(tostring(filter))
+		end
 		rebuild(mount)
 	end
 	mounted[page] = mount
+	page.Destroying:Connect(function()
+		mounted[page] = nil
+	end)
 	mount.refresh()
 	return mount.refresh
 end
@@ -342,7 +392,6 @@ function NativePlugins.openWindow()
 	local overlay = UI.widgetOverlay()
 	overlay.Enabled = true
 	panel.AnchorPoint = Vector2.new(0.5, 0.5)
-	panel.ZIndex = 500000
 	panel.Visible = true
 	panel.Parent = overlay
 	window = panel
