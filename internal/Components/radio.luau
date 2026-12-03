@@ -74,6 +74,9 @@ return function(ctx)
 		)
 
 		stroke = circle:FindFirstChildOfClass("UIStroke")
+		if UI.setAccessibleName then
+			UI.setAccessibleName(circle, text)
+		end
 
 		dot = UI.frame(
 			circle,
@@ -101,11 +104,12 @@ return function(ctx)
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			AutoButtonColor = false,
-			Active = true,
+			Active = enabled,
+			Selectable = false,
 			InputSink = true,
 		}, container)
 
-		textButton.MouseButton1Click:Connect(select)
+		textButton.Activated:Connect(select)
 
 		local controller = {}
 
@@ -139,6 +143,7 @@ return function(ctx)
 			record.enabled = enabled
 			circle.Active = enabled
 			textButton.Active = enabled
+			textButton.Selectable = enabled
 
 			redraw()
 		end

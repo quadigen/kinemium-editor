@@ -54,6 +54,9 @@ return function(ctx)
 		})
 
 		item.Name = definition.name .. "Tool"
+		if UI.setAccessibleName then
+			UI.setAccessibleName(item, definition.name, options.accessibleHint)
+		end
 
 		local icon = nil
 
@@ -174,7 +177,7 @@ return function(ctx)
 		end)
 
 		if onClick then
-			item.MouseButton1Click:Connect(function()
+			item.Activated:Connect(function()
 				if state.enabled then
 					onClick(item, definition)
 				end

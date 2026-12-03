@@ -37,6 +37,8 @@ return function(ctx)
 
 			Active = true,
 
+			Selectable = false,
+
 			InputSink = false,
 
 			AutoButtonColor = false,
@@ -44,7 +46,7 @@ return function(ctx)
 			ZIndex = -100000,
 		}, root)
 
-		shared.background.MouseButton1Click:Connect(function()
+		shared.background.Activated:Connect(function()
 			local active = shared.activeDropdown
 
 			if active and closeActiveDropdown and active.closeOnOutsideClick ~= false then

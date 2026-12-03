@@ -511,7 +511,7 @@ local function createWindow()
 	local searchHeight = UI.metrics.inputHeight
 	search = UI.input(
 		content,
-		"Search installed plugins...",
+		"Search installed plugins…",
 		UDim2.fromOffset(INSET, INSET),
 		UDim2.new(1, -INSET * 2, 0, searchHeight),
 		{

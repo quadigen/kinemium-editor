@@ -120,7 +120,7 @@ return {
 					new.LayoutOrder = index
 					table.insert(controllers, controller)
 
-					new.MouseButton1Click:Connect(function()
+					new.Activated:Connect(function()
 						if button.callback then
 							button.callback()
 						end

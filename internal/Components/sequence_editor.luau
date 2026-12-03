@@ -623,11 +623,21 @@ return function(ctx)
 						BorderSizePixel = 0,
 						AutoButtonColor = false,
 						Active = true,
+						Selectable = true,
 						InputSink = true,
 						ZIndex = childZIndex,
 					}, markerLayer)
+					if UI.registerFocusable then UI.registerFocusable(marker) end
+					if UI.setAccessibleName then UI.setAccessibleName(marker, "Color keypoint " .. index) end
 					UI.corner(marker, 2)
-					UI.stroke(marker, index == selected and colors.accent or colors.borderStrong, index == selected and 2 or 1, 0)
+					local markerFocus = UI.stroke(marker, index == selected and colors.accent or colors.borderStrong, index == selected and 2 or 1, 0)
+				marker.SelectionGained:Connect(function() markerFocus.Color = colors.focus; markerFocus.Thickness = 2 end)
+				marker.SelectionLost:Connect(function() markerFocus.Color = index == selected and colors.accent or colors.borderStrong; markerFocus.Thickness = index == selected and 2 or 1 end)
+				marker.Activated:Connect(function()
+					selected = index
+					refreshFields()
+					redraw()
+				end)
 					marker.MouseButton1Down:Connect(function()
 						selected = index
 						refreshFields()
@@ -743,11 +753,21 @@ return function(ctx)
 					BorderSizePixel = 0,
 					AutoButtonColor = false,
 					Active = true,
+					Selectable = true,
 					InputSink = true,
 					ZIndex = childZIndex,
 				}, markerLayer)
+				if UI.registerFocusable then UI.registerFocusable(marker) end
+				if UI.setAccessibleName then UI.setAccessibleName(marker, "Number keypoint " .. index) end
 				UI.corner(marker, 6)
-				UI.stroke(marker, index == selected and colors.accent or colors.borderStrong, index == selected and 2 or 1, 0)
+				local markerFocus = UI.stroke(marker, index == selected and colors.accent or colors.borderStrong, index == selected and 2 or 1, 0)
+				marker.SelectionGained:Connect(function() markerFocus.Color = colors.focus; markerFocus.Thickness = 2 end)
+				marker.SelectionLost:Connect(function() markerFocus.Color = index == selected and colors.accent or colors.borderStrong; markerFocus.Thickness = index == selected and 2 or 1 end)
+				marker.Activated:Connect(function()
+					selected = index
+					refreshFields()
+					redraw()
+				end)
 				marker.MouseButton1Down:Connect(function()
 					selected = index
 					refreshFields()
@@ -872,7 +892,7 @@ return function(ctx)
 					closeColorPicker()
 				end
 			end
-			dismiss.MouseButton1Click:Connect(closePicker)
+			dismiss.Activated:Connect(closePicker)
 			local pickerClose = UI.iconButton(
 				pickerFrame,
 				"builtin://global-icons/x.svg",

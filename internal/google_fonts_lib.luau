@@ -152,7 +152,7 @@ local listTop = PAD + inputHeight + 6
 
 local search = UI.input(
 	content,
-	"Search fonts or category...",
+	"Search fonts or category…",
 	UDim2.fromOffset(PAD, PAD),
 	UDim2.new(1, -PAD * 2, 0, inputHeight),
 	{ textSize = UI.tokens.type.body }
@@ -194,7 +194,7 @@ preview.TextYAlignment = Enum.TextYAlignment.Top
 
 local status = UI.label(
 	previewCard,
-	"Loading catalog...",
+	"Loading catalog…",
 	UDim2.new(0, 8, 1, -54),
 	UDim2.new(1, -16, 0, 18),
 	UI.tokens.type.small,
@@ -422,7 +422,7 @@ local function EnsureCatalog()
 		return
 	end
 	catalogLoading = true
-	SetStatus("Loading font catalog...")
+	SetStatus("Loading font catalog…")
 	task.spawn(function()
 		local success, result = pcall(GetAllFonts)
 		catalogLoading = false

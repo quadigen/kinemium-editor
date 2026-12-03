@@ -302,7 +302,7 @@ return function(page, windowControls, gui)
 
 				local folderInput = UI.input(
 					folderRow,
-					"Choose a project folder...",
+					"Choose a project folder…",
 					UDim2.fromOffset(0, 0),
 					UDim2.new(1, -(BROWSE_BUTTON_SIZE + BROWSE_GAP), 0, INPUT_HEIGHT),
 					{
@@ -576,7 +576,7 @@ return function(page, windowControls, gui)
 		title = "Create Project",
 		description = "Configure your new Kinemium project.",
 		submitText = "Create",
-		busyText = "Creating...",
+		busyText = "Creating…",
 		failTitle = "Could not create project",
 		showGameOptions = true,
 
@@ -620,7 +620,7 @@ return function(page, windowControls, gui)
 		title = "Edit Project",
 		description = "Change the details of this project.",
 		submitText = "Save",
-		busyText = "Saving...",
+		busyText = "Saving…",
 		failTitle = "Could not save project",
 		lockFolder = true,
 
@@ -931,7 +931,7 @@ return function(page, windowControls, gui)
 
 	local search = UI.input(
 		controls,
-		"Search projects...",
+		"Search projects…",
 		UDim2.new(0, 0, 0, 0),
 		UDim2.new(1, -((BUTTON_SIZE + GAP) * (Sync.available and 4 or 3)), 0, BUTTON_SIZE),
 		{

@@ -207,7 +207,7 @@ emptyText.TextWrapped = true
 emptyText.ZIndex = 11
 
 local queryInput =
-	UI.input(sidebar, "Search scripts...", UDim2.fromOffset(INSET, INSET), UDim2.new(1, -INSET * 2, 0, SEARCH_HEIGHT), {
+	UI.input(sidebar, "Search scripts…", UDim2.fromOffset(INSET, INSET), UDim2.new(1, -INSET * 2, 0, SEARCH_HEIGHT), {
 		selectAllOnFocus = false,
 		focusColor = colors.focus,
 		caretColor = colors.accent,
@@ -600,7 +600,7 @@ local function resetVisuals()
 	listHeader.Text = "Scripts (0)"
 	scriptEmpty.Visible = true
 	emptyGraph.Visible = true
-	emptyText.Text = "Scanning project scripts..."
+	emptyText.Text = "Scanning project scripts…"
 	sceneOffset = Vector2.new(0, 0)
 	zoom = 1
 	drawDirty = true
@@ -873,7 +873,7 @@ local function updateRows(resetPosition)
 		scriptList.CanvasPosition = Vector2.new(0, 0)
 	end
 	scriptEmpty.Visible = #filteredRows == 0
-	scriptEmpty.Text = scanInProgress and "Indexing scripts..." or "No matching scripts."
+	scriptEmpty.Text = scanInProgress and "Indexing scripts…" or "No matching scripts."
 	updateRowViewport(true)
 end
 
@@ -1508,7 +1508,7 @@ refreshVisible = function()
 		end
 	end
 	emptyGraph.Visible = not graphReady or visibleCount == 0
-	emptyText.Text = scanInProgress and "Indexing project scripts..."
+	emptyText.Text = scanInProgress and "Indexing project scripts…"
 		or (
 			showCyclesOnly and "No circular requires found in indexed scripts."
 			or "No scripts match the active filters."
@@ -1675,7 +1675,7 @@ local function buildGraph(documentList, token)
 		end
 		makeNodeVisual(node)
 		if i % 24 == 0 then
-			setStatus(string.format("Preparing graph... %d / %d", i, #graphNodes))
+			setStatus(string.format("Preparing graph… %d / %d", i, #graphNodes))
 			task.wait()
 			if token ~= revision then
 				return false
@@ -1685,7 +1685,7 @@ local function buildGraph(documentList, token)
 	graphReady = true
 	refreshVisible()
 	fitGraph()
-	countLabel.Text = string.format("%d scripts  |  resolving links...", #graphNodes)
+	countLabel.Text = string.format("%d scripts  |  resolving links…", #graphNodes)
 
 	local lastProgress = 0
 	for i, entry in ipairs(documentList) do
@@ -1762,7 +1762,7 @@ local function buildGraph(documentList, token)
 	if token ~= revision then
 		return false
 	end
-	setStatus("Detecting circular requires...")
+	setStatus("Detecting circular requires…")
 	if not detectCycles(token) then
 		return false
 	end
@@ -1783,7 +1783,7 @@ startScan = function()
 	scanStarted = true
 	scanInProgress = true
 	cancelButton.Visible = true
-	setStatus("Scanning all game descendants...")
+	setStatus("Scanning all game descendants…")
 	task.spawn(function()
 		local ok, err = pcall(function()
 			local startedAt = os.clock()
@@ -1834,7 +1834,7 @@ startScan = function()
 					end
 				end
 				if inspected % 90 == 0 or os.clock() - lastYield >= SCAN_TIME_BUDGET then
-					setStatus(string.format("Scanning... %d objects, %d scripts", inspected, scannedCount))
+					setStatus(string.format("Scanning… %d objects, %d scripts", inspected, scannedCount))
 					task.wait()
 					lastYield = os.clock()
 				end
@@ -1843,7 +1843,7 @@ startScan = function()
 				return
 			end
 			countLabel.Text = string.format("%d scripts discovered", #graphNodes)
-			setStatus("Preparing script graph...")
+			setStatus("Preparing script graph…")
 			if not buildGraph(documents, token) then
 				return
 			end

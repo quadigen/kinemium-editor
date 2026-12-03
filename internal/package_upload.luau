@@ -373,8 +373,16 @@ function PackageUpload.open(target)
 			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
 			AutoButtonColor = false,
+			Active = true,
+			Selectable = true,
+			InputSink = true,
 			ZIndex = 3,
 		}, frame)
+		if UI.registerFocusable then UI.registerFocusable(click) end
+		if UI.setAccessibleName then UI.setAccessibleName(click, placeholderText) end
+		local focusStroke = UI.stroke(click, colors.focus, 2, 1)
+		click.SelectionGained:Connect(function() focusStroke.Transparency = 0 end)
+		click.SelectionLost:Connect(function() focusStroke.Transparency = 1 end)
 
 		return image, placeholder, click, frame
 	end
@@ -554,7 +562,7 @@ function PackageUpload.open(target)
 						return false
 					end
 
-					controller:SetBusy(true, "upload", "Uploading...")
+					controller:SetBusy(true, "upload", "Uploading…")
 
 					local callOk, ok, data, meta = pcall(function()
 						return Packages:PublishInstance(target, manifest, {
@@ -863,15 +871,17 @@ function PackageUpload.open(target)
 			end
 		)
 
-		bannerClick.MouseButton1Click:Connect(function()
+		bannerClick.Activated:Connect(function()
 			chooseImage(bannerImage, bannerPlaceholder, bannerName, "banner")
 		end)
-		iconClick.MouseButton1Click:Connect(function()
+		iconClick.Activated:Connect(function()
 			chooseImage(iconImage, iconPlaceholder, iconName, "icon")
 		end)
 
 		section.onEnabled = function(on)
 			local transparency = on and 0 or 0.6
+			bannerClick.Active, bannerClick.Selectable = on, on
+			iconClick.Active, iconClick.Selectable = on, on
 			pcall(function()
 				bannerImage.ImageTransparency = transparency
 				iconImage.ImageTransparency = transparency

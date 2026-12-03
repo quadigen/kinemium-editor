@@ -70,6 +70,8 @@ return function(ctx)
 			borderColor = colors.border,
 			paddingX = 0,
 			hoveringEnabled = false, -- we drive hover/press colours ourselves
+			accessibleLabel = options.accessibleLabel or options.label or "Switch",
+			accessibleHint = options.accessibleHint,
 		})
 
 		knob = UI.frame(

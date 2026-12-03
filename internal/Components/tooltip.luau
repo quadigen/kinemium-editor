@@ -7,6 +7,10 @@ return function(ctx)
 	function UI.tooltip(target, text, options)
 		options = options or {}
 
+		if UI.setAccessibleName then
+			UI.setAccessibleName(target, text)
+		end
+
 		local colors = UI.tokens.color
 
 		shared.tooltips = shared.tooltips or {}
@@ -331,6 +335,9 @@ return function(ctx)
 
 		function controller:SetText(newText)
 			local value = tostring(newText or "")
+			if UI.setAccessibleName then
+				UI.setAccessibleName(target, value)
+			end
 			if label.Text ~= value then
 				label.Text = value
 				if state.hovered or state.alpha > 0 then wake() end

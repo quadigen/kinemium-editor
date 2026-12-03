@@ -1,5 +1,6 @@
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
 
 return function(ctx)
 	local UI = ctx.UI
@@ -59,10 +60,13 @@ return function(ctx)
 		local stack = {}
 		local dying = {}
 		local connections = {}
+		local focusMenuRows
 		local heartbeat = nil
 		local catcher = nil
 		local open = false
 		local context = nil
+		local previousSelectedObject = nil
+		local previousFocusedTextBox = nil
 
 		local function evaluate(value, ...)
 			if type(value) == "function" then
@@ -173,6 +177,16 @@ return function(ctx)
 			for i = #stack, level, -1 do
 				local menu = stack[i]
 				stack[i] = nil
+				for _, row in ipairs(menu.rows) do
+					if UI.isAlive(row.button) then
+						row.button.Active = false
+						row.button.Selectable = false
+					end
+				end
+				if menu.search then
+					menu.search.Active = false
+					menu.search.Selectable = false
+				end
 
 				if menu.shell then
 					if instant or not animate then
@@ -338,14 +352,25 @@ return function(ctx)
 						BackgroundTransparency = itemBgTransparency,
 						BorderSizePixel = 0,
 						AutoButtonColor = false,
-						Active = true,
+						Active = enabled,
+						Selectable = enabled,
 						InputSink = true,
 						ZIndex = z,
 					}, menu.list)
 
 					UI.corner(row, options.itemRadius or UI.tokens.radius.sm, options.itemRadius == nil and "sm" or nil)
+					if UI.registerFocusable then
+						UI.registerFocusable(row)
+					end
+					if UI.setAccessibleName then
+						UI.setAccessibleName(row, entry.text, entry.shortcut and ("Shortcut: " .. entry.shortcut) or nil)
+					end
+					local focusStroke = UI.stroke(row, colors.focus, 2, 1)
+					row.SelectionGained:Connect(function() focusStroke.Transparency = 0 end)
+					row.SelectionLost:Connect(function() focusStroke.Transparency = 1 end)
 
 					local record = {
+						entry = entry,
 						button = row,
 						hover = 0,
 						hovered = false,
@@ -450,7 +475,11 @@ return function(ctx)
 								right = position.X + row.AbsoluteSize.X + padding,
 								top = position.Y,
 							},
+							sourceButton = row,
 						})
+					end
+					if entry.children then
+						record.openChild = openChild
 					end
 
 					row.MouseEnter:Connect(function()
@@ -486,12 +515,14 @@ return function(ctx)
 						record.isPressed = false
 					end)
 
-					row.MouseButton1Click:Connect(function()
+					row.Activated:Connect(function()
+						if not enabled then return end
 						if entry.children then
-							openChild()
-						else
-							choose(entry)
-						end
+						openChild()
+						if focusMenuRows then focusMenuRows(stack[#stack]) end
+					else
+						choose(entry)
+					end
 					end)
 
 					y += rowHeight
@@ -762,7 +793,7 @@ return function(ctx)
 			if menu.searchHeight > 0 then
 				menu.search = UI.input(
 					inner,
-					options.searchPlaceholder or "Search...",
+					options.searchPlaceholder or "Search…",
 					UDim2.fromOffset(5, 5),
 					UDim2.new(1, -10, 0, 24),
 					{ textSize = textSize }
@@ -804,6 +835,20 @@ return function(ctx)
 			return menu
 		end
 
+		focusMenuRows = function(menu)
+			if not menu then return end
+			if menu.search then
+				menu.search:CaptureFocus()
+				return
+			end
+			for _, row in ipairs(menu.rows) do
+				if row.enabled and UI.isAlive(row.button) and row.button.Active then
+					pcall(function() GuiService.SelectedObject = row.button end)
+					return
+				end
+			end
+		end
+
 		local function toPoint(position)
 			local screen = workspace:GetWindowDimensions()
 
@@ -834,6 +879,11 @@ return function(ctx)
 				closeActiveDropdown()
 			end
 
+			pcall(function() previousSelectedObject = GuiService.SelectedObject end)
+			previousFocusedTextBox = UserInputService:GetFocusedTextBox()
+			if previousFocusedTextBox then
+				previousFocusedTextBox:ReleaseFocus()
+			end
 			context = newContext
 			controller.context = newContext
 
@@ -853,14 +903,69 @@ return function(ctx)
 				point = UserInputService:GetMouseLocation()
 			end
 
-			table.insert(
-				connections,
-				UserInputService.InputBegan:Connect(function(input)
-					if input.KeyCode == Enum.KeyCode.Escape then
-						controller:Close("escape")
-					end
-				end)
-			)
+			table.insert(connections, UserInputService.InputBegan:Connect(function(input)
+				local key = input.KeyCode
+				if key == Enum.KeyCode.Escape then
+					controller:Close("escape")
+					return
+				end
+
+				local menu = stack[#stack]
+				if not menu then return end
+				local focused = UserInputService:GetFocusedTextBox()
+				if focused and focused ~= menu.search then return end
+
+				if focused == menu.search then
+					if key ~= Enum.KeyCode.Down and key ~= Enum.KeyCode.Up then return end
+					menu.search:ReleaseFocus()
+				end
+
+			local selected
+			pcall(function() selected = GuiService.SelectedObject end)
+			local selectedRow
+			for _, row in ipairs(menu.rows) do
+				if row.button == selected then selectedRow = row; break end
+			end
+
+			if key == Enum.KeyCode.Right and selectedRow and selectedRow.openChild then
+				selectedRow.openChild()
+				focusMenuRows(stack[#stack])
+				return
+			elseif key == Enum.KeyCode.Left and menu.level > 1 then
+				local sourceButton = menu.anchor.sourceButton
+				closeFrom(menu.level)
+				if sourceButton then
+					pcall(function() GuiService.SelectedObject = sourceButton end)
+				end
+				return
+			end
+
+			if key ~= Enum.KeyCode.Down and key ~= Enum.KeyCode.Up
+				and key ~= Enum.KeyCode.Home and key ~= Enum.KeyCode.End then
+				return
+			end
+			local available = {}
+			for _, row in ipairs(menu.rows) do
+				if row.enabled and UI.isAlive(row.button) and row.button.Visible then
+					table.insert(available, row.button)
+				end
+			end
+			if #available == 0 then return end
+			local index = table.find(available, selected)
+			if key == Enum.KeyCode.Home then
+				index = 1
+			elseif key == Enum.KeyCode.End then
+				index = #available
+			elseif index == nil then
+				index = key == Enum.KeyCode.Down and 0 or 2
+			end
+			if key == Enum.KeyCode.Down then
+				index = (index % #available) + 1
+			elseif key == Enum.KeyCode.Up then
+				index = ((index - 2) % #available) + 1
+			end
+			pcall(function() GuiService.SelectedObject = available[index] end)
+			end))
 
 			if not heartbeat then
 				heartbeat = RunService.Heartbeat:Connect(step)
@@ -870,6 +975,7 @@ return function(ctx)
 			shared.activeContextMenu = controller
 
 			openLevel(1, topEntries, { point = point })
+			focusMenuRows(stack[#stack])
 
 			if options.onOpen then
 				options.onOpen(context)
@@ -884,6 +990,16 @@ return function(ctx)
 			end
 
 			open = false
+
+			local focused = UserInputService:GetFocusedTextBox()
+			if focused then
+				for _, menu in ipairs(stack) do
+					if menu.search == focused then
+						focused:ReleaseFocus()
+						break
+					end
+				end
+			end
 
 			local instant = reason == "destroy" or reason == "reopen"
 
@@ -912,6 +1028,18 @@ return function(ctx)
 			if shared.activeContextMenu == controller then
 				shared.activeContextMenu = nil
 			end
+			if UI.isAlive(previousFocusedTextBox) and ctx.isVisible(previousFocusedTextBox) then
+				pcall(function()
+					GuiService.SelectedObject = nil
+					previousFocusedTextBox:CaptureFocus()
+				end)
+			else
+				pcall(function()
+					GuiService.SelectedObject = UI.isAlive(previousSelectedObject) and previousSelectedObject or nil
+				end)
+			end
+			previousFocusedTextBox = nil
+			previousSelectedObject = nil
 
 			if options.onClose then
 				options.onClose(reason or "closed", context)

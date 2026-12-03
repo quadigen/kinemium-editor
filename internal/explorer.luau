@@ -157,7 +157,7 @@ panel.Position =
 local inset = UI.metrics.panelInset
 local events = {}
 local searchField =
-	UI.input(content, "Search Explorer...", UDim2.fromOffset(inset, 6), UDim2.new(1, -48, 0, UI.metrics.inputHeight))
+	UI.input(content, "Search Explorer…", UDim2.fromOffset(inset, 6), UDim2.new(1, -48, 0, UI.metrics.inputHeight))
 local expanded = {}
 local filter = ""
 local requestModelRefresh
@@ -351,7 +351,7 @@ end
 local dropdown, label, ctrl = UI.dropdown(content, "", UDim2.fromOffset(-100, -100), UDim2.fromOffset(1, 1), nil, {
 	items = classItems,
 	categories = categories,
-	searchPlaceholder = "Search classes...",
+	searchPlaceholder = "Search classes…",
 	icon = "builtin://icons/Plus.svg",
 	iconSize = 14,
 	backdrop = true,
@@ -385,7 +385,7 @@ local dropdown, label, ctrl = UI.dropdown(content, "", UDim2.fromOffset(-100, -1
 })
 dropdown.Visible = false
 dropdown.Active = false
-dropdown.MouseButton1Click:Connect(function()
+dropdown.Activated:Connect(function()
 	newInstanceParent = nil
 	newInstancePoint = nil
 	if ctrl.SearchBox then
@@ -1715,7 +1715,7 @@ openContextMenu = function(instance, screenPoint)
 	contextMenu:SetItems(remote and {
 		{ label = "Copy to Editor", value = "copy", icon = "builtin://global-icons/copy.svg" },
 	} or {
-		{ label = "Add New Class...", value = "new_instance", icon = "builtin://global-icons/plus.svg" },
+		{ label = "Add New Class…", value = "new_instance", icon = "builtin://global-icons/plus.svg" },
 		{ label = "Rename", value = "rename", icon = "builtin://global-icons/pencil.svg" },
 		{ label = "Duplicate", value = "duplicate", icon = "builtin://global-icons/plus.svg" },
 		{ label = "Group as Model (Ctrl+G)", value = "group", icon = "builtin://icons/Model.svg" },
@@ -1724,12 +1724,12 @@ openContextMenu = function(instance, screenPoint)
 		{ label = "Copy", value = "copy" },
 		{ label = "Paste", value = "paste" },
 		{
-			label = "More...",
+			label = "More…",
 			submenu = {
 				{ label = "New Folder (Ctrl+Shift+N)", value = "new_folder" },
-				{ label = "Import Object...", value = "import" },
-				{ label = "Export Object...", value = "export" },
-				{ label = "Upload as Package...", value = "upload_package" },
+				{ label = "Import Object…", value = "import" },
+				{ label = "Export Object…", value = "export" },
+				{ label = "Upload as Package…", value = "upload_package" },
 			},
 		},
 	})

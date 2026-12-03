@@ -699,7 +699,7 @@ local function buildRow(section, page, field, y)
 				function(newValue)
 					controller:Fire(newValue)
 				end,
-				{ size = UDim2.new(1, 0, 0, 22) }
+				{ size = UDim2.new(1, 0, 0, 22), accessibleLabel = field.label }
 			)
 
 			return {
@@ -1091,7 +1091,7 @@ local function runExport(names)
 
 	for i, name in ipairs(names) do
 		statusLabel.TextColor3 = tokens.color.subtext
-		statusLabel.Text = string.format("Exporting %s (%d/%d)...", name, i, #names)
+		statusLabel.Text = string.format("Exporting %s (%d/%d)…", name, i, #names)
 		setProgress((i - 1) / #names)
 
 		local success, err = pcall(

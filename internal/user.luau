@@ -752,7 +752,7 @@ return function(parent, createProfileButton)
 
 		local search = UI.input(
 			sidebar,
-			"Search settings...",
+			"Search settings…",
 			ORIGIN,
 			UDim2.new(1, -INSET * 2, 0, UI.metrics.inputHeight),
 			{ textSize = tokens.type.small }
@@ -923,6 +923,7 @@ return function(parent, createProfileButton)
 				end, {
 					width = 34,
 					height = 18,
+					accessibleLabel = row.title or row.key or "Setting",
 					enabledColor = colors.accent,
 					disabledColor = colors.input,
 				})

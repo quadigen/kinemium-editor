@@ -92,10 +92,10 @@ local function ShowEngineUpdatePrompt(report)
 					end
 
 					installing = true
-					controller:SetBusy(true, "install", "Installing...")
+					controller:SetBusy(true, "install", "Installing…")
 					if progressPanel then
 						progressTitle.Text = "Checking for updates"
-						progressDetail.Text = "Preparing download..."
+						progressDetail.Text = "Preparing download…"
 						progressBar:SetValue(0, true)
 					end
 
@@ -128,10 +128,10 @@ local function ShowEngineUpdatePrompt(report)
 								progressDetail.Text = formatBytes(progress.downloaded) .. " / " .. formatBytes(progress.total)
 							elseif status == "extracting" then
 								progressTitle.Text = "Download verified"
-								progressDetail.Text = "Unpacking and preparing the new version..."
+								progressDetail.Text = "Unpacking and preparing the new version…"
 							elseif status == "fetching" then
 								progressTitle.Text = "Checking for updates"
-								progressDetail.Text = "Finding the latest release..."
+								progressDetail.Text = "Finding the latest release…"
 							end
 						end
 

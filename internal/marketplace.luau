@@ -37,7 +37,7 @@ return function(page, windowControls, gui)
 
 	local marketplaceSearch = UI.input(
 		marketplaceControls,
-		"Search packages...",
+		"Search packages…",
 		UDim2.new(0, 0, 0, 0),
 		UDim2.new(1, -(BUTTON_SIZE * 3 + CONTROL_GAP * 3), 0, BUTTON_SIZE),
 		{
@@ -947,9 +947,10 @@ return function(page, windowControls, gui)
 		}
 	)
 
-	refreshMarketplace.MouseButton1Click:Connect(function()
+	refreshMarketplace.Activated:Connect(function()
 		loadMarketplace()
 	end)
+	UI.tooltip(refreshMarketplace, "Refresh marketplace", { placement = "below" })
 
 	marketplaceSearch.FocusLost:Connect(function()
 		loadMarketplace()

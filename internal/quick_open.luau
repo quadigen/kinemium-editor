@@ -158,7 +158,7 @@ return function(readEntries, iconFor, openFile)
 		local y = previous and math.clamp(previousY, math.max(0, top - (visibleRows - 1) * rowHeight), top) or 0
 		list.CanvasPosition = Vector2.new(0, math.min(y, maxY))
 		if indexing then
-			status.Text = `Indexing project files... {count} matches`
+			status.Text = `Indexing project files… {count} matches`
 		elseif failed then
 			status.Text = `{count} matches. Some folders could not be read.`
 		elseif count == 0 then
@@ -265,7 +265,7 @@ return function(readEntries, iconFor, openFile)
 		}, popup)
 		status = UI.label(
 			popup,
-			"Indexing project files...",
+			"Indexing project files…",
 			UDim2.fromOffset(inset, headerHeight + visibleRows * rowHeight),
 			UDim2.new(1, -inset * 2, 0, rowHeight),
 			tokens.type.caption,

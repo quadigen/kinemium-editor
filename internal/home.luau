@@ -64,12 +64,16 @@ windowReady = RunService.Heartbeat:Connect(function()
 		local percent = tonumber(string.match(value, "^(%d+)%%$")) or 100
 		Window:SetUIScale(percent / 100)
 	end)
-	Preferences.observe("resolution", function(value)
-		local width, height = string.match(value, "^(%d+) × (%d+)$")
-		if not Window:SetResolution(tonumber(width) or startupSize.X, tonumber(height) or startupSize.Y) then
-			UI.toast("window-resolution", { type = "error", title = "Could not resize the Editor window" })
-		end
-	end)
+	-- Browser viewport dimensions are controlled by the host page, not SDL.
+	-- Keep the resolution preference native-only; UI scale remains available on Web.
+	if not IsWeb then
+		Preferences.observe("resolution", function(value)
+			local width, height = string.match(value, "^(%d+) × (%d+)$")
+			if not Window:SetResolution(tonumber(width) or startupSize.X, tonumber(height) or startupSize.Y) then
+				UI.toast("window-resolution", { type = "error", title = "Could not resize the Editor window" })
+			end
+		end)
+	end
 end)
 
 RunService.Heartbeat:Once(function()

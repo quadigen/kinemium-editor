@@ -100,7 +100,7 @@ local function createConsole()
 	local FILTER_SIZE = UI.metrics.buttonHeight
 	local search = UI.input(
 		content,
-		"Search...",
+		"Search…",
 		UDim2.fromOffset(PAD, 4),
 		UDim2.new(1, -(BUTTON_WIDTH + FILTER_SIZE + PAD * 4), 0, UI.metrics.inputHeight),
 		{ textSize = tokens.type.small }
@@ -142,9 +142,10 @@ local function createConsole()
 			AutoButtonColor = false,
 			Active = true,
 			InputSink = true,
+			Selectable = false,
 			ZIndex = 99999,
 		}, overlay)
-		backdrop.MouseButton1Click:Connect(closeFilterMenu)
+		backdrop.Activated:Connect(closeFilterMenu)
 
 		local buttonPosition = filterButton.AbsolutePosition
 		local buttonSize = filterButton.AbsoluteSize
@@ -223,7 +224,7 @@ local function createConsole()
 
 	local command = UI.input(
 		content,
-		"Run a command...",
+		"Run a command…",
 		UDim2.new(0, PAD, 1, -(COMMANDBAR_HEIGHT - 3)),
 		UDim2.new(1, -PAD * 2, 0, UI.metrics.inputHeight),
 		{ textSize = tokens.type.small, maxLength = 1000, focusColor = colors.accent }
@@ -522,6 +523,7 @@ local function createConsole()
 			BorderSizePixel = 0,
 			AutoButtonColor = false,
 			Active = true,
+			Selectable = true,
 			Visible = false,
 			ClipsDescendants = true,
 		}, scroll)
@@ -550,6 +552,11 @@ local function createConsole()
 			tokens.type.small,
 			colors.text
 		)
+		if UI.registerFocusable then UI.registerFocusable(row) end
+		if UI.setAccessibleName then UI.setAccessibleName(row, "Console entry") end
+		local focusStroke = UI.stroke(row, colors.focus, 2, 1)
+		row.SelectionGained:Connect(function() focusStroke.Transparency = 0 end)
+		row.SelectionLost:Connect(function() focusStroke.Transparency = 1 end)
 		local slot = {
 			row = row,
 			arrow = arrow,
@@ -559,7 +566,7 @@ local function createConsole()
 			node = nil,
 			hovering = false,
 		}
-		row.MouseButton1Click:Connect(function()
+		row.Activated:Connect(function()
 			local current = slot.node
 			if current then
 				toggleNode(current)
@@ -612,6 +619,7 @@ local function createConsole()
 		slot.message.Size = UDim2.new(1, -x - 8, 0, record.height - 4)
 		slot.message.TextColor3 = isEntry and node.color or (node.type == "more" and colors.accent or colors.text)
 		slot.message.Text = node.text .. (isEntry and node.repeats > 1 and ("  (×" .. node.repeats .. ")") or "")
+		if UI.setAccessibleName then UI.setAccessibleName(slot.row, slot.message.Text) end
 		slot.message.TextWrapped = node.type == "chunk"
 		if node.type == "chunk" then
 			slot.message.TextYAlignment = Enum.TextYAlignment.Top

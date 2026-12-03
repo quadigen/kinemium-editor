@@ -341,7 +341,7 @@ function NativePlugins.mount(page, options)
 	)
 	local status = text(
 		page,
-		"Scanning native extensions...",
+		"Scanning native extensions…",
 		UDim2.fromOffset(14, statusY),
 		UDim2.new(1, -28, 0, embedded and 38 or 40),
 		colors.muted,

@@ -246,7 +246,7 @@ function picker.row(parent, position, width, options)
 				picker.cancel()
 				return
 			end
-			valueLabel.Text = "Picking..."
+			valueLabel.Text = "Picking…"
 			picker.pick({
 				owner = frame,
 				filter = options.filter,

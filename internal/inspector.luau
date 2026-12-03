@@ -168,7 +168,7 @@ local inset = UI.metrics.panelInset
 
 local searchBox = UI.input(
 	content,
-	"Search Properties...",
+	"Search Properties…",
 	UDim2.fromOffset(inset, inset),
 	UDim2.new(1, -inset * 2, 0, UI.metrics.inputHeight),
 	{
@@ -325,7 +325,7 @@ local function displayValue(value)
 	local text = tostring(value)
 
 	if #text > 25 then
-		return string.sub(text, 1, 22) .. "..."
+		return string.sub(text, 1, 22) .. "…"
 	end
 
 	return text
@@ -920,11 +920,12 @@ local function openInspectorColorPicker(anchor, color, callback)
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Active = true,
+		Selectable = false,
 		InputSink = true,
 		AutoButtonColor = false,
 		ZIndex = 99999,
 	}, root)
-	outside.MouseButton1Click:Connect(popup.close)
+	outside.Activated:Connect(popup.close)
 	local p, s = anchor.AbsolutePosition, anchor.AbsoluteSize
 	local bounds = workspace:GetWindowDimensions()
 	local x = math.clamp(p.X, 4, math.max(4, bounds.X - 230))
@@ -938,7 +939,7 @@ local function openInspectorColorPicker(anchor, color, callback)
 	popup.controller = controller
 	local close = UI.create("TextButton", {
 		Name = "Close",
-		Text = "×",
+		Text = "",
 		Position = UDim2.new(1, -28, 0, 5),
 		Size = UDim2.fromOffset(22, 22),
 		BackgroundTransparency = 1,
@@ -946,11 +947,25 @@ local function openInspectorColorPicker(anchor, color, callback)
 		TextColor3 = tokens.color.text,
 		TextSize = 16,
 		Active = true,
+		Selectable = true,
 		InputSink = true,
 		AutoButtonColor = false,
 		ZIndex = 100002,
 	}, frame)
-	close.MouseButton1Click:Connect(popup.close)
+	if UI.registerFocusable then UI.registerFocusable(close) end
+	if UI.setAccessibleName then UI.setAccessibleName(close, "Close color picker") end
+	local closeGlyph = UI.image(
+		close,
+		"builtin://global-icons/x.svg",
+		UDim2.new(0.5, -6, 0.5, -6),
+		UDim2.fromOffset(12, 12)
+	)
+	closeGlyph.ImageColor3 = tokens.color.text
+	closeGlyph.ZIndex = close.ZIndex + 1
+	local closeFocus = UI.stroke(close, tokens.color.focus, 2, 1)
+	close.SelectionGained:Connect(function() closeFocus.Transparency = 0 end)
+	close.SelectionLost:Connect(function() closeFocus.Transparency = 1 end)
+	close.Activated:Connect(popup.close)
 	destroyConnection = anchor.Destroying:Connect(popup.close)
 	keyConnection = game:GetService("UserInputService").InputBegan:Connect(function(input)
 		if input.KeyCode == Enum.KeyCode.Escape then
@@ -994,11 +1009,12 @@ local function openInspectorSequenceEditor(anchor, object, property, value, isCo
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Active = true,
+		Selectable = false,
 		InputSink = true,
 		AutoButtonColor = false,
 		ZIndex = 99999,
 	}, root)
-	outside.MouseButton1Click:Connect(popup.close)
+	outside.Activated:Connect(popup.close)
 
 	local popupWidth = 336
 	local popupHeight = isColor and 196 or 260
@@ -1661,7 +1677,7 @@ registerAdapter("__addTag", {
 
 	render = function(row, object)
 		local field = valueField(row, "", {
-			placeholder = "New tag...",
+			placeholder = "New tag…",
 			size = UDim2.new(0.55, -12 - 46, 0, 18),
 			textColor = tokens.color.text,
 		})
@@ -2075,7 +2091,7 @@ registerAdapter("Instance", {
 				onCancel = restore,
 			})
 			picking = true
-			field.Text = "Picking..."
+			field.Text = "Picking…"
 		end, {
 			color = tokens.color.input,
 			hoverColor = tokens.color.hover,
@@ -2356,10 +2372,16 @@ registerAdapter("Color3", {
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			Active = true,
+			Selectable = true,
 			InputSink = true,
 			AutoButtonColor = false,
 		}, swatch)
-		swatchInput.MouseButton1Click:Connect(function()
+		if UI.registerFocusable then UI.registerFocusable(swatchInput) end
+		if UI.setAccessibleName then UI.setAccessibleName(swatchInput, "Edit " .. property.name .. " color") end
+		local swatchFocus = UI.stroke(swatchInput, tokens.color.focus, 2, 1)
+		swatchInput.SelectionGained:Connect(function() swatchFocus.Transparency = 0 end)
+		swatchInput.SelectionLost:Connect(function() swatchFocus.Transparency = 1 end)
+		swatchInput.Activated:Connect(function()
 			openInspectorColorPicker(swatch, currentColor, function(nextColor)
 				if setProperty(object, property.name, nextColor) then
 					currentColor = nextColor
@@ -3357,7 +3379,7 @@ renderer.Pool.new("2d", function()
 	if lastSelectedCount ~= #selected then
 		lastSelectedCount = #selected
 		searchBox.PlaceholderText = #selected > 1 and ("Search properties (" .. #selected .. " selected)")
-			or "Search Properties..."
+			or "Search Properties…"
 	end
 	local object, visible, structure
 	if not PlaytestTree.role and #selected > 1 then

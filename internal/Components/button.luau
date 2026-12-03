@@ -3,10 +3,72 @@ return function(ctx)
 	local shared = ctx.shared
 	local colors = UI.tokens.color
 	local pointInside = UI.pointInside
+	local GuiService = game:GetService("GuiService")
+	local UserInputService = game:GetService("UserInputService")
 
-	local closeActiveDropdown = function(instant)
+	function UI.registerFocusable(target)
+		if target == nil then return nil end
+		shared.focusables = shared.focusables or {}
+		if table.find(shared.focusables, target) then return target end
+
+		table.insert(shared.focusables, target)
+		target.Destroying:Connect(function()
+			local index = table.find(shared.focusables, target)
+			if index then table.remove(shared.focusables, index) end
+		end)
+		return target
+	end
+
+	-- Provide a predictable keyboard path even when a screen has no explicit
+	-- GuiService navigation graph. Multiline editors keep Tab for indentation.
+	if not shared.keyboardNavigationConnection then
+		shared.keyboardNavigationConnection = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+			if input.KeyCode ~= Enum.KeyCode.Tab then
+				return
+			end
+
+			local focused = UserInputService:GetFocusedTextBox()
+			if focused then
+				local ok, multiline = pcall(function() return focused.MultiLine end)
+				if ok and multiline then return end
+				focused:ReleaseFocus()
+			elseif gameProcessed then
+				return
+			end
+
+			local candidates = {}
+			for _, target in ipairs(shared.focusables or {}) do
+				if UI.isAlive(target) and target.Selectable and target.Active and ctx.isVisible(target) then
+					table.insert(candidates, target)
+				end
+			end
+			if #candidates == 0 then return end
+
+			local selected
+			pcall(function() selected = GuiService.SelectedObject end)
+			local current = focused or selected
+			local index = table.find(candidates, current)
+			local backwards = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+				or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+			if index == nil then
+				index = backwards and (#candidates + 1) or 0
+			end
+			index = backwards
+				and ((index - 2) % #candidates) + 1
+				or (index % #candidates) + 1
+			local nextTarget = candidates[index]
+			if nextTarget:IsA("TextBox") then
+				pcall(function() GuiService.SelectedObject = nil end)
+				nextTarget:CaptureFocus()
+			else
+				pcall(function() GuiService.SelectedObject = nextTarget end)
+			end
+		end)
+	end
+
+	local closeActiveDropdown = function(instant, nextSelection)
 		if UI.closeDropdown then
-			UI.closeDropdown(instant)
+			UI.closeDropdown(instant, nextSelection)
 		end
 	end
 
@@ -46,7 +108,7 @@ return function(ctx)
 			end
 		end)
 
-		button.MouseButton1Click:Connect(function()
+		button.Activated:Connect(function()
 			if not record.enabled then
 				return
 			end
@@ -59,7 +121,7 @@ return function(ctx)
 				local insideMenu = active.menu and (button == active.menu or button:IsDescendantOf(active.menu))
 
 				if not insideButton and not insideMenu then
-					closeActiveDropdown()
+					closeActiveDropdown(false, button)
 				end
 			end
 
@@ -105,9 +167,12 @@ return function(ctx)
 			BackgroundTransparency = options.bgTransparency,
 			BorderSizePixel = 0,
 			Active = options.enabled ~= false,
+			Selectable = options.selectable ~= false and options.enabled ~= false,
 			InputSink = true,
 			AutoButtonColor = false,
 		}, parent)
+
+		UI.registerFocusable(button)
 
 		local radius = options.radius or UI.tokens.radius.sm
 
@@ -139,6 +204,20 @@ return function(ctx)
 
 		if options.border ~= false then
 			UI.stroke(button, options.borderColor or colors.border, 1, options.borderTransparency or 0)
+		end
+
+		-- Keep keyboard/gamepad focus distinct from pointer hover and selection.
+		local focusStroke = UI.stroke(button, options.focusColor or colors.focus, options.focusThickness or 2, 1)
+		focusStroke.Name = "KeyboardFocusIndicator"
+		button.SelectionGained:Connect(function()
+			focusStroke.Transparency = options.focusTransparency or 0
+		end)
+		button.SelectionLost:Connect(function()
+			focusStroke.Transparency = 1
+		end)
+
+		if UI.setAccessibleName then
+			UI.setAccessibleName(button, options.accessibleLabel or text, options.accessibleHint)
 		end
 
 		local record = {

@@ -774,7 +774,7 @@ local modeButton, modeLabel, modeController = UI.dropdown(
 )
 local searchBox = UI.input(
 	toolbar,
-	"Search...",
+	"Search…",
 	UDim2.fromOffset(218, 3),
 	UDim2.new(1, -340, 0, 26),
 	{ text = "", textSize = tokens.type.small, color = colors.input }

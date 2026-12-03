@@ -109,8 +109,8 @@ local function run(controller, setStatus, work, onSuccess, options)
 		return
 	end
 
-	controller:SetBusy(true, "submit", "Working...")
-	setStatus("Contacting server...", "info")
+	controller:SetBusy(true, "submit", "Working…")
+	setStatus("Contacting server…", "info")
 
 	task.spawn(function()
 		local ok, result = work()

@@ -70,7 +70,7 @@ local function form(title, height, submitText, onSubmit)
 						return
 					end
 					submitting = true
-					dialog:SetBusy(true, "save", "Working...")
+					dialog:SetBusy(true, "save", "Working…")
 					task.spawn(function()
 						local ok, detail = pcall(onSubmit)
 						submitting = false
@@ -446,7 +446,7 @@ function Publisher.open(onChanged)
 			return
 		end
 		busy = true
-		status.Text = "Loading..."
+		status.Text = "Loading…"
 		task.spawn(function()
 			local ok, entries, following = pcall(fetch, targetHistory[#targetHistory] or nil)
 			busy = false
@@ -491,7 +491,7 @@ function Publisher.open(onChanged)
 			return
 		end
 		busy = true
-		status.Text = "Saving..."
+		status.Text = "Saving…"
 		task.spawn(function()
 			local ok, result = pcall(action)
 			busy = false

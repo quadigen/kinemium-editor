@@ -152,7 +152,7 @@ local listTop = PAD + inputHeight + 6
 
 local search = UI.input(
 	content,
-	"Search Lucide icons...",
+	"Search Lucide icons…",
 	UDim2.fromOffset(PAD, PAD),
 	UDim2.new(1, -PAD * 2, 0, inputHeight),
 	{ textSize = UI.tokens.type.body }
@@ -384,7 +384,7 @@ local function LayoutTiles()
 			UDim2.fromOffset(COLUMNS * (TILE + GAP) - GAP, 26),
 			function()
 				limit = math.min(limit + PAGE, MAX_LIMIT)
-				SetStatus("Loading more...")
+				SetStatus("Loading more…")
 				Search(true)
 			end,
 			{
@@ -422,7 +422,7 @@ Search = function(append)
 		return
 	end
 
-	SetStatus("Searching...")
+	SetStatus("Searching…")
 
 	task.spawn(function()
 		local ok, result = pcall(function()

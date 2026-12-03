@@ -1,7 +1,9 @@
 local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
 
 return function(ctx)
 	local UI = ctx.UI
+	local shared = ctx.shared
 	local colors = UI.tokens.color
 
 	function UI.menuBar(parent, position, size, menus, options)
@@ -125,9 +127,16 @@ return function(ctx)
 				BorderSizePixel = 0,
 				AutoButtonColor = false,
 				Active = true,
+				Selectable = true,
 				InputSink = true,
 			}, container)
 
+			if UI.setAccessibleName then
+				UI.setAccessibleName(button, definition.name)
+			end
+			local focusStroke = UI.stroke(button, colors.focus, 2, 1)
+			button.SelectionGained:Connect(function() focusStroke.Transparency = 0 end)
+			button.SelectionLost:Connect(function() focusStroke.Transparency = 1 end)
 			UI.corner(button, triggerRadius)
 
 			local label = UI.label(
@@ -177,8 +186,11 @@ return function(ctx)
 			}
 
 			entries[index] = entry
+			if UI.registerFocusable then
+				UI.registerFocusable(button)
+			end
 
-			button.MouseButton1Click:Connect(function()
+			button.Activated:Connect(function()
 				if state.open == index then
 					closeOpen("toggle")
 				else
@@ -208,11 +220,11 @@ return function(ctx)
 		table.insert(
 			connections,
 			UserInputService.InputBegan:Connect(function(input)
-				if state.open == nil or state.destroyed then
+				if state.destroyed then
 					return
 				end
 
-				if input.UserInputType == Enum.UserInputType.MouseButton1 then
+				if input.UserInputType == Enum.UserInputType.MouseButton1 and state.open ~= nil then
 					local mouse = UserInputService:GetMouseLocation()
 					local entry = entries[state.open]
 
@@ -225,12 +237,26 @@ return function(ctx)
 					end
 
 					closeOpen("outside")
-				elseif input.KeyCode == Enum.KeyCode.Left or input.KeyCode == Enum.KeyCode.Right then
-					local step = input.KeyCode == Enum.KeyCode.Right and 1 or -1
+				elseif (input.KeyCode == Enum.KeyCode.Left or input.KeyCode == Enum.KeyCode.Right)
+					and UserInputService:GetFocusedTextBox() == nil then
+					local selected
+					pcall(function() selected = GuiService.SelectedObject end)
+					local selectedIndex
+					for index, candidate in ipairs(entries) do
+						if candidate.button == selected then
+							selectedIndex = index
+							break
+						end
+					end
 					local count = #entries
-
-					if count > 1 then
-						openMenu(((state.open - 1 + step) % count) + 1)
+					if selectedIndex and count > 1 then
+						local direction = input.KeyCode == Enum.KeyCode.Right and 1 or -1
+						local nextIndex = ((selectedIndex - 1 + direction) % count) + 1
+						if state.open ~= nil then
+							openMenu(nextIndex)
+						else
+							pcall(function() GuiService.SelectedObject = entries[nextIndex].button end)
+						end
 					end
 				end
 			end)

@@ -604,7 +604,7 @@ local searchRow =
 searchRow.BackgroundTransparency = 1
 local input = UI.input(
 	searchRow,
-	"Search all code...",
+	"Search all code…",
 	UDim2.fromOffset(0, 0),
 	UDim2.new(1, -(buttonWidth + filterWidth + gap * 2), 1, 0),
 	{ selectAllOnFocus = false, animate = not UI.shared().reduceMotion }
@@ -1548,7 +1548,7 @@ local function startSearch()
 		return
 	end
 	setJobActive(true)
-	setStatus(selected and "Searching selected objects..." or "Searching all scripts in game...")
+	setStatus(selected and "Searching selected objects…" or "Searching all scripts in game…")
 
 	task.spawn(function()
 		local started = os.clock()
@@ -1636,7 +1636,7 @@ local function startSearch()
 			if os.clock() - lastYield > SCAN_FRAME_BUDGET then
 				setStatus(
 					string.format(
-						"Searching... %d objects · %d scripts · %d matches",
+						"Searching… %d objects · %d scripts · %d matches",
 						inspected,
 						scriptsFound,
 						matchCount

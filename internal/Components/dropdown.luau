@@ -1,5 +1,6 @@
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
 
 return function(ctx)
 	local UI = ctx.UI
@@ -7,12 +8,96 @@ return function(ctx)
 	local colors = UI.tokens.color
 	local tooltipSmoothTowards = ctx.tooltipSmoothTowards
 	local closeActiveDropdown
+	local keyboardConnection
+	local previousSelectedObject = nil
+	local previousFocusedTextBox = nil
+
+	local function setSelectedObject(object)
+		pcall(function()
+			GuiService.SelectedObject = object
+		end)
+	end
+
+	local function attachKeyboardNavigation(rows, searchField)
+		if keyboardConnection then
+			keyboardConnection:Disconnect()
+			keyboardConnection = nil
+		end
+
+		if searchField then
+			searchField:CaptureFocus()
+		else
+			for _, row in ipairs(rows) do
+				if UI.isAlive(row) and row.Visible and row.Active then
+					setSelectedObject(row)
+					break
+				end
+			end
+		end
+
+		keyboardConnection = UserInputService.InputBegan:Connect(function(input)
+			if not shared.activeDropdown then
+				return
+			end
+
+			local key = input.KeyCode
+			if key == Enum.KeyCode.Escape then
+				closeActiveDropdown()
+				return
+			end
+
+			if key ~= Enum.KeyCode.Down and key ~= Enum.KeyCode.Up
+				and key ~= Enum.KeyCode.Home and key ~= Enum.KeyCode.End then
+				return
+			end
+
+			local focused = UserInputService:GetFocusedTextBox()
+			if focused and focused ~= searchField then
+				return
+			end
+			if focused == searchField and searchField then
+				if key ~= Enum.KeyCode.Down and key ~= Enum.KeyCode.Up then
+					return
+				end
+				searchField:ReleaseFocus()
+			end
+
+			local available = {}
+			for _, row in ipairs(rows) do
+				if UI.isAlive(row) and row.Visible and row.Active then
+					table.insert(available, row)
+				end
+			end
+			if #available == 0 then
+				return
+			end
+
+			local selected = nil
+			pcall(function()
+				selected = GuiService.SelectedObject
+			end)
+			local index = table.find(available, selected)
+			if key == Enum.KeyCode.Home then
+				index = 1
+			elseif key == Enum.KeyCode.End then
+				index = #available
+			elseif index == nil then
+				index = key == Enum.KeyCode.Down and 0 or 2
+			end
+			if key == Enum.KeyCode.Down then
+				index = (index % #available) + 1
+			elseif key == Enum.KeyCode.Up then
+				index = ((index - 2) % #available) + 1
+			end
+			setSelectedObject(available[index])
+		end)
+	end
 
 	local function removeButtonRecords(gui)
 		UI.forgetButtons(gui)
 	end
 
-	closeActiveDropdown = function(instant)
+	closeActiveDropdown = function(instant, nextSelection)
 		local active = shared.activeDropdown
 
 		if not active then
@@ -20,6 +105,26 @@ return function(ctx)
 		end
 
 		shared.activeDropdown = nil
+
+		if keyboardConnection then
+			keyboardConnection:Disconnect()
+			keyboardConnection = nil
+		end
+
+		local focused = UserInputService:GetFocusedTextBox()
+		if focused and active.menu and focused:IsDescendantOf(active.menu) then
+			focused:ReleaseFocus()
+		end
+		if active.search then
+			active.search.Active = false
+			active.search.Selectable = false
+		end
+		for _, row in ipairs(active.rows or {}) do
+			if UI.isAlive(row) then
+				row.Active = false
+				row.Selectable = false
+			end
+		end
 
 		if active.dismiss then
 			active.dismiss(instant == true)
@@ -32,10 +137,19 @@ return function(ctx)
 		if active.wake then
 			active.wake()
 		end
+		if not nextSelection and UI.isAlive(previousFocusedTextBox) and ctx.isVisible(previousFocusedTextBox) then
+			setSelectedObject(nil)
+			pcall(function() previousFocusedTextBox:CaptureFocus() end)
+		else
+			local restoreSelection = UI.isAlive(nextSelection) and nextSelection or previousSelectedObject
+			setSelectedObject(UI.isAlive(restoreSelection) and restoreSelection or nil)
+		end
+		previousFocusedTextBox = nil
+		previousSelectedObject = nil
 	end
 
-	function UI.closeDropdown(instant)
-		closeActiveDropdown(instant == true)
+	function UI.closeDropdown(instant, nextSelection)
+		closeActiveDropdown(instant == true, nextSelection)
 	end
 
 	local function resolveDropdownItem(item)
@@ -467,6 +581,15 @@ return function(ctx)
 		end
 
 		local function openMenu()
+			if shared.activeDropdown then
+				closeActiveDropdown()
+			end
+			pcall(function() previousSelectedObject = GuiService.SelectedObject end)
+			previousFocusedTextBox = UserInputService:GetFocusedTextBox()
+			if previousFocusedTextBox then
+				previousFocusedTextBox:ReleaseFocus()
+			end
+
 			local rowHeight = options.itemHeight or UI.metrics.inputHeight
 			local maxVisibleItems = options.maxVisibleItems or 8
 			local gap = options.menuGap or 2
@@ -547,7 +670,7 @@ return function(ctx)
 				if showSearch then
 					search = UI.input(
 						menu,
-						options.searchPlaceholder or "Search...",
+						options.searchPlaceholder or "Search…",
 						UDim2.fromOffset(5, 5),
 						UDim2.new(1, -10, 0, 24),
 						{ textSize = options.textSize or UI.tokens.type.small }
@@ -593,9 +716,11 @@ return function(ctx)
 					return string.find(string.lower(itemText), query, 1, true) ~= nil
 				end
 
+				local menuRows = {}
 				local function renderItems()
 					UI.clear(list)
 					animator.clearRows()
+					table.clear(menuRows)
 
 					local query = search and string.lower(search.Text or "") or ""
 					local y = 0
@@ -630,7 +755,7 @@ return function(ctx)
 
 									visible += 1
 
-									buildRow(
+									local row = buildRow(
 										list,
 										y,
 										item,
@@ -640,6 +765,7 @@ return function(ctx)
 										false,
 										shortcut and ("    " .. shortcut) or ""
 									)
+									table.insert(menuRows, row)
 
 									y += rowHeight
 								end
@@ -650,7 +776,8 @@ return function(ctx)
 							if itemMatches(item, query) then
 								visible += 1
 
-								buildRow(list, y, item, rowHeight, visible, animator, false)
+								local row = buildRow(list, y, item, rowHeight, visible, animator, false)
+								table.insert(menuRows, row)
 
 								y += rowHeight
 							end
@@ -674,6 +801,8 @@ return function(ctx)
 				shared.activeDropdown = {
 					button = button,
 					menu = menu,
+					rows = menuRows,
+					search = search,
 					controller = controller,
 					closeOnOutsideClick = options.closeOnOutsideClick ~= false,
 					dismiss = animator.dismiss,
@@ -681,6 +810,7 @@ return function(ctx)
 				}
 
 				wake()
+				attachKeyboardNavigation(menuRows, search)
 
 				return
 			end
@@ -787,8 +917,10 @@ return function(ctx)
 				anchorBottom = openAbove,
 			})
 
+			local menuRows = {}
 			for index, item in ipairs(items) do
-				buildRow(menu, (index - 1) * rowHeight, item, rowHeight, index, animator, true)
+				local row = buildRow(menu, (index - 1) * rowHeight, item, rowHeight, index, animator, true)
+				table.insert(menuRows, row)
 			end
 
 			animator.start()
@@ -796,6 +928,7 @@ return function(ctx)
 			shared.activeDropdown = {
 				button = button,
 				menu = menu,
+				rows = menuRows,
 				controller = controller,
 				closeOnOutsideClick = options.closeOnOutsideClick ~= false,
 				dismiss = animator.dismiss,
@@ -803,6 +936,7 @@ return function(ctx)
 			}
 
 			wake()
+			attachKeyboardNavigation(menuRows)
 		end
 
 		button, label, record = UI.button(

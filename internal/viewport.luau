@@ -308,7 +308,7 @@ frame.BackgroundColor3 = colors.input
 frame.Visible = false
 frame.Parent = rootOverlay
 
-settingsBtn.MouseButton1Click:Connect(function()
+settingsBtn.Activated:Connect(function()
 	frame.Visible = not frame.Visible
 end)
 
@@ -819,16 +819,22 @@ if renderer.Dimension == "3D" then
 		shaft.Parent = gizmoViewport
 
 		local positive = makeCircleButton(def.label, def.color)
+		if UI.setAccessibleName then
+			UI.setAccessibleName(positive, "Snap camera to positive " .. def.label .. " axis")
+		end
 
 		local negativeColor = def.color:Lerp(Color3.fromRGB(30, 32, 38), 0.45)
 		local negative = makeCircleButton("", negativeColor, 0.1)
+		if UI.setAccessibleName then
+			UI.setAccessibleName(negative, "Snap camera to negative " .. def.label .. " axis")
+		end
 		UI.stroke(negative, def.color:Lerp(Color3.new(1, 1, 1), 0.15), 1.5, 0.2)
 
-		positive.MouseButton1Click:Connect(function()
+		positive.Activated:Connect(function()
 			snapCamera(def.dir, snapUps[def.label])
 		end)
 
-		negative.MouseButton1Click:Connect(function()
+		negative.Activated:Connect(function()
 			snapCamera(-def.dir, snapUps[def.label])
 		end)
 

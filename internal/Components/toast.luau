@@ -195,11 +195,22 @@ return function(ctx)
 			BorderSizePixel = 0,
 
 			Active = true,
+			Selectable = true,
 			InputSink = true,
 			AutoButtonColor = false,
 
 			ZIndex = zIndex + 2,
 		}, frame)
+
+		if UI.setAccessibleName then
+			UI.setAccessibleName(summaryButton, title .. " " .. messagePrefix)
+		end
+		if UI.registerFocusable then
+			UI.registerFocusable(summaryButton)
+		end
+		local summaryFocus = UI.stroke(summaryButton, colors.focus, 2, 1)
+		summaryButton.SelectionGained:Connect(function() summaryFocus.Transparency = 0 end)
+		summaryButton.SelectionLost:Connect(function() summaryFocus.Transparency = 1 end)
 
 		local summaryLabel = UI.create("TextLabel", {
 			Name = "Message",
@@ -573,15 +584,15 @@ return function(ctx)
 			frame:Destroy()
 		end
 
-		summaryButton.MouseButton1Click:Connect(function()
+		summaryButton.Activated:Connect(function()
 			controller:StopTimer()
 		end)
 
-		expandButton.MouseButton1Click:Connect(function()
+		expandButton.Activated:Connect(function()
 			controller:Toggle()
 		end)
 
-		closeButton.MouseButton1Click:Connect(function()
+		closeButton.Activated:Connect(function()
 			controller:Close("close")
 		end)
 		UI.tooltip(closeButton, "Dismiss notification", { placement = "below" })

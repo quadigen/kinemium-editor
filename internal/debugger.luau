@@ -528,7 +528,7 @@ refresh = function(force)
 		status.Text = ("Playtest %s is running. Attach to start debugging."):format(role)
 		status.TextColor3 = colors.subtext
 	elseif role and not remote.connected then
-		status.Text = ("Connecting to %s playtest debugger..."):format(role)
+		status.Text = ("Connecting to %s playtest debugger…"):format(role)
 		status.TextColor3 = colors.warning
 	elseif role and snapshot then
 		local count = #state.pausedThreads

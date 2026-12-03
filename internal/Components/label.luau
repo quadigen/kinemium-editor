@@ -14,6 +14,8 @@ return function(ctx)
 
 			TextSize = textSize or UI.tokens.type.body,
 
+			TextTruncate = Enum.TextTruncate.AtEnd,
+
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextYAlignment = Enum.TextYAlignment.Center,
 

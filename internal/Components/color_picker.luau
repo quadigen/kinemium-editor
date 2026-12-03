@@ -1,6 +1,8 @@
 return function(ctx)
 	local UI = ctx.UI
 	local colors = UI.tokens.color
+	local UserInputService = game:GetService("UserInputService")
+	local GuiService = game:GetService("GuiService")
 
 	function UI.colorPicker(parent, position, size, initialColor, callback)
 		local colors = UI.tokens.color
@@ -58,8 +60,16 @@ return function(ctx)
 			BorderSizePixel = 0,
 			AutoButtonColor = false,
 			Active = true,
+			Selectable = true,
 			InputSink = true,
 		}, square)
+		if UI.registerFocusable then UI.registerFocusable(squareInput) end
+		if UI.setAccessibleName then
+			UI.setAccessibleName(squareInput, "Adjust saturation and brightness", "Use the arrow keys or D-pad")
+		end
+		local squareFocus = UI.stroke(squareInput, colors.focus, 2, 1)
+		squareInput.SelectionGained:Connect(function() squareFocus.Transparency = 0 end)
+		squareInput.SelectionLost:Connect(function() squareFocus.Transparency = 1 end)
 		local squareCursor = UI.frame(square, UDim2.fromOffset(0, 0), UDim2.fromOffset(12, 12), Color3.new(1, 1, 1), 6)
 		UI.stroke(squareCursor, Color3.new(0, 0, 0), 1, 0)
 
@@ -90,8 +100,16 @@ return function(ctx)
 			BorderSizePixel = 0,
 			AutoButtonColor = false,
 			Active = true,
+			Selectable = true,
 			InputSink = true,
 		}, hueBar)
+		if UI.registerFocusable then UI.registerFocusable(hueInput) end
+		if UI.setAccessibleName then
+			UI.setAccessibleName(hueInput, "Adjust hue", "Use Left and Right or the D-pad")
+		end
+		local hueFocus = UI.stroke(hueInput, colors.focus, 2, 1)
+		hueInput.SelectionGained:Connect(function() hueFocus.Transparency = 0 end)
+		hueInput.SelectionLost:Connect(function() hueFocus.Transparency = 1 end)
 		local hueCursor = UI.frame(hueBar, UDim2.fromOffset(0, -2), UDim2.fromOffset(4, 18), colors.text, 2)
 
 		local hexLabel =
@@ -171,6 +189,35 @@ return function(ctx)
 			updateColor(true)
 		end
 
+		local keyboardConnection = UserInputService.InputBegan:Connect(function(input)
+			if UserInputService:GetFocusedTextBox() then return end
+			local selected
+			pcall(function() selected = GuiService.SelectedObject end)
+			local key = input.KeyCode
+			local left = key == Enum.KeyCode.Left or key == Enum.KeyCode.DPadLeft
+			local right = key == Enum.KeyCode.Right or key == Enum.KeyCode.DPadRight
+			local up = key == Enum.KeyCode.Up or key == Enum.KeyCode.DPadUp
+			local down = key == Enum.KeyCode.Down or key == Enum.KeyCode.DPadDown
+
+			if selected == squareInput then
+				if left then saturation = math.max(0, saturation - 0.01)
+				elseif right then saturation = math.min(1, saturation + 0.01)
+				elseif up then value = math.min(1, value + 0.01)
+				elseif down then value = math.max(0, value - 0.01)
+				else return end
+			elseif selected == hueInput then
+				if left then hue = math.max(0, hue - 0.01)
+				elseif right then hue = math.min(1, hue + 0.01)
+				else return end
+			else
+				return
+			end
+			updateColor(true)
+		end)
+		picker.Destroying:Connect(function()
+			keyboardConnection:Disconnect()
+		end)
+
 		squareInput.MouseButton1Down:Connect(function(x, y)
 			draggingSquare = true
 			setSquareFromPoint(x, y)
@@ -204,10 +251,18 @@ return function(ctx)
 				BorderSizePixel = 0,
 				AutoButtonColor = false,
 				Active = true,
+				Selectable = true,
 				InputSink = true,
 			}, swatches)
+			if UI.registerFocusable then UI.registerFocusable(swatchButton) end
+			if UI.setAccessibleName then
+				UI.setAccessibleName(swatchButton, string.format("Set color to #%02X%02X%02X", preset.R * 255, preset.G * 255, preset.B * 255))
+			end
+			local swatchFocus = UI.stroke(swatchButton, colors.focus, 2, 1)
+			swatchButton.SelectionGained:Connect(function() swatchFocus.Transparency = 0 end)
+			swatchButton.SelectionLost:Connect(function() swatchFocus.Transparency = 1 end)
 			UI.corner(swatchButton, 2)
-			swatchButton.MouseButton1Click:Connect(function()
+			swatchButton.Activated:Connect(function()
 				color = preset
 				hue, saturation, value = color:ToHSV()
 				redraw()

@@ -1,6 +1,8 @@
 return function(ctx)
 	local UI = ctx.UI
 	local colors = UI.tokens.color
+	local UserInputService = game:GetService("UserInputService")
+	local GuiService = game:GetService("GuiService")
 
 	function UI.point2D(parent, position, size, minimumX, maximumX, minimumY, maximumY, x, y, callback, options)
 		options = options or {}
@@ -26,13 +28,21 @@ return function(ctx)
 			BorderSizePixel = 0,
 
 			Active = true,
+			Selectable = true,
 			InputSink = true,
 			AutoButtonColor = false,
 			ClipsDescendants = true,
 		}, parent)
+		if UI.registerFocusable then UI.registerFocusable(pad) end
+		if UI.setAccessibleName then
+			UI.setAccessibleName(pad, options.accessibleLabel or options.label or "2D point editor", options.accessibleHint or "Use arrow keys or the D-pad to move the point")
+		end
 
 		UI.corner(pad, options.radius or UI.tokens.radius.xs, options.radius == nil and "xs" or nil)
 		UI.stroke(pad, options.borderColor or colors.border, 1, 0)
+		local focusStroke = UI.stroke(pad, colors.focus, 2, 1)
+		pad.SelectionGained:Connect(function() focusStroke.Transparency = 0 end)
+		pad.SelectionLost:Connect(function() focusStroke.Transparency = 1 end)
 
 		local centerX =
 			UI.separator(pad, UDim2.new(0.5, 0, 0, 0), UDim2.new(0, 1, 1, 0), options.gridColor or colors.border)
@@ -102,6 +112,31 @@ return function(ctx)
 				callback(x, y)
 			end
 		end
+
+		local keyboardConnection = UserInputService.InputBegan:Connect(function(input)
+			if UserInputService:GetFocusedTextBox() then return end
+			local selected
+			pcall(function() selected = GuiService.SelectedObject end)
+			if selected ~= pad then return end
+
+			local stepX = options.stepX or (maximumX - minimumX) / 100
+			local stepY = options.stepY or (maximumY - minimumY) / 100
+			local key = input.KeyCode
+			if key == Enum.KeyCode.Left or key == Enum.KeyCode.DPadLeft then
+				x = math.max(minimumX, x - stepX)
+			elseif key == Enum.KeyCode.Right or key == Enum.KeyCode.DPadRight then
+				x = math.min(maximumX, x + stepX)
+			elseif key == Enum.KeyCode.Up or key == Enum.KeyCode.DPadUp then
+				y = math.max(minimumY, y - stepY)
+			elseif key == Enum.KeyCode.Down or key == Enum.KeyCode.DPadDown then
+				y = math.min(maximumY, y + stepY)
+			else
+				return
+			end
+			redraw()
+			if callback then callback(x, y) end
+		end)
+		pad.Destroying:Connect(function() keyboardConnection:Disconnect() end)
 
 		pad.MouseButton1Down:Connect(function(mouseX, mouseY)
 			dragging = true

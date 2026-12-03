@@ -1,4 +1,9 @@
--- This code can be pasted into the Command Bar, but only once
+-- This code can be pasted into the Command Bar, but only once.
+-- Plugin menu APIs are not present in the browser editor.
+if not plugin or type(plugin.CreatePluginMenu) ~= "function" then
+	return
+end
+
 local pluginMenu = plugin:CreatePluginMenu(math.random(), "Test Menu")
 pluginMenu.Name = "Test Menu"
 

@@ -249,7 +249,7 @@ return function(ctx)
 			box.button = button
 			box.label = label
 
-			button.MouseButton1Click:Connect(function()
+			button.Activated:Connect(function()
 				if box.zone then
 					controller:SetSelected(selectedName ~= box.zone.name and box.zone.name or nil)
 				end

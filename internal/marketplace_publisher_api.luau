@@ -6,7 +6,9 @@ local HttpService = game:GetService("HttpService")
 local MatrixService = game:GetService("MatrixService")
 local Packages = game:GetService("Packages")
 local Filesystem = game:GetService("Filesystem")
-local KinemiumService = game:GetService("KinemiumService")
+-- KinemiumService is native-only; the browser build must not fail while
+-- loading the shared Marketplace UI when that optional service is absent.
+local KinemiumService = game:FindService("KinemiumService")
 
 local API = {}
 local PAGE_SIZE = 24
@@ -166,7 +168,7 @@ function API.publishVersion(session, manifest, archivePath, target)
 		})
 	else
 		-- PublishInstance resolves the engine's API token before the Editor session.
-		if KinemiumService.HasApiToken then
+		if KinemiumService and KinemiumService.HasApiToken then
 			error("Choose a ZIP to publish with your signed-in Marketplace account.", 0)
 		end
 		ok, data, meta = Packages:PublishInstance(target, manifest, { contentType = "application/zip" })

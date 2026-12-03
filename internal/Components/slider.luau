@@ -1,4 +1,6 @@
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
 
 return function(ctx)
 	local UI = ctx.UI
@@ -41,11 +43,17 @@ return function(ctx)
 			BorderSizePixel = 0,
 
 			Active = true,
-
+			Selectable = true,
 			InputSink = true,
-
 			AutoButtonColor = false,
 		}, parent)
+		if UI.registerFocusable then UI.registerFocusable(container) end
+		if UI.setAccessibleName then
+			UI.setAccessibleName(container, options.accessibleLabel or options.label or "Value slider", options.accessibleHint or "Use the arrow keys or D-pad to change the value")
+		end
+		local focusStroke = UI.stroke(container, colors.focus, 2, 1)
+		container.SelectionGained:Connect(function() focusStroke.Transparency = 0 end)
+		container.SelectionLost:Connect(function() focusStroke.Transparency = 1 end)
 
 		local trackHeight = options.trackHeight or 4
 
@@ -170,6 +178,35 @@ return function(ctx)
 				callback(value)
 			end
 		end
+
+		local function adjustFromKeyboard(direction)
+			local increment = step > 0 and step or (maximum - minimum) / 100
+			if increment <= 0 then return end
+			local nextValue = math.clamp(value + increment * direction, minimum, maximum)
+			if step > 0 then
+				nextValue = math.floor((nextValue - minimum) / step + 0.5) * step + minimum
+				nextValue = math.clamp(nextValue, minimum, maximum)
+			end
+			if nextValue == value then return end
+			value = nextValue
+			displayValue = value
+			redraw()
+			if callback then callback(value) end
+		end
+
+		local keyboardConnection = UserInputService.InputBegan:Connect(function(input)
+			if UserInputService:GetFocusedTextBox() then return end
+			local selected
+			pcall(function() selected = GuiService.SelectedObject end)
+			if selected ~= container then return end
+			local key = input.KeyCode
+			if key == Enum.KeyCode.Left or key == Enum.KeyCode.Down or key == Enum.KeyCode.DPadLeft or key == Enum.KeyCode.DPadDown then
+				adjustFromKeyboard(-1)
+			elseif key == Enum.KeyCode.Right or key == Enum.KeyCode.Up or key == Enum.KeyCode.DPadRight or key == Enum.KeyCode.DPadUp then
+				adjustFromKeyboard(1)
+			end
+		end)
+		container.Destroying:Connect(function() keyboardConnection:Disconnect() end)
 
 		container.MouseButton1Down:Connect(function(x)
 			stopAnimation()

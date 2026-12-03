@@ -130,6 +130,7 @@ return function(ctx)
                 BackgroundTransparency = dim and option(options.dimTransparency, 0.70) or 1,
                 BorderSizePixel = 0,
                 Active = modal or options.closeOnBackdrop == true,
+                Selectable = false,
                 InputSink = modal,
                 ZIndex = baseZIndex,
             }, host)
@@ -145,7 +146,7 @@ return function(ctx)
             end
 
             if options.closeOnBackdrop == true then
-                backdrop.MouseButton1Click:Connect(function()
+                backdrop.Activated:Connect(function()
                     controller:Close("backdrop")
                 end)
             end
@@ -816,6 +817,7 @@ return function(ctx)
             data.enabled = enabled
             data.record.enabled = enabled
             data.button.Active = enabled
+            data.button.Selectable = enabled
 
             if enabled then
                 data.record.color = data.color

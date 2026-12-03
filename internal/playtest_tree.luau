@@ -151,16 +151,16 @@ function Tree.profiler(method, ...)
 	end
 	for _, request in ipairs(profilerQueue) do
 		if request.method == method then
-			return nil, "Collecting " .. method .. " from " .. Tree.role .. "..."
+			return nil, "Collecting " .. method .. " from " .. Tree.role .. "…"
 		end
 	end
 	if pending[Tree.role] and pending[Tree.role].kind == "profiler" and pending[Tree.role].method == method then
-		return nil, "Collecting " .. method .. " from " .. Tree.role .. "..."
+		return nil, "Collecting " .. method .. " from " .. Tree.role .. "…"
 	end
 	local args = table.pack(...)
 	table.insert(profilerQueue, { method = method, args = args })
 	if wakePolling then wakePolling() end
-	return nil, "Collecting " .. method .. " from " .. Tree.role .. "..."
+	return nil, "Collecting " .. method .. " from " .. Tree.role .. "…"
 end
 
 local function begin(role, kind, node, edit)
@@ -197,6 +197,9 @@ local function begin(role, kind, node, edit)
 	Tree.error = tostring(err or token or "Unable to send request")
 	if kind == "edit" then
 		notify(Tree.error)
+	elseif kind == "profiler" then
+		profilerCache[edit.method] = { error = Tree.error, at = clock }
+		Tree.changed:Fire()
 	end
 	return false
 end

@@ -112,6 +112,7 @@ return function(ctx)
 				paddingX = 0,
 
 				hoveringEnabled = false, -- hover/press colours are driven by the animation
+				accessibleLabel = options.accessibleLabel or (text and text ~= "" and text) or options.name or "Checkbox",
 			}
 		)
 

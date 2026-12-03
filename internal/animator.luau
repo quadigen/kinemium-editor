@@ -1357,7 +1357,7 @@ label(
 )
 local searchBox = UI.input(
 	picker,
-	"Filter rigs...",
+	"Filter rigs…",
 	UDim2.fromOffset(16, 64),
 	UDim2.new(0.55, -20, 0, 26),
 	{ selectAllOnFocus = false }
@@ -1432,7 +1432,7 @@ local discardButton = UI.button(
 	{}
 )
 pickerStatus =
-	label(picker, "Looking for rigged MeshParts...", UDim2.new(0, 16, 1, -32), UDim2.new(1, -32, 0, 25), colors.subtext)
+	label(picker, "Looking for rigged MeshParts…", UDim2.new(0, 16, 1, -32), UDim2.new(1, -32, 0, 25), colors.subtext)
 local rigEntries, filteredRigs = {}, {}
 local selectedEntry
 local reuseExisting = false
@@ -1614,7 +1614,7 @@ local function scanRigs()
 	if not previous then
 		previous = preferred
 	end
-	msg("Scanning Workspace for rigged MeshParts...")
+	msg("Scanning Workspace for rigged MeshParts…")
 	task.spawn(function()
 		local found = {}
 		local ok, objects = pcall(function()

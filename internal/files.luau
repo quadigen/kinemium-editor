@@ -558,7 +558,7 @@ return function(content, windowControls)
 
 	local searchField = UI.input(
 		content,
-		"Search Files...",
+		"Search Files…",
 		UDim2.fromOffset(inset, 6),
 		UDim2.new(1, Sync.available and -102 or -42, 0, UI.metrics.inputHeight)
 	)
@@ -2603,7 +2603,7 @@ return function(content, windowControls)
 		UI.dropdown(content, "", UDim2.new(1, -32, 0, 6), UDim2.fromOffset(26, UI.metrics.inputHeight), nil, {
 			items = templates,
 
-			searchPlaceholder = "Search files to create...",
+			searchPlaceholder = "Search files to create…",
 
 			icon = "builtin://global-icons/plus.svg",
 			iconSize = 14,

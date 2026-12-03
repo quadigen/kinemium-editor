@@ -64,7 +64,7 @@ return function(ctx)
 			end)
 		end
 		-- Clicking without dragging still opens the editable text field.
-		strip.MouseButton1Click:Connect(function()
+		strip.Activated:Connect(function()
 			if options.onPrefixClick and options.onPrefixClick() then
 				return
 			end
@@ -117,7 +117,15 @@ return function(ctx)
 			Active = true,
 
 			InputSink = true,
+			Selectable = true,
 		}, parent)
+
+		if UI.registerFocusable then
+			UI.registerFocusable(field)
+		end
+		if UI.setAccessibleName then
+			UI.setAccessibleName(field, options.accessibleLabel or placeholder or options.name, options.accessibleHint)
+		end
 
 		local squircle = Instance.new("UISquircle")
 		squircle.Parent = field
