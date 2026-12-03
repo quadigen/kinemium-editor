@@ -7,6 +7,7 @@ local tokens = UI.tokens
 local colors = tokens.color
 local metrics = UI.metrics
 local ProfilerService = game:GetService("ProfilerService")
+local PlaytestTree = require("@internal/playtest_tree")
 local RunService = game:GetService("RunService")
 
 local WINDOW_NAME = "SceneAnalysis"
@@ -31,6 +32,9 @@ local modes = {
 local modeStats
 
 local function safeCall(methodName, ...)
+	if PlaytestTree.role then
+		return PlaytestTree.profiler(methodName, ...)
+	end
 	local method = ProfilerService[methodName]
 	if type(method) ~= "function" then
 		return nil, methodName .. " is not exposed by ProfilerService"
@@ -1182,6 +1186,10 @@ local function updateStatus()
 	else
 		status.Text = modeInfo.label
 	end
+	if PlaytestTree.role then
+		local runtime = PlaytestTree.caption()
+		status.Text = runtime .. " Runtime  |  " .. status.Text
+	end
 	if refreshError then
 		status.Text ..= "  |  " .. tostring(refreshError)
 	end
@@ -1228,6 +1236,12 @@ local function refreshData()
 end
 
 local function updatePauseCaption()
+	if PlaytestTree.role then
+		paused = false
+		pauseCaption.Visible = false
+		return
+	end
+	pauseCaption.Visible = true
 	paused = ProfilerService.Paused == true
 	local text = paused and "Resume" or "Pause"
 	if pauseCaption.Text ~= text then
@@ -1295,6 +1309,12 @@ connect(mapArea:GetPropertyChangedSignal("AbsoluteSize"), function()
 end)
 connect(panel:GetPropertyChangedSignal("Visible"), syncVisibility)
 connect(gui:GetPropertyChangedSignal("Enabled"), syncVisibility)
+connect(PlaytestTree.changed, function()
+	needsRefresh = true
+	if panel.Visible and gui.Enabled then
+		refreshData()
+	end
+end)
 
 local themeConnection = UI.onThemeChanged(function()
 	if destroyed then

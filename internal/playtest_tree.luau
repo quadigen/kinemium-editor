@@ -8,6 +8,7 @@ local Selection = game:GetService("Selection")
 local Tree = { role = nil, root = nil, nodes = {}, selected = nil, revision = 0, error = nil }
 local nextTree, nextProperties = 0, 0
 local pending, edits = {}, {}
+local profilerQueue, profilerCache = {}, {}
 local copyQueued, copySerial = nil, 0
 Tree.clipboard = nil
 Tree.copyPending = false
@@ -53,6 +54,8 @@ function Tree.setRole(role)
 		notify("Unsent property edits were discarded when switching runtimes.")
 	end
 	table.clear(edits)
+	table.clear(profilerQueue)
+	table.clear(profilerCache)
 	treeVersion = nil
 	Tree.role, Tree.root, Tree.nodes, Tree.error = role, nil, {}, nil
 	Tree.select(nil)
@@ -135,6 +138,31 @@ function Tree.properties()
 	return values
 end
 
+function Tree.profiler(method, ...)
+	if not Tree.role then
+		return nil, "No playtest runtime is selected"
+	end
+	local cached = profilerCache[method]
+	if cached ~= nil and clock - cached.at < 1.0 then
+		if cached.error then
+			return nil, cached.error
+		end
+		return cached.value
+	end
+	for _, request in ipairs(profilerQueue) do
+		if request.method == method then
+			return nil, "Collecting " .. method .. " from " .. Tree.role .. "..."
+		end
+	end
+	if pending[Tree.role] and pending[Tree.role].kind == "profiler" and pending[Tree.role].method == method then
+		return nil, "Collecting " .. method .. " from " .. Tree.role .. "..."
+	end
+	local args = table.pack(...)
+	table.insert(profilerQueue, { method = method, args = args })
+	if wakePolling then wakePolling() end
+	return nil, "Collecting " .. method .. " from " .. Tree.role .. "..."
+end
+
 local function begin(role, kind, node, edit)
 	local ok, token, err = pcall(function()
 		if kind == "tree" then
@@ -145,6 +173,9 @@ local function begin(role, kind, node, edit)
 		end
 		if kind == "copy" then
 			return service:RequestCopyInstance(role, node.Id)
+		end
+		if kind == "profiler" then
+			return service:RequestProfilerStats(role, edit.method, table.unpack(edit.args))
 		end
 		if type(edit.value) == "table" and edit.value.InstanceId ~= nil then
 			return service:RequestSetInstanceReference(role, node.Id, edit.key, edit.value.InstanceId)
@@ -159,6 +190,7 @@ local function begin(role, kind, node, edit)
 			selection = selectionGeneration,
 			node = node,
 			copySerial = kind == "copy" and edit.serial or nil,
+			method = kind == "profiler" and edit.method or nil,
 		}
 		return true
 	end
@@ -211,6 +243,9 @@ local function poll(dt)
 			Tree.error = tostring(err or result or "Request failed")
 			if request.kind == "edit" then
 				notify(Tree.error)
+			elseif request.kind == "profiler" then
+				profilerCache[request.method] = { error = Tree.error, at = clock }
+				Tree.changed:Fire()
 			end
 			if request.kind == "tree" then
 				nextTree = clock + 2
@@ -227,6 +262,9 @@ local function poll(dt)
 			if request.selection == selectionGeneration then
 				values = result
 			end
+		elseif request.kind == "profiler" then
+			profilerCache[request.method] = { value = result, at = clock }
+			Tree.changed:Fire()
 		else
 			nextTree, nextProperties = clock, clock
 		end
@@ -243,7 +281,12 @@ local function poll(dt)
 	if not role or pending[role] then
 		return
 	end
-	if #edits > 0 then
+	if #profilerQueue > 0 then
+		local request = table.remove(profilerQueue, 1)
+		if not profilerCache[request.method] then
+			begin(role, "profiler", nil, request)
+		end
+	elseif #edits > 0 then
 		local edit = table.remove(edits, 1)
 		if Tree.nodes[edit.node.Id] == edit.node then
 			begin(role, "edit", edit.node, edit)
@@ -299,7 +342,7 @@ end
 
 local RunService = game:GetService("RunService")
 local function hasWork()
-	return Tree.role ~= nil or next(pending) ~= nil or copyQueued ~= nil or #edits > 0
+	return Tree.role ~= nil or next(pending) ~= nil or copyQueued ~= nil or #edits > 0 or #profilerQueue > 0
 end
 
 wakePolling = function()
