@@ -412,18 +412,27 @@ local function renderGeneral(parent, project)
 		colors.muted
 	)
 
+	text(parent, "Game Identity", UDim2.fromOffset(8, 94), UDim2.new(1, -16, 0, 22), tokens.type.heading or tokens.type.body, colors.text)
+	local identityCard = UI.card(parent, UDim2.fromOffset(8, 122), UDim2.new(1, -16, 0, 252), {
+		color = colors.surface,
+		radius = tokens.radius.md,
+		border = true,
+		borderColor = colors.border,
+		borderTransparency = 0.7,
+	})
+
 	local draft = {
 		Name = tostring(settings.Name or project.Name or "Untitled Game"),
 		Description = tostring(settings.Description or ""),
 		Version = tostring(settings.Version or "1.0.0"),
 		Icon = tostring(settings.Icon or ""),
 	}
-	local y = 94
+	local y = 12
 	local rowSize = UDim2.new(1, -16, 0, 32)
 	local rowOptions = { labelWidth = 142, transparent = true }
 
 	local _, nameInput = UI.property(
-		parent,
+		identityCard,
 		"Game Name",
 		UDim2.fromOffset(8, y),
 		rowSize,
@@ -434,7 +443,7 @@ local function renderGeneral(parent, project)
 	y += 38
 
 	local _, descriptionInput = UI.property(
-		parent,
+		identityCard,
 		"Description",
 		UDim2.fromOffset(8, y),
 		rowSize,
@@ -445,7 +454,7 @@ local function renderGeneral(parent, project)
 	y += 38
 
 	local _, versionInput = UI.property(
-		parent,
+		identityCard,
 		"Version",
 		UDim2.fromOffset(8, y),
 		rowSize,
@@ -457,7 +466,7 @@ local function renderGeneral(parent, project)
 	y += 38
 
 	local _, iconInput = UI.property(
-		parent,
+		identityCard,
 		"Windows Icon",
 		UDim2.fromOffset(8, y),
 		UDim2.new(1, -166, 0, 32),
@@ -467,7 +476,7 @@ local function renderGeneral(parent, project)
 	)
 	local iconPathLabel
 	UI.button(
-		parent,
+		identityCard,
 		"Browse",
 		UDim2.new(1, -158, 0, y + 2),
 		UDim2.fromOffset(82, 28),
@@ -533,7 +542,7 @@ local function renderGeneral(parent, project)
 		{ textSize = tokens.type.small, color = colors.input }
 	)
 	UI.button(
-		parent,
+		identityCard,
 		"Clear",
 		UDim2.new(1, -68, 0, y + 2),
 		UDim2.fromOffset(60, 28),
@@ -548,7 +557,7 @@ local function renderGeneral(parent, project)
 	y += 44
 
 	iconPathLabel = text(
-		parent,
+		identityCard,
 		"Icon path: " .. (draft.Icon ~= "" and draft.Icon or "No custom icon selected"),
 		UDim2.fromOffset(8, y),
 		UDim2.new(1, -16, 0, 20),
@@ -558,7 +567,7 @@ local function renderGeneral(parent, project)
 	y += 28
 
 	UI.button(
-		parent,
+		identityCard,
 		"Save Game Settings",
 		UDim2.fromOffset(8, y),
 		UDim2.fromOffset(164, 30),
@@ -580,7 +589,7 @@ local function renderGeneral(parent, project)
 		end,
 		{ textSize = tokens.type.small, color = colors.accent }
 	)
-	parent.CanvasSize = UDim2.fromOffset(0, y + 48)
+	parent.CanvasSize = UDim2.fromOffset(0, 390)
 end
 
 function GameSettings.openWindow()
@@ -605,48 +614,140 @@ function GameSettings.openWindow()
 	activeWindow = panel
 
 	local project, extensions, inventoryError = loadInventory()
-	local sidebar = UI.card(content, UDim2.new(), UDim2.new(0, 190, 1, 0), {
+	local origin = UDim2.new()
+	local sidebarWidth = 190
+
+	UI.create("UIListLayout", {
+		FillDirection = Enum.FillDirection.Horizontal,
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Padding = UDim.new(0, 0),
+	}, content)
+
+	local sidebar = UI.card(content, origin, UDim2.new(0, sidebarWidth, 1, 0), {
 		color = colors.panel,
 		radius = 0,
 		border = false,
 	})
-	local divider = UI.separator(content, UDim2.new(0, 190, 0, 0), UDim2.new(0, 1, 1, 0), colors.border)
-	divider.BackgroundTransparency = 0.45
+	sidebar.LayoutOrder = 1
+	UI.create("UIPadding", {
+		PaddingLeft = UDim.new(0, 12),
+		PaddingTop = UDim.new(0, 12),
+		PaddingRight = UDim.new(0, 12),
+		PaddingBottom = UDim.new(0, 12),
+	}, sidebar)
+	UI.create("UIListLayout", {
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Padding = UDim.new(0, 8),
+	}, sidebar)
+
+	local search = UI.input(
+		sidebar,
+		"Search Game Settings…",
+		origin,
+		UDim2.new(1, 0, 0, UI.metrics.inputHeight),
+		{ textSize = tokens.type.small }
+	)
+	search.LayoutOrder = 2
+
+	local navList = UI.create("Frame", {
+		Name = "Navigation",
+		Size = UDim2.new(1, 0, 1, -(UI.metrics.inputHeight + 54)),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		LayoutOrder = 3,
+	}, sidebar)
+	UI.create("UIListLayout", {
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Padding = UDim.new(0, 3),
+	}, navList)
+
+	local divider = UI.separator(content, origin, UDim2.new(0, 1, 1, 0), colors.border)
+	divider.LayoutOrder = 2
+	divider.BackgroundTransparency = 0.5
+
+	local contentPanel = UI.card(content, origin, UDim2.new(1, -(sidebarWidth + 1), 1, 0), {
+		color = colors.panelRaised,
+		radius = 0,
+		border = false,
+	})
+	contentPanel.LayoutOrder = 3
+	contentPanel.ClipsDescendants = true
 
 	local page = UI.create("ScrollingFrame", {
-		Position = UDim2.fromOffset(207, 12),
-		Size = UDim2.new(1, -219, 1, -24),
+		Name = "GameSettingsPage",
+		Position = UDim2.fromOffset(20, 14),
+		Size = UDim2.new(1, -34, 1, -28),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		CanvasPosition = Vector2.new(0, 0),
 		CanvasSize = UDim2.fromOffset(0, 0),
+		ScrollingDirection = Enum.ScrollingDirection.Y,
 		ScrollingEnabled = true,
 		ScrollBarThickness = 5,
 		ScrollBarImageColor3 = colors.subtext,
+		ScrollBarImageTransparency = 0.4,
 		ClipsDescendants = true,
 		Active = true,
-	}, content)
+	}, contentPanel)
 
-	local sidebarTitle = text(sidebar, "GAME", UDim2.fromOffset(16, 14), UDim2.new(1, -28, 0, 18), tokens.type.caption, colors.muted)
-	sidebarTitle.Font = Enum.FontWeight.Bold
-	local tabButtons = {}
-	local function setTab(tab)
-		currentTab = tab
-		for name, button in pairs(tabButtons) do
-			button.BackgroundColor3 = name == tab and colors.surface or colors.panel
+	local categories = {
+		{
+			name = "General",
+			icon = "builtin://icons/Settings.svg",
+		},
+		{
+			name = "Native Extensions",
+			icon = "builtin://global-icons/package.svg",
+		},
+	}
+	local navigation = {}
+	local renderCurrentTab
+
+	local function updateNavigation()
+		local query = string.lower(search.Text or "")
+		local selectedVisible = false
+		local firstVisible
+		for _, item in ipairs(navigation) do
+			local matches = query == ""
+				or string.find(string.lower(item.name), query, 1, true) ~= nil
+			item.button.Visible = matches
+			if matches then
+				firstVisible = firstVisible or item.name
+				if item.name == currentTab then
+					selectedVisible = true
+				end
+			end
 		end
+		if not selectedVisible and firstVisible and renderCurrentTab then
+			renderCurrentTab(firstVisible)
+		end
+	end
+
+	renderCurrentTab = function(tab)
+		currentTab = tab
+		for _, item in ipairs(navigation) do
+			local selected = item.name == tab
+			item.button.BackgroundColor3 = selected and colors.surface or colors.panel
+			item.label.TextColor3 = selected and colors.text or colors.subtext
+			item.icon.ImageColor3 = selected and colors.text or colors.subtext
+		end
+
 		UI.forgetButtons(page)
 		UI.clear(page)
 		page.CanvasPosition = Vector2.new(0, 0)
+
 		if tab == "General" then
 			if project then
 				renderGeneral(page, project)
 			else
 				text(page, "Open a project to configure its game details.", UDim2.fromOffset(8, 8), UDim2.new(1, -16, 0, 50), tokens.type.small, colors.warning)
+				page.CanvasSize = UDim2.fromOffset(0, 64)
 			end
 		elseif tab == "Native Extensions" then
 			if not project then
 				text(page, "Open a project to manage its native extensions.", UDim2.fromOffset(8, 8), UDim2.new(1, -16, 0, 50), tokens.type.small, colors.warning)
+				page.CanvasSize = UDim2.fromOffset(0, 64)
 			else
 				local refreshedProject, refreshedExtensions, refreshedError = loadInventory()
 				if refreshedProject then
@@ -662,15 +763,66 @@ function GameSettings.openWindow()
 						extensions = items
 						inventoryError = err
 						renderExtensions(page, project, extensions, inventoryError, function()
-							setTab("Native Extensions")
+							renderCurrentTab("Native Extensions")
 						end)
 					else
-						renderExtensions(page, project, {}, err, function() setTab("Native Extensions") end)
+						renderExtensions(page, project, {}, err, function()
+							renderCurrentTab("Native Extensions")
+						end)
 					end
 				end)
 			end
 		end
 	end
+
+	for index, category in ipairs(categories) do
+		if index == 1 then
+			local heading = UI.label(
+				navList,
+				"GAME",
+				origin,
+				UDim2.new(1, 0, 0, 22),
+				tokens.type.caption,
+				colors.muted
+			)
+			heading.LayoutOrder = 1
+			heading.TextXAlignment = Enum.TextXAlignment.Left
+		end
+
+		local button, label, record = UI.button(
+			navList,
+			category.name,
+			origin,
+			UDim2.new(1, 0, 0, 30),
+			function()
+				renderCurrentTab(category.name)
+			end,
+			{
+				color = colors.panel,
+				hoverColor = colors.hover,
+				pressedColor = colors.pressed,
+				textColor = colors.subtext,
+				textSize = tokens.type.small,
+				radius = tokens.radius.sm,
+				border = false,
+				paddingX = 32,
+			}
+		)
+		button.LayoutOrder = index + 1
+		local icon = UI.image(button, category.icon, UDim2.fromOffset(9, 8), UDim2.fromOffset(14, 14))
+		icon.ImageColor3 = colors.subtext
+		table.insert(navigation, {
+			name = category.name,
+			button = button,
+			label = label,
+			record = record,
+			icon = icon,
+		})
+	end
+
+	search.TextChanged:Connect(updateNavigation)
+	search.FocusLost:Connect(updateNavigation)
+
 	activeRefresh = function(force)
 		if UI.isAlive(activeWindow) then
 			local refreshedProject, refreshedExtensions, refreshedError = loadInventory()
@@ -682,35 +834,14 @@ function GameSettings.openWindow()
 			end
 			inventoryError = refreshedError
 			if force or currentTab == "Native Extensions" then
-				setTab(currentTab)
+				renderCurrentTab(currentTab)
 			end
 		end
 	end
 
-	for index, name in ipairs({ "General", "Native Extensions" }) do
-		local button = UI.button(
-			sidebar,
-			name,
-			UDim2.fromOffset(10, 44 + (index - 1) * 36),
-			UDim2.new(1, -20, 0, 30),
-			function()
-				setTab(name)
-			end,
-			{
-				color = colors.panel,
-				hoverColor = colors.hover,
-				pressedColor = colors.pressed,
-				textColor = colors.text,
-				textSize = tokens.type.small,
-				radius = tokens.radius.sm,
-				border = false,
-				paddingX = 12,
-			}
-		)
-		tabButtons[name] = button
-	end
+	updateNavigation()
+	renderCurrentTab(currentTab)
 
-	setTab("General")
 	panel.Destroying:Connect(function()
 		UI.forgetButtons(content)
 		activeWindow = nil
