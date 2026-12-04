@@ -11,6 +11,35 @@ local marketplaceLayoutMode = "List"
 local PackageDetails = require("@internal/package_details")
 local Publisher = require("@internal/marketplace_publisher")
 
+local NATIVE_CAPABILITY_LABELS = {
+	http = "HTTP requests",
+	logging = "Engine logging",
+	filesystem = "Private plugin files (read/write/delete)",
+	datastore = "Persistent plugin data",
+	assets = "Loaded/project asset reads",
+	input = "Input-device state",
+	workspace = "Workspace state",
+	gui = "GUI selection presence",
+	physics = "Physics raycasts",
+	camera = "Camera state (read-only)",
+	lighting = "Lighting state (read-only)",
+	collection = "Collection-tag queries (read-only)",
+	terrain = "Terrain statistics (read-only)",
+	audio = "Audio statistics (read-only)",
+	instances = "Instance/class counts (read-only)",
+	settings = "Declared extension settings (read-only)",
+}
+
+local function formatNativeCapabilities(values)
+	local labels = {}
+	for _, value in ipairs(values) do
+		if type(value) == "string" and value ~= "" then
+			table.insert(labels, (NATIVE_CAPABILITY_LABELS[value] or value) .. " (" .. value .. ")")
+		end
+	end
+	return #labels > 0 and table.concat(labels, ", ") or "None declared"
+end
+
 return function(page, windowControls, gui)
 	local BUTTON_SIZE = 28
 	local CONTROL_GAP = tokens.space.sm
@@ -452,24 +481,118 @@ return function(page, windowControls, gui)
 			addCandidate(data.manifest)
 			addCandidate(data.version)
 			addCandidate(data.latestVersion)
+			addCandidate(data.packageData)
 			if type(data.versions) == "table" then
 				for _, entry in ipairs(data.versions) do
 					addCandidate(entry)
 					if type(entry) == "table" then
 						addCandidate(entry.manifest)
+						addCandidate(entry.Manifest)
 					end
+				end
+			end
+			if type(data.packageData) == "table" then
+				addCandidate(data.packageData.package)
+				addCandidate(data.packageData.manifest)
+				addCandidate(data.packageData.Manifest)
+				addCandidate(data.packageData.version)
+				if type(data.packageData.version) == "table" then
+					addCandidate(data.packageData.version.manifest)
+					addCandidate(data.packageData.version.Manifest)
 				end
 			end
 		end
 		if type(versionEntry) == "table" then
 			addCandidate(versionEntry.manifest)
+			addCandidate(versionEntry.Manifest)
 		end
 		for _, candidate in ipairs(candidates) do
-			if hasNativeMarker(candidate) or (type(candidate) == "table" and hasNativeMarker(candidate.manifest)) then
+			if hasNativeMarker(candidate)
+				or (type(candidate) == "table" and hasNativeMarker(candidate.manifest))
+				or (type(candidate) == "table" and hasNativeMarker(candidate.Manifest)) then
 				return true
 			end
 		end
 		return false
+	end
+
+	local function nativePackageDisclosure(plugin, data, versionEntry)
+		local candidates = {}
+		local function addCandidate(value)
+			if type(value) == "table" then
+				table.insert(candidates, value)
+			end
+		end
+		addCandidate(plugin)
+		addCandidate(plugin.Manifest)
+		addCandidate(plugin.Raw)
+		addCandidate(data)
+		addCandidate(versionEntry)
+		if type(data) == "table" then
+			addCandidate(data.package)
+			addCandidate(data.manifest)
+			addCandidate(data.version)
+			addCandidate(data.latestVersion)
+			if type(data.versions) == "table" then
+				for _, entry in ipairs(data.versions) do
+					addCandidate(entry)
+					if type(entry) == "table" then
+						addCandidate(entry.manifest)
+						addCandidate(entry.Manifest)
+					end
+				end
+			end
+			addCandidate(data.packageData)
+			if type(data.version) == "table" then
+				addCandidate(data.version.manifest)
+				addCandidate(data.version.Manifest)
+			end
+			if type(data.packageData) == "table" then
+				addCandidate(data.packageData.package)
+				addCandidate(data.packageData.manifest)
+				addCandidate(data.packageData.Manifest)
+				addCandidate(data.packageData.version)
+				if type(data.packageData.version) == "table" then
+					addCandidate(data.packageData.version.manifest)
+				addCandidate(data.packageData.version.Manifest)
+			end
+			end
+		end
+		if type(versionEntry) == "table" then
+			addCandidate(versionEntry.manifest)
+			addCandidate(versionEntry.Manifest)
+		end
+
+		local mode
+		local declaredCapabilities = {}
+		for _, candidate in ipairs(candidates) do
+			local nestedManifest = type(candidate.manifest) == "table" and candidate.manifest
+				or (type(candidate.Manifest) == "table" and candidate.Manifest or nil)
+			mode = mode or firstValue(candidate.execution, candidate.Execution,
+				nestedManifest and nestedManifest.execution, nestedManifest and nestedManifest.Execution)
+			local rawCapabilities = firstValue(candidate.capabilities, candidate.Capabilities,
+				candidate.nativeCapabilities, candidate.NativeCapabilities,
+				nestedManifest and nestedManifest.capabilities,
+				nestedManifest and nestedManifest.Capabilities)
+			if #declaredCapabilities == 0 and type(rawCapabilities) == "table" then
+				declaredCapabilities = stringList(rawCapabilities)
+			end
+		end
+
+		local modeLabel = "Not published"
+		if type(mode) == "string" and mode ~= "" then
+			if string.lower(mode) == "worker" then
+				modeLabel = "Worker (separate process; Kinemium service calls are capability-gated)"
+			elseif string.lower(mode) == "trusted-in-process" then
+				modeLabel = "Trusted in-process (declared capabilities are NOT a sandbox)"
+			else
+				modeLabel = mode
+			end
+		end
+		local capabilitiesLabel = #declaredCapabilities > 0
+			and formatNativeCapabilities(declaredCapabilities)
+			or "Not published with Marketplace metadata"
+		return modeLabel, capabilitiesLabel
 	end
 
 	local downloadPending = false
@@ -536,12 +659,23 @@ return function(page, windowControls, gui)
 
 		downloadPending = true
 		if isNativePackage(plugin, data, versionEntry) then
+			local executionLabel, capabilitiesLabel = nativePackageDisclosure(plugin, data, versionEntry)
+			local risk = "Native code runs outside the Luau sandbox and may crash Kinemium. Only install code from a publisher you trust."
+			if string.find(executionLabel, "Trusted in-process", 1, true) then
+				risk = "This plugin executes inside Kinemium with the editor's process privileges. Its declared capabilities are NOT an enforced security boundary. It can access files, network, process memory and OS facilities available to Kinemium, and may crash the editor. Only install code from a publisher you trust."
+			elseif string.find(executionLabel, "Worker", 1, true) then
+				risk = "This plugin uses a separate worker process. Kinemium service requests are capability-gated; operating-system isolation varies by platform and is weaker on Windows. Only install code from a publisher you trust."
+			end
+			local disclosure = "Execution mode: " .. executionLabel
+				.. "\nMarketplace-declared capabilities: " .. capabilitiesLabel
+				.. "\n\n" .. risk
+				.. "\nThe installed extension manifest is checked and its actual capabilities are shown again before loading. Marketplace declarations are not authoritative."
 			local _, _, warning = UI.prompt({
 				name = "NativeMarketplaceWarning",
 				title = "Native plugin warning",
-				description = "This plugin includes native code. Native libraries run outside the Luau sandbox and may access your files, network, and system processes or crash Kinemium. Only install plugins from publishers you trust.",
+				description = disclosure,
 				icon = "builtin://global-icons/Warning.svg",
-				size = UDim2.fromOffset(465, 245),
+				size = UDim2.fromOffset(535, 350),
 				destroyOnClose = true,
 				modal = true,
 				dim = true,

@@ -15,6 +15,8 @@ local viewCategory = require("@internal/topbar_view")
 local scriptCategory = require("@internal/topbar_script")
 local EditorCategory = require("@internal/topbar_studio")
 local Plugins = require("@internal/plugins")
+local NativePluginUpdates = require("@internal/native_plugin_updates")
+task.defer(NativePluginUpdates.start)
 local menuBarController
 local user = require("@internal/user")
 
@@ -97,14 +99,6 @@ local pluginsCategory = {
 			icon = "Script.svg",
 			callback = function()
 				Plugins.openWindow("luau")
-			end,
-		},
-		{
-			name = "See Native Plugins",
-			section = "Plugins",
-			icon = "Script.svg",
-			callback = function()
-				Plugins.openWindow("native")
 			end,
 		},
 	},

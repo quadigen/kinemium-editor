@@ -1,5 +1,4 @@
 local UI = require("@internal/editor_ui")
-local NativePlugins = require("@internal/native_plugins")
 
 local Plugins = {}
 
@@ -20,9 +19,6 @@ local countLabel
 local statusLabel
 local luauSection
 local luauList
-local nativeSection
-local nativeSectionHeader
-local nativeRefresh
 local activeSection
 local activeSectionHeader
 local refreshConnection
@@ -449,15 +445,7 @@ end
 
 local function updateLayout()
 	local luauCount, luauHeight = renderLuauPlugins()
-	local y = INSET + tokens.space.xs + UI.metrics.sectionRow + luauHeight + tokens.space.md
-
-	nativeSectionHeader.Position = UDim2.fromOffset(1, y)
-	nativeSection.Position = UDim2.fromOffset(1, y + UI.metrics.sectionRow)
-	local nativeHeight, nativeCount = nativeRefresh(query)
-	nativeHeight = math.max(1, tonumber(nativeHeight) or 1)
-	nativeSection.Size = UDim2.new(1, -2 * INSET, 0, nativeHeight)
-
-	local activeY = y + UI.metrics.sectionRow + nativeHeight + tokens.space.md
+	local activeY = INSET + UI.metrics.sectionRow + tokens.space.xs + luauHeight + tokens.space.md
 	activeSectionHeader.Position = UDim2.fromOffset(1, activeY)
 	activeSection.Position = UDim2.fromOffset(1, activeY + UI.metrics.sectionRow)
 	local activeHeight, activeCount = renderActiveToolbars()
@@ -469,13 +457,8 @@ local function updateLayout()
 		activeY + UI.metrics.sectionRow + activeHeight + INSET
 	)
 
-	countLabel.Text = string.format(
-		"%d installed / %d active / %d native",
-		luauCount,
-		activeCount or 0,
-		nativeCount or 0
-	)
-	return luauCount, nativeCount
+	countLabel.Text = string.format("%d installed / %d active", luauCount, activeCount or 0)
+	return luauCount
 end
 
 refreshAll = function()
@@ -487,7 +470,7 @@ refreshAll = function()
 	if not ok then
 		statusLabel.Text = "Luau plugin inventory unavailable: " .. tostring(err)
 	else
-		statusLabel.Text = "Luau changes apply immediately. Native plugins always require review."
+		statusLabel.Text = "Luau plugin changes apply immediately. Native extensions are managed per project in Game Settings."
 	end
 end
 
@@ -544,7 +527,7 @@ local function createWindow()
 
 	countLabel = UI.label(
 		toolbar,
-		"0 Luau / 0 native",
+		"0 Luau plugins",
 		UDim2.new(1, -180, 0, 0),
 		UDim2.fromOffset(180, UI.metrics.toolbarButton),
 		tokens.type.caption,
@@ -596,27 +579,7 @@ local function createWindow()
 	)
 	luauList.BackgroundTransparency = 1
 
-	local nativeY = INSET + UI.metrics.sectionRow + tokens.space.xs
-	local nativeHeader, nativeTitle = UI.sectionHeader(
-		scroll,
-		"Native Plugins",
-		UDim2.fromOffset(1, nativeY),
-		UDim2.new(1, -8, 0, UI.metrics.sectionRow),
-		{ transparent = true, separator = true }
-	)
-	nativeTitle.TextColor3 = colors.text
-	nativeSectionHeader = nativeHeader
-
-	nativeSection = UI.frame(
-		scroll,
-		UDim2.fromOffset(1, nativeY + UI.metrics.sectionRow),
-		UDim2.new(1, -2 * INSET, 0, 1),
-		colors.panel
-	)
-	nativeSection.BackgroundTransparency = 1
-	nativeRefresh = NativePlugins.mountInline(nativeSection)
-
-	local activeY = nativeY + UI.metrics.sectionRow + tokens.space.md
+	local activeY = INSET + UI.metrics.sectionRow + tokens.space.xs + 1 + tokens.space.md
 	local activeHeader, activeTitle = UI.sectionHeader(
 		scroll,
 		"Active Plugin Toolbars",
@@ -681,9 +644,6 @@ local function createWindow()
 			refreshConnection = nil
 		end
 		UI.forgetButtons(content)
-		if nativeSection then
-			UI.forgetButtons(nativeSection)
-		end
 		if activeSection then
 			UI.forgetButtons(activeSection)
 		end
@@ -694,9 +654,7 @@ local function createWindow()
 		statusLabel = nil
 		luauSection = nil
 		luauList = nil
-		nativeSection = nil
-		nativeSectionHeader = nil
-		nativeRefresh = nil
+
 	end)
 end
 
@@ -709,12 +667,7 @@ function Plugins.openWindow(section)
 	end
 
 	task.defer(function()
-		if not UI.isAlive(window) then
-			return
-		end
-		if section == "native" then
-			scrollToSection(nativeSection)
-		elseif section == "luau" then
+		if UI.isAlive(window) and section == "luau" then
 			scrollToSection(luauSection)
 		end
 	end)
@@ -724,12 +677,6 @@ function Plugins.Refresh()
 	if UI.isAlive(window) then
 		refreshAll()
 	end
-end
-
-function Plugins.NotifyPending()
-	NativePlugins.notifyPending(function()
-		Plugins.openWindow("native")
-	end)
 end
 
 return Plugins

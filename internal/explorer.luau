@@ -2111,18 +2111,33 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 		return
 	end
 end)
+
+local modelSignalRefreshPending = false
+local function invalidateTreeFromModelSignal()
+	if modelSignalRefreshPending then
+		return
+	end
+	modelSignalRefreshPending = true
+	task.defer(function()
+		modelSignalRefreshPending = false
+		if not PlaytestTree.role then
+			invalidateTree()
+		end
+	end)
+end
+
 local function watchModelSignals()
 	pcall(function()
 		game.DescendantAdded:Connect(function(descendant)
 			if not PlaytestTree.role and not UI.isEditorSceneObject(descendant) then
-				invalidateTree()
+				invalidateTreeFromModelSignal()
 			end
 		end)
 	end)
 	pcall(function()
 		game.DescendantRemoving:Connect(function(descendant)
 			if not PlaytestTree.role and not UI.isEditorSceneObject(descendant) then
-				invalidateTree()
+				invalidateTreeFromModelSignal()
 			end
 		end)
 	end)

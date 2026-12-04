@@ -12,10 +12,42 @@ local windowRefresh
 local windowRefreshConnection
 local startupWarningShown = false
 
-local RISK_TEXT = "Native libraries run inside the Kinemium process, NOT the Luau sandbox. "
-	.. "They may read, change or delete local files, connect to the Internet, "
-	.. "start operating-system processes, inspect process memory, and crash Kinemium. "
-	.. "Manifest capabilities are self-reported, not an enforced security boundary."
+local CAPABILITY_LABELS = {
+	http = "HTTP requests",
+	logging = "Engine logging",
+	filesystem = "Private plugin files (read/write/delete)",
+	datastore = "Persistent plugin data",
+	assets = "Project and loaded-asset reads",
+	input = "Input-device state",
+	workspace = "Workspace state",
+	gui = "Whether a GUI selection exists",
+	physics = "Physics raycasts",
+	camera = "Camera state (read-only)",
+	lighting = "Lighting state (read-only)",
+	collection = "Collection-tag queries (read-only)",
+	terrain = "Terrain cell, chunk, and mesh statistics (read-only)",
+	audio = "Sound playback and loading counts (read-only)",
+	instances = "Live instance and registered-class counts (read-only)",
+	settings = "Declared extension settings (read-only)",
+}
+
+local function executionMode(plugin)
+	local mode = string.lower(tostring(plugin.Execution or "worker"))
+	if mode == "trusted-in-process" then
+		return "Trusted in-process"
+	end
+	if mode == "worker" then
+		return "Isolated worker process"
+	end
+	return "Unknown (" .. mode .. ")"
+end
+
+local function riskText(plugin)
+	if string.lower(tostring(plugin.Execution or "worker")) == "trusted-in-process" then
+		return "This plugin executes native code inside the Kinemium process. Its declared capabilities are informational only and are NOT an enforced security boundary. It can access resources available to Kinemium, including local files, network APIs, process memory and operating-system facilities, and can crash the editor. Only load code from a publisher you trust."
+	end
+	return "This plugin runs in a separate worker process. Its Kinemium service requests are brokered and checked against the declared capabilities below. OS-level isolation depends on the platform (Windows provides weaker restrictions than Linux/macOS), so this is not a guarantee that the worker cannot access anything else. Only load code from a publisher you trust."
+end
 
 local function query()
 	local ok, entries, directory = pcall(function()
@@ -50,16 +82,16 @@ local function notification(kind, title, message)
 	})
 end
 
-local function capabilities(plugin)
+local function capabilities(plugin, separator)
 	local values = {}
 	if type(plugin.Capabilities) == "table" then
 		for _, value in ipairs(plugin.Capabilities) do
 			if type(value) == "string" and value ~= "" then
-				table.insert(values, value)
+				table.insert(values, (CAPABILITY_LABELS[value] or value) .. " (" .. value .. ")")
 			end
 		end
 	end
-	return #values > 0 and table.concat(values, ", ") or "None declared"
+	return #values > 0 and table.concat(values, separator or "\n") or "None declared"
 end
 
 local function approval(plugin, refresh)
@@ -70,14 +102,14 @@ local function approval(plugin, refresh)
 	local _, _, controller = UI.prompt({
 		name = "NativePluginConsent",
 		title = "Allow native plugin: " .. name .. "?",
-		description = "This plugin can run unrestricted native code on your computer.",
-		size = UDim2.fromOffset(565, 355),
+		description = "Review its execution mode and requested engine capabilities before loading.",
+		size = UDim2.fromOffset(610, 555),
 		destroyOnClose = true,
 		modal = true,
 		dim = true,
 		closeOnBackdrop = false,
 		buttonAlignment = "right",
-		contentHeight = 190,
+		contentHeight = 375,
 		buttons = {
 			{ id = "cancel", text = "Keep Disabled", role = "secondary" },
 			{
@@ -107,20 +139,21 @@ local function approval(plugin, refresh)
 			warning.ImageColor3 = colors.warning
 			text(
 				content,
-				RISK_TEXT,
+				riskText(plugin),
 				UDim2.fromOffset(30, 2),
-				UDim2.new(1, -38, 0, 102),
+				UDim2.new(1, -38, 0, 126),
 				colors.text,
 				UI.tokens.type.small
 			)
 			local publisher = "Publisher: " .. tostring(plugin.Author ~= "" and plugin.Author or "Unknown")
 			local library = "Library: " .. tostring(plugin.Library or "Unspecified")
-			local declarations = "Declared capabilities: " .. capabilities(plugin)
+			local mode = "Execution mode: " .. executionMode(plugin)
+			local declarations = "Declared capabilities: " .. capabilities(plugin, ", ")
 			text(
 				content,
-				publisher .. "\n" .. library .. "\n" .. declarations,
-				UDim2.fromOffset(6, 108),
-				UDim2.new(1, -12, 0, 77),
+				publisher .. "\n" .. library .. "\n" .. mode .. "\n" .. declarations,
+				UDim2.fromOffset(6, 132),
+				UDim2.new(1, -12, 0, 235),
 				colors.subtext,
 				UI.tokens.type.small
 			)
@@ -211,7 +244,13 @@ local function rebuild(mount)
 	local height = 0
 	for i, plugin in ipairs(entries) do
 		local hasWarning = plugin.Warning ~= ""
-		local rowHeight = hasWarning and 82 or 64
+		local details = "Mode: " .. executionMode(plugin)
+			.. "    Library: " .. tostring(plugin.Library or "Unspecified")
+			.. "\nCapabilities: " .. capabilities(plugin, ", ")
+		local detailLines = math.max(2, math.min(8, math.ceil(#details / 82)))
+		local detailHeight = detailLines * 14
+		local warningHeight = hasWarning and 22 or 0
+		local rowHeight = 41 + detailHeight + warningHeight + 8
 		local card = UI.frame(
 			scroll,
 			UDim2.fromOffset(1, height + 2),
@@ -251,10 +290,9 @@ local function rebuild(mount)
 		)
 		text(
 			card,
-			"Library: " .. tostring(plugin.Library or "Unspecified")
-				.. "    Capabilities: " .. capabilities(plugin),
+			details,
 			UDim2.fromOffset(29, 41),
-			UDim2.new(1, -190, 0, 15),
+			UDim2.new(1, -190, 0, detailHeight),
 			colors.muted,
 			UI.tokens.type.caption
 		)
@@ -262,8 +300,8 @@ local function rebuild(mount)
 			text(
 				card,
 				plugin.Warning,
-				UDim2.fromOffset(29, 58),
-				UDim2.new(1, -38, 0, 18),
+				UDim2.fromOffset(29, 43 + detailHeight),
+				UDim2.new(1, -38, 0, warningHeight - 4),
 				colors.error,
 				UI.tokens.type.caption
 			)
@@ -333,7 +371,7 @@ function NativePlugins.mount(page, options)
 	banner.ImageColor3 = colors.warning
 	text(
 		page,
-		"Native plugins run unrestricted code inside Kinemium. Review each plugin before loading.",
+		"Native plugins run outside the Luau sandbox. Worker capabilities are brokered; trusted in-process plugins are not sandboxed. Review the execution mode and declared capabilities before loading.",
 		UDim2.fromOffset(37, bannerY),
 		UDim2.new(1, -49, 0, 38),
 		colors.warning,
@@ -446,7 +484,7 @@ local function rebuildInline(mount)
 	warningIcon.ImageColor3 = colors.warning
 	local warningText = text(
 		parent,
-		"Native code runs outside the Luau sandbox and can access your computer. Review each plugin before loading.",
+		"Native code runs outside the Luau sandbox. Worker service calls are restricted by declared capabilities; trusted in-process plugins are not sandboxed. Review each plugin before loading.",
 		UDim2.fromOffset(24, 0),
 		UDim2.new(1, -30, 0, 34),
 		colors.warning,

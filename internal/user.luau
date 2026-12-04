@@ -67,7 +67,7 @@ local function dropdownItems(values)
 end
 
 local function buildCategories()
-	return {
+	local categories = {
 		{
 			name = "General",
 			icon = ICONS.general,
@@ -642,6 +642,103 @@ local function buildCategories()
 			},
 		},
 	}
+
+	local pluginSettingsCategory = {
+		name = "Plugins",
+		icon = "builtin://global-icons/package.svg",
+		group = "Advanced",
+		description = "Configure settings declared by installed native extensions.",
+		sections = {},
+	}
+	local nativeLoader
+	pcall(function()
+		nativeLoader = game:GetService("NativePluginLoader")
+	end)
+	if nativeLoader then
+		local ok, extensions = pcall(function()
+			return nativeLoader:GetNativePlugins()
+		end)
+		if ok and type(extensions) == "table" then
+			for _, extension in ipairs(extensions) do
+				local rows = {}
+				for _, setting in ipairs(extension.Settings or {}) do
+					local extensionId = tostring(extension.Id or "")
+					local settingKey = tostring(setting.Key or "")
+					local settingType = tostring(setting.Type or "")
+					local row = {
+						key = "native-plugin:" .. extensionId .. ":" .. settingKey,
+						title = tostring(setting.Label or settingKey),
+						description = tostring(setting.Description or ""),
+						valueType = settingType,
+						width = 166,
+						getValue = function()
+							local readOk, value = pcall(function()
+								local current = nativeLoader:GetPluginSetting(extensionId, settingKey)
+							return current
+						end)
+						if readOk and value ~= nil then
+							return value
+						end
+						return setting.Value
+						end,
+						setValue = function(value)
+							local writeOk, stored, err = pcall(function()
+								return nativeLoader:SetPluginSetting(extensionId, settingKey, value)
+							end)
+						if not writeOk or stored ~= true then
+							UI.toast("native-plugin-setting", {
+								type = "error",
+								title = "Could not save plugin setting",
+								message = tostring(writeOk and err or stored),
+							})
+							return false
+						end
+						return true
+						end,
+					}
+					if settingType == "boolean" then
+						row.kind = "switch"
+					elseif settingType == "select" then
+						row.kind = "dropdown"
+						row.items = setting.Options or {}
+					else
+						row.kind = "input"
+						row.minimum = setting.Min
+						row.maximum = setting.Max
+						row.step = setting.Step
+					end
+					table.insert(rows, row)
+				end
+				if #rows == 0 then
+					table.insert(rows, {
+						kind = "value",
+						title = "No settings",
+						value = "This extension does not declare editable settings.",
+						valueWidth = 250,
+					})
+				end
+				table.insert(pluginSettingsCategory.sections, {
+					title = tostring(extension.Name or extension.Id or "Native extension"),
+					rows = rows,
+				})
+			end
+		end
+	end
+	if #pluginSettingsCategory.sections == 0 then
+		table.insert(pluginSettingsCategory.sections, {
+			title = "Native Extensions",
+			rows = {
+				{
+					kind = "value",
+					title = "No native extensions installed",
+					value = "Install extensions from Marketplace to see their settings here.",
+					valueWidth = 300,
+				},
+			},
+		})
+	end
+	table.insert(categories, pluginSettingsCategory)
+	return categories
 end
 
 return function(parent, createProfileButton)
@@ -852,6 +949,8 @@ return function(parent, createProfileButton)
 				return 34
 			elseif row.kind == "dropdown" then
 				return row.width or 152
+			elseif row.kind == "input" then
+				return row.width or 166
 			elseif row.kind == "button" then
 				return row.width or 90
 			elseif row.kind == "value" then
@@ -898,9 +997,23 @@ return function(parent, createProfileButton)
 		end
 
 		local controlValues = {}
+		local function readRowValue(row)
+			if row.getValue then
+				return row.getValue()
+			end
+			return Preferences.get(row.key)
+		end
+
+		local function writeRowValue(row, value)
+			if row.setValue then
+				return row.setValue(value)
+			end
+			return Preferences.set(row.key, value)
+		end
+
 		local function createControl(rowFrame, row)
 			if row.key then
-				controlValues[row.key] = Preferences.get(row.key)
+				controlValues[row.key] = readRowValue(row)
 			end
 			local width = controlWidth(row)
 			local height = controlHeight(row)
@@ -917,9 +1030,12 @@ return function(parent, createProfileButton)
 			})
 
 			if row.kind == "switch" then
-				UI.switch(holder, ORIGIN, Preferences.get(row.key) == true, function(value)
+				UI.switch(holder, ORIGIN, readRowValue(row) == true, function(value)
 					controlValues[row.key] = value
-					Preferences.set(row.key, value)
+					local saved = writeRowValue(row, value)
+					if saved == false then
+						renderCategory(selectedCategory, true)
+					end
 				end, {
 					width = 34,
 					height = 18,
@@ -946,7 +1062,7 @@ return function(parent, createProfileButton)
 
 				dropdown, label, controller = UI.dropdown(
 					holder,
-					Preferences.get(row.key),
+					readRowValue(row),
 					ORIGIN,
 					UDim2.fromOffset(width, UI.metrics.inputHeight),
 					"builtin://global-icons/chevron-down.svg",
@@ -976,7 +1092,10 @@ return function(parent, createProfileButton)
 						end,
 						onChanged = function(value)
 							controlValues[row.key] = value
-							Preferences.set(row.key, value)
+							local saved = writeRowValue(row, value)
+							if saved == false then
+								renderCategory(selectedCategory, true)
+							end
 						end,
 					}
 				)
@@ -992,6 +1111,40 @@ return function(parent, createProfileButton)
 					label.TextColor3 = colors.muted
 				end
 
+				return
+			end
+
+			if row.kind == "input" then
+				local input = UI.input(
+					holder,
+					"",
+					ORIGIN,
+					UDim2.fromOffset(width, UI.metrics.inputHeight),
+					{
+						text = tostring(readRowValue(row) or ""),
+						maxLength = row.valueType == "string" and 4096 or 32,
+						focusColor = colors.focus,
+					}
+				)
+				input.FocusLost:Connect(function()
+					local value = input.Text
+					if row.valueType == "number" then
+						value = tonumber(value)
+						if value == nil then
+							UI.toast("native-plugin-setting", {
+								type = "error",
+								title = "Invalid setting value",
+								message = "Enter a valid number.",
+							})
+							renderCategory(selectedCategory, true)
+							return
+						end
+					end
+					local saved = writeRowValue(row, value)
+					if saved == false then
+						renderCategory(selectedCategory, true)
+					end
+				end)
 				return
 			end
 
@@ -1232,7 +1385,7 @@ return function(parent, createProfileButton)
 				if UI.isAlive(scroller) and isSettingsVisible() then
 					for _, section in ipairs(selectedCategory.sections) do
 						for _, row in ipairs(section.rows) do
-							if row.key and controlValues[row.key] ~= Preferences.get(row.key) then
+							if row.key and not row.getValue and controlValues[row.key] ~= Preferences.get(row.key) then
 								renderCategory(selectedCategory, true)
 								return
 							end

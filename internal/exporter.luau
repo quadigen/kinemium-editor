@@ -315,7 +315,7 @@ local pages = {
 		Fields = {
 			{
 				key = "projectName",
-				label = "Project Name",
+				label = "Game Name",
 				type = "text",
 				default = "MyGame",
 				validate = notEmpty("Project name"),
@@ -1236,16 +1236,62 @@ _, allLabel, allRecord =
 	})
 exportAllLabel, exportAllRecord = allLabel, allRecord
 
+local function syncGameSettings()
+	local ok, settings = pcall(function()
+		return Project:GetGameSettings()
+	end)
+	if not ok or type(settings) ~= "table" then
+		return
+	end
+
+	local outputBase = tostring(settings.Name or "Game")
+	outputBase = string.gsub(outputBase, "[/\\:*?\"<>|]", "_")
+	outputBase = string.gsub(outputBase, "^%s*(.-)%s*$", "%1")
+	outputBase = string.gsub(outputBase, "[%. ]+$", "")
+	local deviceName = string.upper(outputBase)
+	if deviceName == "CON" or deviceName == "PRN" or deviceName == "AUX" or deviceName == "NUL"
+		or string.match(deviceName, "^COM[1-9]$") or string.match(deviceName, "^LPT[1-9]$") then
+		outputBase = "_" .. outputBase
+	end
+	if outputBase == "" then
+		outputBase = "Game"
+	end
+	local updates = {
+		{ "General", "projectName", settings.Name },
+		{ "General", "version", settings.Version },
+		{ "Windows", "output", outputBase .. ".exe" },
+		{ "Windows", "icon", settings.Icon },
+		{ "Linux", "output", outputBase .. ".x86_64" },
+		{ "MacOS", "output", outputBase },
+	}
+	for _, update in ipairs(updates) do
+		local pageName, key, value = update[1], update[2], update[3]
+		if value ~= nil and values[pageName] then
+			values[pageName][key] = tostring(value)
+			local section = sectionByName[pageName]
+			local control = section and section.rows[key]
+			if control then
+				control:SetValue(tostring(value), true)
+			end
+			if section then
+				refreshSection(section)
+			end
+		end
+	end
+end
+
 updateStatus()
 
 
 return {
 	Enable = function()
+		syncGameSettings()
 		panel.Visible = true
 	end,
 
 	OpenFromHome = function(homeGui)
 		panel.Parent = homeGui
+		syncGameSettings()
 		panel.Visible = true
 	end,
 
@@ -1259,9 +1305,13 @@ return {
 
 	Toggle = function()
 		panel.Visible = not panel.Visible
+		if panel.Visible then
+			syncGameSettings()
+		end
 	end,
 
 	Refresh = function()
+		syncGameSettings()
 		UI.refreshWindow("Export Game")
 	end,
 
