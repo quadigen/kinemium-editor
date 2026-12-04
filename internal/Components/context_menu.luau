@@ -37,18 +37,17 @@ return function(ctx)
 		local preferLeft = options.menuSide == "left"
 		local itemBgTransparency = options.itemBgTransparency or 1
 		local hoverTransparency = options.hoverTransparency or 0.1
-		local animationSpeed = options.animationSpeed or 24
 		local animate = options.animate ~= false
 		local baseColor = options.itemColor or options.menuColor or colors.panelRaised
 		local hoverColor = options.hoverColor or colors.accent
 		local chevronIcon = options.chevronIcon or "builtin://global-icons/chevron-down.svg"
 
-		local fadeSpeed = options.fadeSpeed or 22
+		local fadeSpeed = options.fadeSpeed or 34
 		local rowSpeed = options.rowSpeed or 22
-		local rowStagger = options.rowStagger or 0.02
+		local rowStagger = options.rowStagger or 0
 		local maxStagger = options.maxStagger or 0.18
 		local slideDistance = options.slideDistance or 8
-		local rowSlide = options.rowSlide or 10
+		local rowSlide = options.rowSlide or 0
 		local hoverNudge = options.hoverNudge or 2
 		local pressDarken = options.pressDarken or 0.08
 		local panelTransparency = options.BackgroundTransparency or 0.5
@@ -379,9 +378,11 @@ return function(ctx)
 						enabled = enabled,
 						baseY = y,
 						fades = {},
-						appear = (animate and stagger) and 0 or 1,
+						appear = (animate and not (UI.shared and UI.shared().reduceMotion) and stagger and rowStagger > 0)
+							and 0 or 1,
 						age = 0,
-						delay = math.min(index * rowStagger, maxStagger),
+						delay = (UI.shared and UI.shared().reduceMotion) and 0
+							or math.min(index * rowStagger, maxStagger),
 						labelX = 24,
 						lastA = -1,
 					}
@@ -541,6 +542,7 @@ return function(ctx)
 
 			menu.height = menu.searchHeight + visible + padding * 2
 			menu.inner.Size = UDim2.fromOffset(menuWidth, menu.height)
+			menu.shell.Size = UDim2.fromOffset(menuWidth, menu.height)
 		end
 
 		local function updateMenu(menu, dt)
@@ -556,46 +558,41 @@ return function(ctx)
 
 			local a = menu.alpha
 
-			if not menu.closing then
-				if animate then
-					menu.cur = tooltipSmoothTowards(menu.cur, menu.height, animationSpeed, dt)
-
-					if math.abs(menu.cur - menu.height) < 0.5 then
-						menu.cur = menu.height
-					end
-				else
-					menu.cur = menu.height
-				end
+			local wantedSize = UDim2.fromOffset(menuWidth, math.floor(menu.height + 0.5))
+			if menu.shell.Size ~= wantedSize then
+				menu.shell.Size = wantedSize
 			end
-
-			menu.shell.Size = UDim2.fromOffset(menuWidth, math.floor(menu.cur + 0.5))
 
 			if menu.baseX then
 				local inv = 1 - a
-
-				menu.shell.Position = UDim2.fromOffset(
+				local wantedPosition = UDim2.fromOffset(
 					math.floor(menu.baseX + menu.slideX * slideDistance * inv + 0.5),
 					math.floor(menu.baseY + menu.slideY * slideDistance * inv + 0.5)
 				)
+				if menu.shell.Position ~= wantedPosition then
+					menu.shell.Position = wantedPosition
+				end
 			end
 
-			menu.inner.BackgroundTransparency = 1 - (1 - panelTransparency) * a
+			if a ~= menu.lastRenderedAlpha then
+				menu.lastRenderedAlpha = a
+				menu.inner.BackgroundTransparency = 1 - (1 - panelTransparency) * a
+				applyFades(menu.statics, a)
 
-			applyFades(menu.statics, a)
-
-			for _, st in ipairs(menu.strokes) do
-				st.obj.Transparency = 1 - (1 - st.base) * a
-			end
-
-			for _, b in ipairs(menu.backdrops) do
-				if b.transparency ~= nil then
-					b.obj.Transparency = 1 - (1 - b.transparency) * a
-				elseif b.blur ~= nil and options.animateBlur ~= false then
-					b.obj.BlurRadius = b.blur * a
+				for _, st in ipairs(menu.strokes) do
+					st.obj.Transparency = 1 - (1 - st.base) * a
 				end
 
-				if b.tint ~= nil then
-					b.obj.TintTransparency = 1 - (1 - b.tint) * a
+				for _, b in ipairs(menu.backdrops) do
+					if b.transparency ~= nil then
+						b.obj.Transparency = 1 - (1 - b.transparency) * a
+					elseif b.blur ~= nil and options.animateBlur ~= false then
+						b.obj.BlurRadius = b.blur * a
+					end
+
+					if b.tint ~= nil then
+						b.obj.TintTransparency = 1 - (1 - b.tint) * a
+					end
 				end
 			end
 
@@ -618,26 +615,40 @@ return function(ctx)
 				row.hover = tooltipSmoothTowards(row.hover, hoverTarget, 26, dt)
 				row.pressed = tooltipSmoothTowards(row.pressed, pressTarget, 40, dt)
 
-				row.button.BackgroundColor3 = baseColor:Lerp(hoverColor, row.hover)
-				row.button.BackgroundTransparency = math.clamp(
+				local wantedColor = baseColor:Lerp(hoverColor, row.hover)
+				if row.button.BackgroundColor3 ~= wantedColor then
+					row.button.BackgroundColor3 = wantedColor
+				end
+				local wantedTransparency = math.clamp(
 					itemBgTransparency
 						+ (hoverTransparency - itemBgTransparency) * row.hover
 						- pressDarken * row.pressed,
 					0,
 					1
 				)
+				if row.button.BackgroundTransparency ~= wantedTransparency then
+					row.button.BackgroundTransparency = wantedTransparency
+				end
 
 				local slide = (1 - row.appear) * -rowSlide
-				row.button.Position = UDim2.fromOffset(padding + slide, row.baseY)
+				local wantedRowPosition = UDim2.fromOffset(padding + slide, row.baseY)
+				if row.button.Position ~= wantedRowPosition then
+					row.button.Position = wantedRowPosition
+				end
 
 				if row.label then
-					row.label.Position = UDim2.fromOffset(row.labelX + hoverNudge * row.hover, 0)
+					local wantedLabelPosition = UDim2.fromOffset(row.labelX + hoverNudge * row.hover, 0)
+					if row.label.Position ~= wantedLabelPosition then
+						row.label.Position = wantedLabelPosition
+					end
 				end
 
 				if row.arrow then
 					local lit = math.max(row.hover, row.childOpen and 1 or 0)
-
-					row.arrow.Position = UDim2.new(1, -18 + 3 * lit, 0.5, -5)
+					local wantedArrowPosition = UDim2.new(1, -18 + 3 * lit, 0.5, -5)
+					if row.arrow.Position ~= wantedArrowPosition then
+						row.arrow.Position = wantedArrowPosition
+					end
 				end
 
 				local fa = row.appear * a
@@ -781,8 +792,8 @@ return function(ctx)
 				backdrops = backdrops,
 				strokes = strokes,
 				height = 0,
-				cur = 0,
-				alpha = animate and 0 or 1,
+				-- Context menus are frequent controls: reveal their contents immediately.
+				alpha = 1,
 				alphaTarget = 1,
 				closing = false,
 				slideX = 0,
@@ -822,8 +833,7 @@ return function(ctx)
 			renderRows(menu, true)
 			place(menu)
 
-			menu.cur = animate and 0 or menu.height
-			shell.Size = UDim2.fromOffset(menuWidth, math.floor(menu.cur + 0.5))
+			shell.Size = UDim2.fromOffset(menuWidth, menu.height)
 
 			if menu.search then
 				menu.search.TextChanged:Connect(function()

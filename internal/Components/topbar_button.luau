@@ -18,10 +18,7 @@ return function(ctx)
 		local iconTop = 7
 
 		local animate = options.animate ~= false
-		local speed = options.animationSpeed or 22
-		local hoverLift = options.hoverLift or 2 -- px the icon rises on hover
-		local hoverScale = options.hoverScale or 0.08 -- icon grows by this fraction on hover
-		local pressScale = options.pressScale or 0.12 -- icon shrinks by this fraction on press
+		local speed = options.animationSpeed or 34
 		local hoverEnabled = options.hoveringEnabled ~= false
 
 		local function pick(key, fallback)
@@ -124,12 +121,7 @@ return function(ctx)
 
 			if icon then
 				icon.ImageTransparency = state.enabled and 0 or 0.55
-				local scale = 1 + hoverScale * state.hover - pressScale * state.press
-				local px = math.max(math.floor(iconSize * scale + 0.5), 1)
-				local lift = hoverLift * state.hover * (1 - state.press)
-
-				icon.Size = UDim2.fromOffset(px, px)
-				icon.Position = UDim2.new(0.5, 0, 0, iconTop + math.floor(iconSize / 2) - lift)
+				icon.ImageColor3 = p.subtext:Lerp(p.text, math.max(state.hover, state.select))
 			end
 
 			indicator.BackgroundColor3 = p.accent

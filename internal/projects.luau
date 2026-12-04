@@ -122,6 +122,16 @@ return function(page, windowControls, gui)
 	end
 
 	local function openProject(project)
+		if IsWeb then
+			local opened = Project:SetActiveProject(project.Path)
+			if opened then
+				showProject(project)
+			else
+				notify("error", "Could not open project", project.Path)
+			end
+			return
+		end
+
 		local opened = Project:OpenProjectWindow(project.Path)
 		notify(nil, "Opening project", project.Path)
 

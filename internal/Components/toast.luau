@@ -87,8 +87,9 @@ return function(ctx)
 			duration = 9
 		end
 
-		local fadeSpeed = options.fadeSpeed or 14
-		local moveSpeed = options.moveSpeed or 16
+		local fadeSpeed = options.fadeSpeed or 22
+		local closeSpeed = options.closeSpeed or 34
+		local moveSpeed = options.moveSpeed or 22
 		local slideDistance = options.slideDistance or 18
 
 		local backgroundTransparency = options.backgroundTransparency or 0
@@ -364,8 +365,6 @@ return function(ctx)
 			y = margin - slideDistance,
 			targetY = margin,
 
-			elapsed = 0,
-
 			timerStopped = false,
 
 			expanded = false,
@@ -376,10 +375,18 @@ return function(ctx)
 			reason = nil,
 		}
 
+		local heartbeatConnection = nil
+		local timeoutToken = 0
+		local wakeAnimation
+		local applyVisualState
+
 		local record = {
 			frame = frame,
 			state = state,
 			controller = controller,
+			wakeAnimation = function()
+				if wakeAnimation then wakeAnimation() end
+			end,
 		}
 
 		table.insert(shared.toasts, 1, record)
@@ -390,6 +397,9 @@ return function(ctx)
 			for _, toast in ipairs(shared.toasts) do
 				if not toast.state.destroyed then
 					toast.state.targetY = y
+					if toast.wakeAnimation then
+						toast.wakeAnimation()
+					end
 
 					y += toast.frame.Size.Y.Offset + gap
 				end
@@ -415,6 +425,22 @@ return function(ctx)
 				UDim2.fromOffset(44, messagePrefix == "" and math.floor((collapsedHeight - 22) / 2) or 8)
 		end
 
+		local function scheduleTimeout()
+			timeoutToken += 1
+			local token = timeoutToken
+
+			if duration <= 0 or state.timerStopped or state.destroyed or state.closing then
+				return
+			end
+
+			task.delay(duration, function()
+				if token ~= timeoutToken or state.destroyed or state.closing or state.timerStopped then
+					return
+				end
+				controller:Close("timeout")
+			end)
+		end
+
 		local function setExpanded(expanded)
 			if not hasDetails then
 				return false
@@ -437,6 +463,7 @@ return function(ctx)
 
 				if options.stopOnExpand ~= false and duration > 0 then
 					state.timerStopped = true
+					timeoutToken += 1
 				end
 			else
 				frame.Size = UDim2.fromOffset(width, collapsedHeight)
@@ -448,6 +475,9 @@ return function(ctx)
 
 			updateSummary()
 			reflowToasts()
+			if applyVisualState then
+				applyVisualState()
+			end
 
 			if options.onExpand then
 				options.onExpand(expanded, controller)
@@ -455,8 +485,6 @@ return function(ctx)
 
 			return true
 		end
-
-		local heartbeatConnection = nil
 
 		controller.frame = frame
 		controller.detailsFrame = detailsFrame
@@ -489,6 +517,7 @@ return function(ctx)
 			end
 
 			state.timerStopped = true
+			timeoutToken += 1
 
 			updateSummary()
 
@@ -528,8 +557,8 @@ return function(ctx)
 		function controller:SetDuration(seconds)
 			duration = math.max(tonumber(seconds) or 0, 0)
 
-			state.elapsed = 0
 			state.timerStopped = false
+			scheduleTimeout()
 
 			updateSummary()
 		end
@@ -555,8 +584,10 @@ return function(ctx)
 			end
 
 			state.closing = true
+			timeoutToken += 1
 
 			state.reason = reason or "closed"
+			if wakeAnimation then wakeAnimation() end
 
 			return true
 		end
@@ -567,6 +598,7 @@ return function(ctx)
 			end
 
 			state.destroyed = true
+			timeoutToken += 1
 
 			if heartbeatConnection then
 				heartbeatConnection:Disconnect()
@@ -602,60 +634,43 @@ return function(ctx)
 			options.buildDetails(detailsFrame, controller)
 		end
 
-		updateSummary()
-		reflowToasts()
-
-		heartbeatConnection = RunService.Heartbeat:Connect(function(dt)
+		local function finishClose()
 			if state.destroyed then
-				if heartbeatConnection then
-					heartbeatConnection:Disconnect()
-					heartbeatConnection = nil
-				end
-
 				return
 			end
 
-			if not state.closing and not state.timerStopped and duration > 0 then
-				state.elapsed += dt
-
-				if state.elapsed >= duration then
-					state.elapsed = duration
-
-					controller:Close("timeout")
-				end
+			state.destroyed = true
+			timeoutToken += 1
+			if heartbeatConnection then
+				heartbeatConnection:Disconnect()
+				heartbeatConnection = nil
 			end
 
-			local targetAlpha = state.closing and 0 or 1
-
-			state.alpha = tooltipSmoothTowards(state.alpha, targetAlpha, fadeSpeed, dt)
-
-			state.y = tooltipSmoothTowards(state.y, state.targetY, moveSpeed, dt)
-
-			if math.abs(state.alpha - targetAlpha) < 0.005 then
-				state.alpha = targetAlpha
+			removeToast()
+			if themeListener then
+				themeListener.Disconnect()
+				themeListener = nil
 			end
 
-			if math.abs(state.y - state.targetY) < 0.1 then
-				state.y = state.targetY
-			end
+			UI.forgetButtons(frame)
+			frame:Destroy()
 
+			if options.onClose then
+				options.onClose(state.reason, controller)
+			end
+		end
+
+		applyVisualState = function()
 			local slide = (1 - state.alpha) * -slideDistance
-
 			frame.Position = UDim2.new(0.5, 0, 0, state.y + slide)
-
 			frame.BackgroundTransparency = 1 - state.alpha * (1 - backgroundTransparency)
-
 			border.Transparency = 1 - state.alpha * (1 - borderTransparency)
-
 			titleLabel.TextTransparency = 1 - state.alpha
-
 			summaryLabel.TextTransparency = 1 - state.alpha
-
 			statusIcon.ImageTransparency = 1 - state.alpha
 
 			if state.expanded then
 				detailsLabel.TextTransparency = 1 - state.alpha
-
 				if detailsTitle then
 					detailsTitle.TextTransparency = 1 - state.alpha
 				end
@@ -663,32 +678,89 @@ return function(ctx)
 
 			if shadow then
 				local wantedShadowTransparency = options.shadowTransparency or 0.5
-
 				shadow.Transparency = 1 - state.alpha * (1 - wantedShadowTransparency)
 			end
+		end
 
-			if state.closing and state.alpha <= 0.001 then
+		local function stepAnimation(dt)
+			if state.destroyed then
 				if heartbeatConnection then
 					heartbeatConnection:Disconnect()
 					heartbeatConnection = nil
 				end
+				return
+			end
 
-				state.destroyed = true
+			local targetAlpha = state.closing and 0 or 1
+			local speed = state.closing and closeSpeed or fadeSpeed
+			state.alpha = tooltipSmoothTowards(state.alpha, targetAlpha, speed, dt)
+			state.y = tooltipSmoothTowards(state.y, state.targetY, moveSpeed, dt)
 
-				removeToast()
-				if themeListener then
-					themeListener.Disconnect()
-					themeListener = nil
-				end
+			if math.abs(state.alpha - targetAlpha) < 0.005 then
+				state.alpha = targetAlpha
+			end
+			if math.abs(state.y - state.targetY) < 0.1 then
+				state.y = state.targetY
+			end
 
-				UI.forgetButtons(frame)
+			applyVisualState()
 
-				frame:Destroy()
+			if state.closing and state.alpha <= 0.001 then
+				finishClose()
+				return
+			end
 
-				if options.onClose then
-					options.onClose(state.reason, controller)
+			if state.alpha == targetAlpha and state.y == state.targetY then
+				if heartbeatConnection then
+					heartbeatConnection:Disconnect()
+					heartbeatConnection = nil
 				end
 			end
+		end
+
+		wakeAnimation = function()
+			if state.destroyed then
+				return
+			end
+
+			if UI.shared and UI.shared().reduceMotion then
+				state.alpha = state.closing and 0 or 1
+				state.y = state.targetY
+				applyVisualState()
+				if state.closing then
+					finishClose()
+				end
+				return
+			end
+
+			if heartbeatConnection then
+				return
+			end
+			heartbeatConnection = RunService.Heartbeat:Connect(stepAnimation)
+		end
+
+		updateSummary()
+		reflowToasts()
+		scheduleTimeout()
+		wakeAnimation()
+
+		frame.Destroying:Connect(function()
+			if state.destroyed then
+				return
+			end
+
+			state.destroyed = true
+			timeoutToken += 1
+			if heartbeatConnection then
+				heartbeatConnection:Disconnect()
+				heartbeatConnection = nil
+			end
+			removeToast()
+			if themeListener then
+				themeListener.Disconnect()
+				themeListener = nil
+			end
+			UI.forgetButtons(frame)
 		end)
 
 		return controller

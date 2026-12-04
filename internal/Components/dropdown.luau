@@ -171,23 +171,21 @@ return function(ctx)
 
 	local function createDropdownMenuAnimator(menu, config)
 		local animate = config.animate ~= false
-		local fadeSpeed = config.fadeSpeed or 22
-		local sizeSpeed = config.sizeSpeed or 24
+		local fadeSpeed = config.fadeSpeed or 34
 		local rowSpeed = config.rowSpeed or 22
 		local rowHoverSpeed = config.rowHoverSpeed or 26
-		local rowStagger = config.rowStagger or 0.025
+		local rowStagger = config.rowStagger or 0
 		local maxStagger = config.maxStagger or 0.2
-		local rowSlide = config.rowSlide or 8
+		local rowSlide = config.rowSlide or 0
 		local slideDistance = config.slideDistance or 6
-		local startScale = config.startScale or 0.6
 
 		local anchorBottom = config.anchorBottom == true
 		local dynamicRoot = config.dynamicRoot -- container whose children get rebuilt (search results)
 		local x, y, width, height = config.x, config.y, config.width, config.height
 
 		local state = {
-			alpha = animate and 0 or 1,
-			cur = animate and height * startScale or height,
+			-- Menus open immediately; only the short dismissal fade is animated.
+			alpha = 1,
 			closing = false,
 			started = false,
 			destroyed = false,
@@ -268,9 +266,15 @@ return function(ctx)
 
 		local function place()
 			local offsetY = (anchorBottom and 1 or -1) * slideDistance * (1 - state.alpha)
+			local wantedPosition = UDim2.fromOffset(x, math.floor(y + offsetY + 0.5))
+			local wantedSize = UDim2.fromOffset(width, height)
 
-			menu.Position = UDim2.fromOffset(x, math.floor(y + offsetY + 0.5))
-			menu.Size = UDim2.fromOffset(width, math.floor(state.cur + 0.5))
+			if menu.Position ~= wantedPosition then
+				menu.Position = wantedPosition
+			end
+			if menu.Size ~= wantedSize then
+				menu.Size = wantedSize
+			end
 		end
 
 		local function destroy()
@@ -340,14 +344,8 @@ return function(ctx)
 				if math.abs(state.alpha - target) < 0.01 then
 					state.alpha = target
 				end
-
-				state.cur = tooltipSmoothTowards(state.cur, height, sizeSpeed, dt)
-
-				if math.abs(state.cur - height) < 0.5 then
-					state.cur = height
-				end
 			else
-				state.alpha, state.cur = target, height
+				state.alpha = target
 			end
 
 			updateRows(dt)
@@ -368,9 +366,11 @@ return function(ctx)
 				baseY = rowButton.Position.Y.Offset,
 				hover = 0,
 				hovered = false,
-				appear = (animate and not state.started) and 0 or 1,
+				appear = (animate and not (UI.shared and UI.shared().reduceMotion) and not state.started and rowStagger > 0)
+					and 0 or 1,
 				age = 0,
-				delay = math.min((index or (#rows + 1)) * rowStagger, maxStagger),
+				delay = (UI.shared and UI.shared().reduceMotion) and 0
+					or math.min((index or (#rows + 1)) * rowStagger, maxStagger),
 			}
 
 			table.insert(rows, row)
@@ -525,7 +525,6 @@ return function(ctx)
 			local config = {
 				animate = animate,
 				fadeSpeed = options.menuFadeSpeed,
-				sizeSpeed = options.menuSizeSpeed,
 				slideDistance = options.menuSlide,
 				rowSlide = options.rowSlide,
 				rowStagger = options.rowStagger,

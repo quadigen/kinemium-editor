@@ -1073,16 +1073,16 @@ local function advanceLayoutBuild(deadline)
 						local revealIndex = visibleIndex[pendingReveal]
 						if revealIndex ~= nil then
 							local rowHeight = UI.metrics.treeRow
-						local rowTop = (revealIndex - 1) * rowHeight
-						local rowBottom = rowTop + rowHeight
-						if rowTop < canvasY then
-							canvasY = rowTop
-						elseif rowBottom > canvasY + list.AbsoluteSize.Y then
-							canvasY = rowBottom - list.AbsoluteSize.Y
+							local rowTop = (revealIndex - 1) * rowHeight
+							local rowBottom = rowTop + rowHeight
+							if rowTop < canvasY then
+								canvasY = rowTop
+							elseif rowBottom > canvasY + list.AbsoluteSize.Y then
+								canvasY = rowBottom - list.AbsoluteSize.Y
+							end
 						end
+						pendingReveal = nil
 					end
-					pendingReveal = nil
-				end
 					list.CanvasPosition = Vector2.new(0, math.max(0, canvasY))
 					updateViewport(true)
 				end
@@ -1856,7 +1856,7 @@ local function animateDrop(reparent)
 		apply()
 		return
 	end
-	local tween = TweenService:Create(layer, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+	local tween = TweenService:Create(layer, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 		BackgroundTransparency = 1,
 	})
 	tween.Completed:Once(function()

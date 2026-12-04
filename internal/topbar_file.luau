@@ -92,10 +92,16 @@ local menu = {
 		{
 			name = "Save to File",
 			callback = function()
-				local file = dialog:PickFile()
-				if file then
-					local success = export_service:ExportToFile(file)
-					if success then
+				local file
+				local success = false
+				if IsWeb then
+					file = "KinemiumProject.kine"
+					success = export_service:ExportToDownload(file)
+				else
+					file = dialog:PickFile()
+					if file then success = export_service:ExportToFile(file) end
+				end
+				if success then
 						UI.toast("import", {
 							type = "success",
 							title = "Exported successfully!",
@@ -107,7 +113,6 @@ local menu = {
 							duration = 5,
 						})
 					end
-				end
 			end,
 		},
 		{

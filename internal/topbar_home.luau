@@ -244,7 +244,15 @@ return {
 			width = 80,
 			icon = "Terrain.svg",
 			callback = function()
-				animator.Toggle()
+				if IsWeb then
+					UI.toast("Animator", {
+						type = "info",
+						title = "Animator is desktop-only",
+						message = "The animation editor is not available in the browser build yet.",
+					})
+				else
+					animator.Toggle()
+				end
 			end,
 		},
 		{

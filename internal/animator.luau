@@ -2,6 +2,12 @@ if IsServer or IsClient or IsPlaytest then
 	return nil
 end
 
+if IsWeb then
+	return {
+		Toggle = function() end,
+	}
+end
+
 local UI = require("@internal/editor_ui")
 local viewport = require("@internal/viewport")
 local createBoneTool = require("@internal/animator_viewport")

@@ -1,3 +1,7 @@
+if IsWeb then
+	return nil
+end
+
 local UI = require("@internal/editor_ui")
 local viewport = require("@internal/viewport")
 local UIS = game:GetService("UserInputService")

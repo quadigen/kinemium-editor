@@ -1015,7 +1015,7 @@ return function(content, windowControls)
 			goal.Size = UDim2.fromOffset(110, UI.metrics.treeRow - 4)
 		end
 
-		local played = tween(layer, goal, 0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		local played = tween(layer, goal, 0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
 		if played == nil then
 			destroyLayer()

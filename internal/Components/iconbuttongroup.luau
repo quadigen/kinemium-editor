@@ -6,6 +6,14 @@ return function(ctx)
 	local UI = ctx.UI
 
 	local function tween(instance, props, duration, style, direction)
+		local reduceMotion = UI.shared and UI.shared().reduceMotion == true
+		if reduceMotion or (duration or 0.15) <= 0 then
+			for property, value in pairs(props) do
+				instance[property] = value
+			end
+			return nil
+		end
+
 		local info =
 			TweenInfo.new(duration or 0.15, style or Enum.EasingStyle.Quad, direction or Enum.EasingDirection.Out)
 		local t = TweenService:Create(instance, info, props)
@@ -36,8 +44,9 @@ return function(ctx)
 		local gap = (gapToken and tokens.space[gapToken]) or options.gap or 4
 		local pad = (paddingToken and tokens.space[paddingToken]) or options.padding or 1
 		local iconSize = options.iconSize or 14
-		local animate = options.animate ~= false
-		local animateIn = animate and options.animateIn ~= false
+		local reduceMotion = UI.shared and UI.shared().reduceMotion == true
+		local animate = options.animate ~= false and not reduceMotion
+		local animateIn = animate and options.animateIn == true
 
 		local groupColor = options.color or tokens.color.surfaceAlt
 		local activeColor = options.activeColor or palette.accent or Color3.fromRGB(0, 120, 215)
@@ -199,6 +208,11 @@ return function(ctx)
 			if not record.icon then
 				return
 			end
+			if not animate or (UI.shared and UI.shared().reduceMotion) then
+				record.fading = false
+				record.icon.ImageTransparency = iconRestTransparency(record)
+				return
+			end
 			record.fading = true
 			record.icon.ImageTransparency = 1
 			task.delay(delay or 0, function()
@@ -219,8 +233,10 @@ return function(ctx)
 			end
 			record.fading = true
 			local t = tween(record.icon, { ImageTransparency = 1 }, 0.15)
-			if onDone then
+			if t and onDone then
 				t.Completed:Once(onDone)
+			elseif onDone then
+				onDone()
 			end
 		end
 
@@ -511,10 +527,15 @@ return function(ctx)
 				return
 			end
 			local out = tween(record.icon, { ImageTransparency = 1 }, 0.08)
-			out.Completed:Once(function()
+			if out then
+				out.Completed:Once(function()
+					record.icon.Image = image
+					tween(record.icon, { ImageTransparency = iconRestTransparency(record) }, 0.12)
+				end)
+			else
 				record.icon.Image = image
-				tween(record.icon, { ImageTransparency = iconRestTransparency(record) }, 0.12)
-			end)
+				record.icon.ImageTransparency = iconRestTransparency(record)
+			end
 		end
 
 		function controller:SetBadge(name, text)
@@ -528,9 +549,13 @@ return function(ctx)
 					local badge = record.badge
 					record.badge = nil
 					local t = tween(badge, { Size = UDim2.fromOffset(0, 0) }, 0.15)
-					t.Completed:Once(function()
+					if t then
+						t.Completed:Once(function()
+							badge:Destroy()
+						end)
+					else
 						badge:Destroy()
-					end)
+					end
 				end
 				return
 			end
@@ -576,7 +601,7 @@ return function(ctx)
 		-- Attention flash: briefly lights the button with the accent color, then settles
 		function controller:Pulse(name)
 			local record = get(name)
-			if not record or not animate then
+			if not record or not animate or (UI.shared and UI.shared().reduceMotion) then
 				return
 			end
 			record.button.BackgroundColor3 = activeColor
@@ -596,7 +621,7 @@ return function(ctx)
 		end
 
 		function controller:Hide()
-			if not animate then
+			if not animate or (UI.shared and UI.shared().reduceMotion) then
 				group.Visible = false
 				return
 			end

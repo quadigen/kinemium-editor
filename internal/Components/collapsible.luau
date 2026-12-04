@@ -8,6 +8,10 @@ return function(ctx)
 		return current + (target - current) * (1 - math.exp(-speed * dt))
 	end
 
+	local function reduceMotion()
+		return UI.shared and UI.shared().reduceMotion == true
+	end
+
 	function UI.collapsible(parent, title, position, size, options)
 		options = options or {}
 
@@ -15,7 +19,7 @@ return function(ctx)
 		local colors = tokens.color
 
 		local headerH = options.headerHeight or 30
-		local animSpeed = options.animSpeed or 14
+		local animSpeed = options.animSpeed or 22
 		local chevronImage = options.chevron or DEFAULT_CHEVRON
 		local bgColor = options.color or colors.panelRaised
 		local headerColor = options.headerColor or bgColor
@@ -152,6 +156,13 @@ return function(ctx)
 			connection = RunService.Heartbeat:Connect(function(dt)
 				local target = targetHeight()
 
+				if reduceMotion() then
+					current = target
+					apply()
+					stopAnimating()
+					return
+				end
+
 				current = smooth(current, target, animSpeed, dt)
 
 				if math.abs(current - target) < 0.5 then
@@ -175,7 +186,7 @@ return function(ctx)
 
 			expanded = value
 
-			if instant then
+			if instant or reduceMotion() then
 				stopAnimating()
 				current = targetHeight()
 				apply()
@@ -219,7 +230,13 @@ return function(ctx)
 			body.Size = UDim2.new(1, 0, 0, height)
 
 			if expanded then
-				startAnimating()
+				if reduceMotion() then
+					stopAnimating()
+					current = targetHeight()
+					apply()
+				else
+					startAnimating()
+				end
 			end
 		end
 
