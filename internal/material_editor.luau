@@ -85,7 +85,7 @@ panel.ClipsDescendants = true
 local overlay = UI.widgetOverlay()
 panel.Parent = overlay
 
-UI.backdrop(panel, 15, Color3.new(0, 0, 0))
+
 
 local boundsFrame = Instance.new("Frame")
 boundsFrame.Name = "MaterialMakerBounds"

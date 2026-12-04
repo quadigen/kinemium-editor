@@ -447,8 +447,7 @@ local toolbar, toolControls =
 
 toolbar.BackgroundTransparency = 0.5
 
-local toolbarBackdrop = Instance.new("UIBackdrop")
-toolbarBackdrop.Parent = toolbar
+local toolbarBackdrop = UI.widgetBackdrop(toolbar)
 
 local styleBar, styleControls
 local materialMenu
@@ -512,8 +511,7 @@ if renderer.Dimension == "3D" then
 
 	styleBar.BackgroundTransparency = 0.5
 
-	local styleBackdrop = Instance.new("UIBackdrop")
-	styleBackdrop.Parent = styleBar
+	local styleBackdrop = UI.widgetBackdrop(styleBar)
 
 	local materialNames = Enum.Material:GetEnumItems()
 	local columns, cellWidth, cellHeight, cellGap = 3, 66, 78, 4
@@ -522,12 +520,8 @@ if renderer.Dimension == "3D" then
 		radius = tokens.radius.md,
 	})
 	materialMenu.Name = "MaterialMenu"
-	materialMenu.BackgroundTransparency = 0.5
 	materialMenu.Visible = false
 	materialMenu.ZIndex = 20
-
-	local materialBackdrop = Instance.new("UIBackdrop")
-	materialBackdrop.Parent = materialMenu
 
 	local list = Instance.new("ScrollingFrame")
 	list.Name = "MaterialList"

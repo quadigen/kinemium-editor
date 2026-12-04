@@ -131,6 +131,12 @@ local function buildCategories()
 						},
 						{
 							kind = "switch",
+							key = "widgetBackdrops",
+							title = "Widget Backdrops",
+							description = "Give editor windows, cards, menus and popups a sampled 3D glass backdrop.",
+						},
+						{
+							kind = "switch",
 							key = "monochrome",
 							title = "Monochrome Mode",
 							description = "Use a monochromatic interface appearance.",

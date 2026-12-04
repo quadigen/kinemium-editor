@@ -236,7 +236,7 @@ return function(readEntries, iconFor, openFile)
 		popup.InputSink = true
 		UI.create("UISizeConstraint", { MaxSize = Vector2.new(640, height) }, popup)
 		UI.stroke(popup, colors.borderStrong, 1, 0)
-		UI.backdrop(popup, 15, Color3.new(0, 0, 0))
+		UI.backdrop(popup)
 
 		field = UI.input(
 			popup,

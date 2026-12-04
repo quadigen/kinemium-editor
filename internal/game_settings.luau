@@ -60,16 +60,30 @@ local function marketplaceDetails(plugin)
 			or (type(package.Assets) == "table" and package.Assets or {})
 		local details = {
 			Name = firstValue(package.name, package.Name, manifest.name, manifest.Name),
-			Description = firstValue(package.description, package.Description, manifest.description, manifest.Description),
+			Description = firstValue(
+				package.description,
+				package.Description,
+				manifest.description,
+				manifest.Description
+			),
 			Author = firstValue(package.author, package.Author, package.publisher, package.Publisher, namespace),
 			Icon = firstValue(
-				assets.iconUrl, assets.IconUrl, assets.icon_url,
-				package.iconUrl, package.icon_url, package.icon,
-				manifest.icon, manifest.Icon
+				assets.iconUrl,
+				assets.IconUrl,
+				assets.icon_url,
+				package.iconUrl,
+				package.icon_url,
+				package.icon,
+				manifest.icon,
+				manifest.Icon
 			),
 			Thumbnail = firstValue(
-				assets.thumbnailUrl, assets.ThumbnailUrl, assets.thumbnail_url,
-				package.thumbnailUrl, package.thumbnail_url, package.thumbnail
+				assets.thumbnailUrl,
+				assets.ThumbnailUrl,
+				assets.thumbnail_url,
+				package.thumbnailUrl,
+				package.thumbnail_url,
+				package.thumbnail
 			),
 		}
 		marketplaceCache[key] = details
@@ -186,12 +200,8 @@ local function showApproval(plugin, projectName, onApproved)
 			},
 		},
 		build = function(parent)
-			local warning = UI.image(
-				parent,
-				"builtin://global-icons/Warning.svg",
-				UDim2.fromOffset(4, 5),
-				UDim2.fromOffset(18, 18)
-			)
+			local warning =
+				UI.image(parent, "builtin://global-icons/Warning.svg", UDim2.fromOffset(4, 5), UDim2.fromOffset(18, 18))
 			warning.ImageColor3 = colors.warning
 			local detail = string.format(
 				"Publisher: %s\nVersion: %s\nExecution: %s\nCapabilities: %s\n\n%s",
@@ -218,16 +228,21 @@ end
 
 local function setProjectEnabled(plugin, enabled, projectName, refresh)
 	local function apply()
-		local ok, changed, message = pcall(function()
-			return Loader:SetProjectPluginEnabled(plugin.Id, enabled)
+		task.spawn(function()
+			local ok, changed, message = pcall(function()
+				return Loader:SetProjectPluginEnabled(plugin.Id, enabled)
+			end)
+			if not ok or changed ~= true then
+				notify("error", "Could not update project extensions", tostring(ok and message or changed))
+			else
+				notify(
+					"success",
+					enabled and "Extension added to project" or "Extension removed from project",
+					tostring(plugin.Name or plugin.Id)
+				)
+			end
+			refresh()
 		end)
-		if not ok or changed ~= true then
-			notify("error", "Could not update project extensions", tostring(ok and message or changed))
-		else
-			notify("success", enabled and "Extension added to project" or "Extension removed from project",
-				tostring(plugin.Name or plugin.Id))
-		end
-		refresh()
 	end
 
 	if enabled then
@@ -247,18 +262,20 @@ end
 local function makeExtensionCard(parent, plugin, index, projectName, refresh, y)
 	local warning = tostring(plugin.Warning or "")
 	local height = 128
-	local card = UI.card(
-		parent,
-		UDim2.fromOffset(1, y),
-		UDim2.new(1, -10, 0, height),
-		{
-			color = index % 2 == 0 and colors.surface or colors.panel,
-			radius = tokens.radius.md,
-			border = true,
-			borderColor = colors.border,
-			borderTransparency = 0.65,
-		}
-	)
+	local card = UI.card(parent, UDim2.fromOffset(1, y), UDim2.new(1, -10, 0, height), {
+		color = index % 2 == 0 and colors.surface or colors.panel,
+		radius = tokens.radius.md,
+		border = true,
+		borderColor = colors.border,
+		borderTransparency = 0.65,
+	})
+
+	local shadow = Instance.new("UIShadow")
+	shadow.Name = "Shadow"
+	shadow.Transparency = 0.8
+	shadow.BlurRadius = UDim.new(0, 0.8)
+	shadow.Parent = card
+
 	card.ClipsDescendants = true
 
 	local marketplaceInfo = plugin.MarketplaceDetails
@@ -283,29 +300,21 @@ local function makeExtensionCard(parent, plugin, index, projectName, refresh, y)
 	title.TextTruncate = Enum.TextTruncate.AtEnd
 
 	local publisher = tostring(
-		marketplaceInfo and marketplaceInfo.Author
-			or (plugin.Author ~= "" and plugin.Author or "Unknown publisher")
+		marketplaceInfo and marketplaceInfo.Author or (plugin.Author ~= "" and plugin.Author or "Unknown publisher")
 	)
 	local marketplace = tostring(plugin.MarketplacePackage or "")
 	if marketplace ~= "" then
 		publisher ..= "  ·  Marketplace"
 	end
-	text(
-		card,
-		publisher,
-		UDim2.fromOffset(60, 33),
-		UDim2.new(1, -160, 0, 16),
-		tokens.type.caption,
-		colors.muted
-	)
+	text(card, publisher, UDim2.fromOffset(60, 33), UDim2.new(1, -160, 0, 16), tokens.type.caption, colors.muted)
 
-	local description = tostring(
-		marketplaceInfo and marketplaceInfo.Description
-			or plugin.Description
-			or "No description provided."
-	)
-	local details = description .. "\nExecution: " .. tostring(plugin.Execution or "worker")
-		.. "  ·  " .. capabilities(plugin)
+	local description =
+		tostring(marketplaceInfo and marketplaceInfo.Description or plugin.Description or "No description provided.")
+	local details = description
+		.. "\nExecution: "
+		.. tostring(plugin.Execution or "worker")
+		.. "  ·  "
+		.. capabilities(plugin)
 	local detail = text(
 		card,
 		details,
@@ -317,35 +326,22 @@ local function makeExtensionCard(parent, plugin, index, projectName, refresh, y)
 	detail.TextYAlignment = Enum.TextYAlignment.Top
 
 	if warning ~= "" then
-		text(
-			card,
-			warning,
-			UDim2.fromOffset(12, 101),
-			UDim2.new(1, -24, 0, 20),
-			tokens.type.caption,
-			colors.error
-		)
+		text(card, warning, UDim2.fromOffset(12, 101), UDim2.new(1, -24, 0, 20), tokens.type.caption, colors.error)
 	end
 
-	local toggle = UI.switch(
-		card,
-		UDim2.new(1, -60, 0, 17),
-		plugin.ProjectEnabled == true,
-		function(enabled)
-			if warning ~= "" then
-				refresh()
-				return
-			end
-			setProjectEnabled(plugin, enabled, projectName, refresh)
-		end,
-		{
-			width = 38,
-			height = 20,
-			accessibleLabel = "Load " .. tostring(plugin.Name or plugin.Id) .. " in this project",
-			enabledColor = colors.accent,
-			disabledColor = colors.input,
-		}
-	)
+	local toggle = UI.switch(card, UDim2.new(1, -60, 0, 17), plugin.ProjectEnabled == true, function(enabled)
+		if warning ~= "" then
+			refresh()
+			return
+		end
+		setProjectEnabled(plugin, enabled, projectName, refresh)
+	end, {
+		width = 38,
+		height = 20,
+		accessibleLabel = "Load " .. tostring(plugin.Name or plugin.Id) .. " in this project",
+		enabledColor = colors.accent,
+		disabledColor = colors.input,
+	})
 	if warning ~= "" then
 		pcall(function()
 			toggle.Active = false
@@ -398,7 +394,14 @@ local function renderGeneral(parent, project)
 		return Project:GetGameSettings()
 	end)
 	if not ok or type(settings) ~= "table" then
-		text(parent, "Could not load game settings: " .. tostring(settings), UDim2.fromOffset(8, 8), UDim2.new(1, -16, 0, 48), tokens.type.small, colors.error)
+		text(
+			parent,
+			"Could not load game settings: " .. tostring(settings),
+			UDim2.fromOffset(8, 8),
+			UDim2.new(1, -16, 0, 48),
+			tokens.type.small,
+			colors.error
+		)
 		return
 	end
 
@@ -412,184 +415,353 @@ local function renderGeneral(parent, project)
 		colors.muted
 	)
 
-	text(parent, "Game Identity", UDim2.fromOffset(8, 94), UDim2.new(1, -16, 0, 22), tokens.type.heading or tokens.type.body, colors.text)
-	local identityCard = UI.card(parent, UDim2.fromOffset(8, 122), UDim2.new(1, -16, 0, 252), {
-		color = colors.surface,
-		radius = tokens.radius.md,
-		border = true,
-		borderColor = colors.border,
-		borderTransparency = 0.7,
-	})
-
 	local draft = {
 		Name = tostring(settings.Name or project.Name or "Untitled Game"),
 		Description = tostring(settings.Description or ""),
 		Version = tostring(settings.Version or "1.0.0"),
 		Icon = tostring(settings.Icon or ""),
+		Creator = tostring(settings.Creator or ""),
+		Genre = tostring(settings.Genre or "All"),
+		Website = tostring(settings.Website or ""),
+		Tags = tostring(settings.Tags or ""),
 	}
-	local y = 12
 	local rowSize = UDim2.new(1, -16, 0, 32)
 	local rowOptions = { labelWidth = 142, transparent = true }
-
-	local _, nameInput = UI.property(
-		identityCard,
-		"Game Name",
-		UDim2.fromOffset(8, y),
-		rowSize,
-		draft.Name,
-		function(value) draft.Name = value end,
-		rowOptions
-	)
-	y += 38
-
-	local _, descriptionInput = UI.property(
-		identityCard,
-		"Description",
-		UDim2.fromOffset(8, y),
-		rowSize,
-		draft.Description,
-		function(value) draft.Description = value end,
-		rowOptions
-	)
-	y += 38
-
-	local _, versionInput = UI.property(
-		identityCard,
-		"Version",
-		UDim2.fromOffset(8, y),
-		rowSize,
-		draft.Version,
-		function(value) draft.Version = value end,
-		rowOptions
-	)
-	pcall(UI.tooltip, versionInput.label, "Use major.minor.patch, for example 1.2.0.", { placement = "above" })
-	y += 38
-
-	local _, iconInput = UI.property(
-		identityCard,
-		"Windows Icon",
-		UDim2.fromOffset(8, y),
-		UDim2.new(1, -166, 0, 32),
-		draft.Icon,
-		function(value) draft.Icon = value end,
-		rowOptions
-	)
 	local iconPathLabel
-	UI.button(
-		identityCard,
-		"Browse",
-		UDim2.new(1, -158, 0, y + 2),
-		UDim2.fromOffset(82, 28),
-		function()
-			task.spawn(function()
-				local picked, selectedPath = pcall(function()
-					return DialogService:PickFile()
-				end)
-				if not picked then
-					notify("error", "Icon selection failed", tostring(selectedPath))
-					return
-				end
-				if type(selectedPath) ~= "string" or selectedPath == "" then
-					return
-				end
-				if not string.match(string.lower(selectedPath), "%.ico$") then
-					notify("warning", "Unsupported icon", "Choose a Windows .ico file.")
-					return
-				end
-				if not UI.isAlive(iconInput.frame) then return end
-				local activeOk, active = pcall(function()
-					return Project:GetActiveProject()
-				end)
-				if not activeOk or not active or active.Path ~= project.Path then
-					notify("warning", "Project changed", "Reopen Game Settings for the active project and try again.")
-					return
-				end
-				local assetsDirectory = project.Path .. "/assets"
-				local folderOk, assetsExist = pcall(function()
-					return Filesystem:IsDirectory(assetsDirectory)
-				end)
-				if not folderOk then
-					notify("error", "Icon import failed", tostring(assetsExist))
-					return
-				end
-				if not assetsExist then
-					local createdOk, created = pcall(function()
-						return Filesystem:CreateFolder(project.Path, "assets")
+	local identityCard
+
+	UI.collapsible(parent, "Game Identity", UDim2.fromOffset(8, 94), UDim2.new(1, -16, 0, 34), {
+		headerHeight = 34,
+		bodyHeight = 424,
+		expanded = true,
+		color = colors.surface,
+		headerColor = colors.surface,
+		radius = tokens.radius.md,
+		border = true,
+		summary = "Project metadata",
+		onHeightChanged = function(height)
+			parent.CanvasSize = UDim2.fromOffset(0, 94 + height + 16)
+		end,
+		build = function(body)
+			identityCard = UI.card(body, UDim2.fromOffset(8, 8), UDim2.new(1, -16, 0, 408), {
+				color = colors.panel,
+				radius = tokens.radius.md,
+				border = false,
+			})
+			local y = 12
+
+			local _, nameInput = UI.property(
+				identityCard,
+				"Game Name",
+				UDim2.fromOffset(8, y),
+				rowSize,
+				draft.Name,
+				function(value)
+					draft.Name = value
+				end,
+				rowOptions
+			)
+			y += 38
+
+			local _, descriptionInput = UI.property(
+				identityCard,
+				"Description",
+				UDim2.fromOffset(8, y),
+				rowSize,
+				draft.Description,
+				function(value)
+					draft.Description = value
+				end,
+				rowOptions
+			)
+			y += 38
+
+			local _, versionInput = UI.property(
+				identityCard,
+				"Version",
+				UDim2.fromOffset(8, y),
+				rowSize,
+				draft.Version,
+				function(value)
+					draft.Version = value
+				end,
+				rowOptions
+			)
+			pcall(UI.tooltip, versionInput.label, "Use major.minor.patch, for example 1.2.0.", { placement = "above" })
+			y += 38
+
+			local _, creatorInput = UI.property(
+				identityCard,
+				"Creator",
+				UDim2.fromOffset(8, y),
+				rowSize,
+				draft.Creator,
+				function(value)
+					draft.Creator = value
+				end,
+				rowOptions
+			)
+			pcall(
+				UI.tooltip,
+				creatorInput.label,
+				"The creator or studio name shown in this game's metadata.",
+				{ placement = "above" }
+			)
+			y += 38
+
+			local genreItems = {
+				{ value = "All", label = "All" },
+				{ value = "TownAndCity", label = "Town and City" },
+				{ value = "Fantasy", label = "Fantasy" },
+				{ value = "SciFi", label = "Sci-Fi" },
+				{ value = "Ninja", label = "Ninja" },
+				{ value = "Scary", label = "Scary" },
+				{ value = "Pirate", label = "Pirate" },
+				{ value = "Adventure", label = "Adventure" },
+				{ value = "Sports", label = "Sports" },
+				{ value = "Funny", label = "Funny" },
+				{ value = "WildWest", label = "Wild West" },
+				{ value = "War", label = "War" },
+				{ value = "SkatePark", label = "Skate Park" },
+				{ value = "Tutorial", label = "Tutorial" },
+			}
+			local _, genreInput = UI.property(
+				identityCard,
+				"Genre",
+				UDim2.fromOffset(8, y),
+				rowSize,
+				draft.Genre,
+				function(value)
+					draft.Genre = value
+				end,
+				{
+					labelWidth = rowOptions.labelWidth,
+					transparent = true,
+					custom = function(holder, propertyController)
+						local innerHeight = UI.metrics.propertyRow - 2
+						local dropdownButton, _dropdownLabel, dropdownController
+						local dropdownOptions = {
+							items = genreItems,
+							menuWidth = 210,
+							showSearch = false,
+							format = function(value)
+								for _, item in ipairs(genreItems) do
+									if item.value == value then
+										return item.label
+									end
+								end
+								return tostring(value or "All")
+							end,
+							menuPosition = function()
+								local position, size = dropdownButton.AbsolutePosition, dropdownButton.AbsoluteSize
+								return UDim2.fromOffset(position.X, position.Y + size.Y + 2)
+							end,
+							onChanged = function(value)
+								propertyController:Fire(value)
+							end,
+						}
+						dropdownButton, _dropdownLabel, dropdownController = UI.dropdown(
+							holder,
+							draft.Genre,
+							UDim2.new(0, 0, 0.5, -math.floor(innerHeight / 2)),
+							UDim2.new(1, 0, 0, innerHeight),
+							"builtin://global-icons/chevron-down.svg",
+							dropdownOptions
+						)
+						return {
+							GetValue = function()
+								return dropdownController:GetValue()
+							end,
+							SetValue = function(_, value, silent)
+								dropdownController:SetValue(value, silent)
+							end,
+							Destroy = function()
+								dropdownController:Destroy()
+							end,
+						}
+					end,
+				}
+			)
+			pcall(
+				UI.tooltip,
+				genreInput.label,
+				"A descriptive genre label for the game. It does not change runtime behavior.",
+				{ placement = "above" }
+			)
+			y += 38
+
+			local _, websiteInput = UI.property(
+				identityCard,
+				"Website",
+				UDim2.fromOffset(8, y),
+				rowSize,
+				draft.Website,
+				function(value)
+					draft.Website = value
+				end,
+				{ labelWidth = rowOptions.labelWidth, transparent = true, placeholder = "https://example.com" }
+			)
+			pcall(
+				UI.tooltip,
+				websiteInput.label,
+				"Optional HTTPS link associated with the game.",
+				{ placement = "above" }
+			)
+			y += 38
+
+			local _, tagsInput = UI.property(
+				identityCard,
+				"Tags",
+				UDim2.fromOffset(8, y),
+				rowSize,
+				draft.Tags,
+				function(value)
+					draft.Tags = value
+				end,
+				{
+					labelWidth = rowOptions.labelWidth,
+					transparent = true,
+					placeholder = "platformer, puzzle, multiplayer",
+				}
+			)
+			pcall(
+				UI.tooltip,
+				tagsInput.label,
+				"Comma-separated discovery keywords, up to 512 characters.",
+				{ placement = "above" }
+			)
+			y += 38
+
+			local _, iconInput = UI.property(
+				identityCard,
+				"Windows Icon",
+				UDim2.fromOffset(8, y),
+				UDim2.new(1, -166, 0, 32),
+				draft.Icon,
+				function(value)
+					draft.Icon = value
+				end,
+				rowOptions
+			)
+			UI.button(identityCard, "Browse", UDim2.new(1, -158, 0, y + 2), UDim2.fromOffset(82, 28), function()
+				task.spawn(function()
+					local picked, selectedPath = pcall(function()
+						return DialogService:PickFile()
 					end)
-					if not createdOk or created == "" then
-						notify("error", "Icon import failed", "Could not create the project's assets folder.")
+					if not picked then
+						notify("error", "Icon selection failed", tostring(selectedPath))
 						return
 					end
-				end
-				local copied, copiedPath = pcall(function()
-					return Filesystem:CopyPath(selectedPath, assetsDirectory)
+					if type(selectedPath) ~= "string" or selectedPath == "" then
+						return
+					end
+					if not string.match(string.lower(selectedPath), "%.ico$") then
+						notify("warning", "Unsupported icon", "Choose a Windows .ico file.")
+						return
+					end
+					if not UI.isAlive(iconInput.frame) then
+						return
+					end
+					local activeOk, active = pcall(function()
+						return Project:GetActiveProject()
+					end)
+					if not activeOk or not active or active.Path ~= project.Path then
+						notify(
+							"warning",
+							"Project changed",
+							"Reopen Game Settings for the active project and try again."
+						)
+						return
+					end
+					local assetsDirectory = project.Path .. "/assets"
+					local folderOk, assetsExist = pcall(function()
+						return Filesystem:IsDirectory(assetsDirectory)
+					end)
+					if not folderOk then
+						notify("error", "Icon import failed", tostring(assetsExist))
+						return
+					end
+					if not assetsExist then
+						local createdOk, created = pcall(function()
+							return Filesystem:CreateFolder(project.Path, "assets")
+						end)
+						if not createdOk or created == "" then
+							notify("error", "Icon import failed", "Could not create the project's assets folder.")
+							return
+						end
+					end
+					local copied, copiedPath = pcall(function()
+						return Filesystem:CopyPath(selectedPath, assetsDirectory)
+					end)
+					if not copied or type(copiedPath) ~= "string" or copiedPath == "" then
+						notify("error", "Icon import failed", tostring(copiedPath))
+						return
+					end
+					local filename = string.match(copiedPath, "[^/\\]+$")
+					if not filename then
+						notify("error", "Icon import failed", "Could not resolve the copied icon filename.")
+						return
+					end
+					draft.Icon = "assets/" .. filename
+					iconInput:SetValue(draft.Icon, true)
+					if iconPathLabel then
+						iconPathLabel.Text = "Icon path: " .. draft.Icon
+					end
+					notify("success", "Game icon imported", "The icon is now stored inside this project.")
 				end)
-				if not copied or type(copiedPath) ~= "string" or copiedPath == "" then
-					notify("error", "Icon import failed", tostring(copiedPath))
+			end, { textSize = tokens.type.small, color = colors.input })
+			UI.button(identityCard, "Clear", UDim2.new(1, -68, 0, y + 2), UDim2.fromOffset(60, 28), function()
+				draft.Icon = ""
+				iconInput:SetValue("", true)
+				if iconPathLabel then
+					iconPathLabel.Text = "Icon path: No custom icon selected"
+				end
+			end, { textSize = tokens.type.small, color = colors.input })
+			pcall(
+				UI.tooltip,
+				iconInput.label,
+				"A .ico file copied into the project's assets folder. Used for Windows executable exports.",
+				{ placement = "above" }
+			)
+			y += 44
+
+			iconPathLabel = text(
+				identityCard,
+				"Icon path: " .. (draft.Icon ~= "" and draft.Icon or "No custom icon selected"),
+				UDim2.fromOffset(8, y),
+				UDim2.new(1, -16, 0, 20),
+				tokens.type.caption,
+				colors.muted
+			)
+			y += 28
+
+			UI.button(identityCard, "Save Game Settings", UDim2.fromOffset(8, y), UDim2.fromOffset(164, 30), function()
+				local name = tostring(nameInput:GetValue() or "")
+				local description = tostring(descriptionInput:GetValue() or "")
+				local version = tostring(versionInput:GetValue() or "")
+				local creator = tostring(creatorInput:GetValue() or "")
+				local genre = tostring(genreInput:GetValue() or "All")
+				local website = tostring(websiteInput:GetValue() or "")
+				local tags = tostring(tagsInput:GetValue() or "")
+				local icon = tostring(iconInput:GetValue() or "")
+				local saved, result = pcall(function()
+					return Project:SetGameSettings(name, description, version, icon, creator, genre, website, tags)
+				end)
+				if not saved or result ~= true then
+					notify(
+						"error",
+						"Could not save game settings",
+						"Check the name, version, description, creator, genre, website, tags and icon path."
+					)
 					return
 				end
-				local filename = string.match(copiedPath, "[^/\\]+$")
-				if not filename then
-					notify("error", "Icon import failed", "Could not resolve the copied icon filename.")
-					return
-				end
-				draft.Icon = "assets/" .. filename
-				iconInput:SetValue(draft.Icon, true)
-				if iconPathLabel then iconPathLabel.Text = "Icon path: " .. draft.Icon end
-				notify("success", "Game icon imported", "The icon is now stored inside this project.")
-			end)
+				draft.Name, draft.Description, draft.Version, draft.Icon = name, description, version, icon
+				draft.Creator, draft.Genre, draft.Website, draft.Tags = creator, genre, website, tags
+				iconPathLabel.Text = "Icon path: " .. (icon ~= "" and icon or "No custom icon selected")
+				notify("success", "Game settings saved", "These details are stored in this project.")
+			end, { textSize = tokens.type.small, color = colors.accent })
 		end,
-		{ textSize = tokens.type.small, color = colors.input }
-	)
-	UI.button(
-		identityCard,
-		"Clear",
-		UDim2.new(1, -68, 0, y + 2),
-		UDim2.fromOffset(60, 28),
-		function()
-			draft.Icon = ""
-			iconInput:SetValue("", true)
-			if iconPathLabel then iconPathLabel.Text = "Icon path: No custom icon selected" end
-		end,
-		{ textSize = tokens.type.small, color = colors.input }
-	)
-	pcall(UI.tooltip, iconInput.label, "A .ico file copied into the project's assets folder. Used for Windows executable exports.", { placement = "above" })
-	y += 44
-
-	iconPathLabel = text(
-		identityCard,
-		"Icon path: " .. (draft.Icon ~= "" and draft.Icon or "No custom icon selected"),
-		UDim2.fromOffset(8, y),
-		UDim2.new(1, -16, 0, 20),
-		tokens.type.caption,
-		colors.muted
-	)
-	y += 28
-
-	UI.button(
-		identityCard,
-		"Save Game Settings",
-		UDim2.fromOffset(8, y),
-		UDim2.fromOffset(164, 30),
-		function()
-			local name = tostring(nameInput:GetValue() or "")
-			local description = tostring(descriptionInput:GetValue() or "")
-			local version = tostring(versionInput:GetValue() or "")
-			local icon = tostring(iconInput:GetValue() or "")
-			local saved, result = pcall(function()
-				return Project:SetGameSettings(name, description, version, icon)
-			end)
-			if not saved or result ~= true then
-				notify("error", "Could not save game settings", tostring(saved and "Check the name, version, description and icon path." or result))
-				return
-			end
-			draft.Name, draft.Description, draft.Version, draft.Icon = name, description, version, icon
-			iconPathLabel.Text = "Icon path: " .. (icon ~= "" and icon or "No custom icon selected")
-			notify("success", "Game settings saved", "These details are stored in this project.")
-		end,
-		{ textSize = tokens.type.small, color = colors.accent }
-	)
-	parent.CanvasSize = UDim2.fromOffset(0, 390)
+	})
 end
 
 function GameSettings.openWindow()
@@ -613,7 +785,15 @@ function GameSettings.openWindow()
 	panel.Visible = true
 	activeWindow = panel
 
-	local project, extensions, inventoryError = loadInventory()
+	local projectOk, project = pcall(function()
+		return Project:GetActiveProject()
+	end)
+	if not projectOk then
+		project = nil
+	end
+	local extensions = {}
+	local inventoryError
+	local inventoryGeneration = 0
 	local origin = UDim2.new()
 	local sidebarWidth = 190
 
@@ -667,7 +847,7 @@ function GameSettings.openWindow()
 	divider.BackgroundTransparency = 0.5
 
 	local contentPanel = UI.card(content, origin, UDim2.new(1, -(sidebarWidth + 1), 1, 0), {
-		color = colors.panelRaised,
+		color = colors.panel,
 		radius = 0,
 		border = false,
 	})
@@ -709,8 +889,7 @@ function GameSettings.openWindow()
 		local selectedVisible = false
 		local firstVisible
 		for _, item in ipairs(navigation) do
-			local matches = query == ""
-				or string.find(string.lower(item.name), query, 1, true) ~= nil
+			local matches = query == "" or string.find(string.lower(item.name), query, 1, true) ~= nil
 			item.button.Visible = matches
 			if matches then
 				firstVisible = firstVisible or item.name
@@ -726,6 +905,8 @@ function GameSettings.openWindow()
 
 	renderCurrentTab = function(tab)
 		currentTab = tab
+		inventoryGeneration += 1
+		local requestGeneration = inventoryGeneration
 		for _, item in ipairs(navigation) do
 			local selected = item.name == tab
 			item.button.BackgroundColor3 = selected and colors.surface or colors.panel
@@ -741,35 +922,55 @@ function GameSettings.openWindow()
 			if project then
 				renderGeneral(page, project)
 			else
-				text(page, "Open a project to configure its game details.", UDim2.fromOffset(8, 8), UDim2.new(1, -16, 0, 50), tokens.type.small, colors.warning)
+				text(
+					page,
+					"Open a project to configure its game details.",
+					UDim2.fromOffset(8, 8),
+					UDim2.new(1, -16, 0, 50),
+					tokens.type.small,
+					colors.warning
+				)
 				page.CanvasSize = UDim2.fromOffset(0, 64)
 			end
 		elseif tab == "Native Extensions" then
 			if not project then
-				text(page, "Open a project to manage its native extensions.", UDim2.fromOffset(8, 8), UDim2.new(1, -16, 0, 50), tokens.type.small, colors.warning)
+				text(
+					page,
+					"Open a project to manage its native extensions.",
+					UDim2.fromOffset(8, 8),
+					UDim2.new(1, -16, 0, 50),
+					tokens.type.small,
+					colors.warning
+				)
 				page.CanvasSize = UDim2.fromOffset(0, 64)
 			else
-				local refreshedProject, refreshedExtensions, refreshedError = loadInventory()
-				if refreshedProject then
-					project = refreshedProject
-				end
-				if refreshedExtensions then
-					extensions = refreshedExtensions
-				end
-				renderExtensions(page, project, extensions, refreshedError or inventoryError, function()
-					local refreshed, items, err = loadInventory()
-					if refreshed then
-						project = refreshed
-						extensions = items
-						inventoryError = err
-						renderExtensions(page, project, extensions, inventoryError, function()
-							renderCurrentTab("Native Extensions")
-						end)
-					else
-						renderExtensions(page, project, {}, err, function()
-							renderCurrentTab("Native Extensions")
-						end)
+				text(
+					page,
+					"Loading installed native extensions…",
+					UDim2.fromOffset(8, 8),
+					UDim2.new(1, -16, 0, 32),
+					tokens.type.small,
+					colors.muted
+				)
+				page.CanvasSize = UDim2.fromOffset(0, 48)
+				task.spawn(function()
+					local refreshedProject, refreshedExtensions, refreshedError = loadInventory()
+					if
+						requestGeneration ~= inventoryGeneration
+						or not UI.isAlive(activeWindow)
+						or not activeWindow.Visible
+						or currentTab ~= "Native Extensions"
+					then
+						return
 					end
+					if refreshedProject then
+						project = refreshedProject
+					end
+					extensions = refreshedExtensions or {}
+					inventoryError = refreshedError
+					renderExtensions(page, project, extensions, inventoryError, function()
+						renderCurrentTab("Native Extensions")
+					end)
 				end)
 			end
 		end
@@ -777,37 +978,23 @@ function GameSettings.openWindow()
 
 	for index, category in ipairs(categories) do
 		if index == 1 then
-			local heading = UI.label(
-				navList,
-				"GAME",
-				origin,
-				UDim2.new(1, 0, 0, 22),
-				tokens.type.caption,
-				colors.muted
-			)
+			local heading = UI.label(navList, "Game", origin, UDim2.new(1, 0, 0, 22), tokens.type.caption, colors.muted)
 			heading.LayoutOrder = 1
 			heading.TextXAlignment = Enum.TextXAlignment.Left
 		end
 
-		local button, label, record = UI.button(
-			navList,
-			category.name,
-			origin,
-			UDim2.new(1, 0, 0, 30),
-			function()
-				renderCurrentTab(category.name)
-			end,
-			{
-				color = colors.panel,
-				hoverColor = colors.hover,
-				pressedColor = colors.pressed,
-				textColor = colors.subtext,
-				textSize = tokens.type.small,
-				radius = tokens.radius.sm,
-				border = false,
-				paddingX = 32,
-			}
-		)
+		local button, label, record = UI.button(navList, category.name, origin, UDim2.new(1, 0, 0, 30), function()
+			renderCurrentTab(category.name)
+		end, {
+			color = colors.panel,
+			hoverColor = colors.hover,
+			pressedColor = colors.pressed,
+			textColor = colors.subtext,
+			textSize = tokens.type.small,
+			radius = tokens.radius.sm,
+			border = false,
+			paddingX = 32,
+		})
 		button.LayoutOrder = index + 1
 		local icon = UI.image(button, category.icon, UDim2.fromOffset(9, 8), UDim2.fromOffset(14, 14))
 		icon.ImageColor3 = colors.subtext
@@ -824,18 +1011,24 @@ function GameSettings.openWindow()
 	search.FocusLost:Connect(updateNavigation)
 
 	activeRefresh = function(force)
-		if UI.isAlive(activeWindow) then
-			local refreshedProject, refreshedExtensions, refreshedError = loadInventory()
-			if refreshedProject then
-				project = refreshedProject
+		if not UI.isAlive(activeWindow) then
+			return
+		end
+		local refreshedProjectOk, refreshedProject = pcall(function()
+			return Project:GetActiveProject()
+		end)
+		if refreshedProjectOk then
+			project = refreshedProject
+		end
+		if force then
+			renderCurrentTab(currentTab)
+		elseif currentTab == "Native Extensions" then
+			for _, extension in ipairs(extensions) do
+				marketplaceDetails(extension)
 			end
-			if refreshedExtensions then
-				extensions = refreshedExtensions
-			end
-			inventoryError = refreshedError
-			if force or currentTab == "Native Extensions" then
-				renderCurrentTab(currentTab)
-			end
+			renderExtensions(page, project, extensions, inventoryError, function()
+				renderCurrentTab("Native Extensions")
+			end)
 		end
 	end
 
@@ -843,6 +1036,7 @@ function GameSettings.openWindow()
 	renderCurrentTab(currentTab)
 
 	panel.Destroying:Connect(function()
+		inventoryGeneration += 1
 		UI.forgetButtons(content)
 		activeWindow = nil
 		activeRefresh = nil

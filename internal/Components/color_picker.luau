@@ -13,9 +13,7 @@ return function(ctx)
 		picker.BackgroundTransparency = 0.5
 		picker.BackgroundColor3 = Color3.new(0, 0, 0)
 		UI.stroke(picker, colors.borderStrong, 1, 0)
-
-		local backdrop = Instance.new("UIBackdrop")
-		backdrop.Parent = picker
+		UI.widgetBackdrop(picker)
 
 		local title = UI.label(
 			picker,

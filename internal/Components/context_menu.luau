@@ -36,10 +36,10 @@ return function(ctx)
 		local showSearch = options.showSearch == true
 		local preferLeft = options.menuSide == "left"
 		local itemBgTransparency = options.itemBgTransparency or 1
-		local hoverTransparency = options.hoverTransparency or 0.1
+		local hoverTransparency = options.hoverTransparency or 0
 		local animate = options.animate ~= false
 		local baseColor = options.itemColor or options.menuColor or colors.panelRaised
-		local hoverColor = options.hoverColor or colors.accent
+		local hoverColor = options.hoverColor or colors.hover
 		local chevronIcon = options.chevronIcon or "builtin://global-icons/chevron-down.svg"
 
 		local fadeSpeed = options.fadeSpeed or 34
@@ -50,7 +50,7 @@ return function(ctx)
 		local rowSlide = options.rowSlide or 0
 		local hoverNudge = options.hoverNudge or 2
 		local pressDarken = options.pressDarken or 0.08
-		local panelTransparency = options.BackgroundTransparency or 0.5
+		local panelTransparency = options.BackgroundTransparency or 0
 
 		local items = options.items
 		local categories = options.categories
@@ -705,7 +705,7 @@ return function(ctx)
 				UDim2.fromOffset(0, 0),
 				UDim2.fromOffset(menuWidth, 10),
 				options.menuColor or colors.panelRaised,
-				options.radius or UI.tokens.radius.md
+				options.radius or UI.tokens.radius.sm
 			)
 
 			inner.Name = "Panel"
@@ -766,18 +766,17 @@ return function(ctx)
 				end
 			end
 
-			trackBackdrop(UI.backdrop(inner, 15, Color3.new(0, 0, 0)))
 			trackStroke(
 				UI.stroke(inner, options.borderColor or colors.borderStrong, 1, options.borderTransparency or 0)
 			)
 
-			if options.backdrop then
-				trackBackdrop(UI.create("UIBackdrop", {
-					Enabled = true,
-					BlurRadius = options.backdropBlur or 18,
-					TintColor3 = options.backdropColor or colors.panelRaised,
-					TintTransparency = options.backdropTransparency or options.BackgroundTransparency or 0.85,
-				}, inner))
+			if options.backdrop ~= false then
+				local backdrop = UI.widgetBackdrop(inner, {
+					BlurRadius = options.backdropBlur,
+					TintColor3 = options.backdropColor,
+					TintTransparency = options.backdropTransparency,
+				}, { transparency = options.BackgroundTransparency })
+				if backdrop then trackBackdrop(backdrop) end
 			end
 
 			local menu = {

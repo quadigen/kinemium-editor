@@ -121,22 +121,16 @@ return function(page, windowControls, gui)
 	creditsLayout.Parent = creditsScroll
 
 	local function sectionTitle(text, order)
-		local label = Instance.new("TextLabel")
-
+		local label = UI.label(
+			creditsScroll,
+			text,
+			UDim2.fromOffset(0, 0),
+			UDim2.new(1, -44, 0, 30),
+			tokens.type.title,
+			tokens.color.text
+		)
 		label.Name = text
-		label.BackgroundTransparency = 1
-		label.Size = UDim2.new(1, -44, 0, 30)
-
-		label.Text = text
-		label.TextColor3 = tokens.color.text
-		label.TextSize = 17
-
-		label.TextXAlignment = Enum.TextXAlignment.Left
-		label.TextYAlignment = Enum.TextYAlignment.Center
-
 		label.LayoutOrder = order
-		label.Parent = creditsScroll
-
 		return label
 	end
 
@@ -152,39 +146,25 @@ return function(page, windowControls, gui)
 		row.LayoutOrder = order
 		row.Parent = creditsScroll
 
-		local nameLabel = Instance.new("TextLabel")
-
+		local nameLabel = UI.label(
+			row,
+			name,
+			UDim2.new(0, 14, 0, 7),
+			UDim2.new(1, -28, 0, 21),
+			tokens.type.title,
+			tokens.color.text
+		)
 		nameLabel.Name = "Name"
-		nameLabel.BackgroundTransparency = 1
 
-		nameLabel.Position = UDim2.new(0, 14, 0, 7)
-		nameLabel.Size = UDim2.new(1, -28, 0, 21)
-
-		nameLabel.Text = name
-		nameLabel.TextColor3 = tokens.color.text
-		nameLabel.TextSize = 14
-
-		nameLabel.TextXAlignment = Enum.TextXAlignment.Left
-		nameLabel.TextYAlignment = Enum.TextYAlignment.Center
-
-		nameLabel.Parent = row
-
-		local descriptionLabel = Instance.new("TextLabel")
-
+		local descriptionLabel = UI.label(
+			row,
+			description,
+			UDim2.new(0, 14, 0, 29),
+			UDim2.new(1, -28, 0, 18),
+			tokens.type.small,
+			tokens.color.subtext
+		)
 		descriptionLabel.Name = "Description"
-		descriptionLabel.BackgroundTransparency = 1
-
-		descriptionLabel.Position = UDim2.new(0, 14, 0, 29)
-		descriptionLabel.Size = UDim2.new(1, -28, 0, 18)
-
-		descriptionLabel.Text = description
-		descriptionLabel.TextColor3 = tokens.color.subtext
-		descriptionLabel.TextSize = 12
-
-		descriptionLabel.TextXAlignment = Enum.TextXAlignment.Left
-		descriptionLabel.TextYAlignment = Enum.TextYAlignment.Center
-
-		descriptionLabel.Parent = row
 
 		return row
 	end
@@ -201,40 +181,32 @@ return function(page, windowControls, gui)
 	creditsLogo.LayoutOrder = 1
 	creditsLogo.Parent = creditsScroll
 
-	local creditsTitle = Instance.new("TextLabel")
-
+	local creditsTitle = UI.label(
+		creditsScroll,
+		"Kinemium Engine",
+		UDim2.fromOffset(0, 0),
+		UDim2.new(1, -44, 0, 32),
+		24,
+		tokens.color.text
+	)
 	creditsTitle.Name = "Title"
-	creditsTitle.BackgroundTransparency = 1
-	creditsTitle.Size = UDim2.new(1, -44, 0, 32)
-
-	creditsTitle.Text = "Kinemium Engine"
 	creditsTitle.Font = "builtin://fonts/EvenStevens.ttf"
-	creditsTitle.TextColor3 = tokens.color.text
-	creditsTitle.TextSize = 24
-
 	creditsTitle.TextXAlignment = Enum.TextXAlignment.Center
-	creditsTitle.TextYAlignment = Enum.TextYAlignment.Center
-
 	creditsTitle.LayoutOrder = 2
-	creditsTitle.Parent = creditsScroll
 
-	local subtitle = Instance.new("TextLabel")
-
+	local subtitle = UI.label(
+		creditsScroll,
+		"An open sandbox game engine made for building standalone games.",
+		UDim2.fromOffset(0, 0),
+		UDim2.new(1, -44, 0, 42),
+		tokens.type.body,
+		tokens.color.subtext
+	)
 	subtitle.Name = "Subtitle"
-	subtitle.BackgroundTransparency = 1
-	subtitle.Size = UDim2.new(1, -44, 0, 42)
-
-	subtitle.Text = "A open sandbox game engine made for building standalone games."
-
-	subtitle.TextColor3 = tokens.color.subtext
-	subtitle.TextSize = 13
 	subtitle.TextWrapped = true
-
+	subtitle.TextTruncate = Enum.TextTruncate.None
 	subtitle.TextXAlignment = Enum.TextXAlignment.Center
-	subtitle.TextYAlignment = Enum.TextYAlignment.Center
-
 	subtitle.LayoutOrder = 3
-	subtitle.Parent = creditsScroll
 
 	-- People
 
@@ -256,42 +228,34 @@ return function(page, windowControls, gui)
 
 	sectionTitle("Open Source", 200)
 
-	local openSource = Instance.new("TextLabel")
-
-	openSource.BackgroundTransparency = 1
-	openSource.Size = UDim2.new(1, -44, 0, 64)
-
-	openSource.Text = "Kinemium is built with open-source software and libraries. "
-		.. "Thanks to their maintainers and contributors for making "
-		.. "these projects available."
-
-	openSource.TextColor3 = tokens.color.subtext
-	openSource.TextSize = 12
+	local openSource = UI.label(
+		creditsScroll,
+		"Kinemium is built with open-source software and libraries. "
+			.. "Thanks to their maintainers and contributors for making "
+			.. "these projects available.",
+		UDim2.fromOffset(0, 0),
+		UDim2.new(1, -44, 0, 64),
+		tokens.type.small,
+		tokens.color.subtext
+	)
 	openSource.TextWrapped = true
-
-	openSource.TextXAlignment = Enum.TextXAlignment.Left
+	openSource.TextTruncate = Enum.TextTruncate.None
 	openSource.TextYAlignment = Enum.TextYAlignment.Top
-
 	openSource.LayoutOrder = 201
-	openSource.Parent = creditsScroll
 
 	-- Footer
 
-	local footer = Instance.new("TextLabel")
-
-	footer.BackgroundTransparency = 1
-	footer.Size = UDim2.new(1, -44, 0, 40)
-
-	footer.Text = "Made with Kinemium"
-	footer.TextColor3 = tokens.color.subtext
+	local footer = UI.label(
+		creditsScroll,
+		"Made with Kinemium",
+		UDim2.fromOffset(0, 0),
+		UDim2.new(1, -44, 0, 40),
+		tokens.type.small,
+		tokens.color.subtext
+	)
 	footer.TextTransparency = 0.25
-	footer.TextSize = 12
-
 	footer.TextXAlignment = Enum.TextXAlignment.Center
-	footer.TextYAlignment = Enum.TextYAlignment.Center
-
 	footer.LayoutOrder = 300
-	footer.Parent = creditsScroll
 
 	-- Canvas height
 

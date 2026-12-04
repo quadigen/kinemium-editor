@@ -7,6 +7,7 @@ local defaults = {
 	appearanceCorners = "Theme Default",
 	appearanceDensity = "Theme Default",
 	appearanceTextSize = "Theme Default",
+	widgetBackdrops = true,
 	monochrome = false,
 	reduceMotion = false,
 	pageZoom = "100%",

@@ -48,10 +48,24 @@ return function(ctx)
 		return Color3.new(math.floor(c / 65536) / 255, math.floor((c % 65536) / 256) / 255, (c % 256) / 255)
 	end
 
-	local function textColorFor(background)
-		local luminance = 0.299 * background.R + 0.587 * background.G + 0.114 * background.B
+	local function linearChannel(value)
+		return value <= 0.04045 and value / 12.92 or ((value + 0.055) / 1.055) ^ 2.4
+	end
 
-		return luminance > 0.62 and Color3.new(0.06, 0.07, 0.09) or Color3.new(1, 1, 1)
+	local function relativeLuminance(color)
+		return 0.2126 * linearChannel(color.R)
+			+ 0.7152 * linearChannel(color.G)
+			+ 0.0722 * linearChannel(color.B)
+	end
+
+	local function textColorFor(background)
+		local luminance = relativeLuminance(background)
+		local dark = Color3.fromRGB(18, 20, 24)
+		local light = Color3.new(1, 1, 1)
+		local darkContrast = (math.max(luminance, relativeLuminance(dark)) + 0.05)
+			/ (math.min(luminance, relativeLuminance(dark)) + 0.05)
+		local lightContrast = (math.max(luminance, 1) + 0.05) / (math.min(luminance, 1) + 0.05)
+		return darkContrast >= lightContrast and dark or light
 	end
 
 	local function analyze(zones)
@@ -242,7 +256,14 @@ return function(ctx)
 				ClipsDescendants = true,
 			}, container)
 
-			local label = UI.label(button, "", UDim2.fromOffset(3, 0), UDim2.new(1, -3, 1, 0), 11, Color3.new(1, 1, 1))
+			local label = UI.label(
+				button,
+				"",
+				UDim2.fromOffset(3, 0),
+				UDim2.new(1, -3, 1, 0),
+				UI.tokens.type.caption,
+				Color3.new(1, 1, 1)
+			)
 			label.TextXAlignment = Enum.TextXAlignment.Left
 			label.TextYAlignment = Enum.TextYAlignment.Center
 
@@ -371,8 +392,10 @@ return function(ctx)
 						box.button.Position = UDim2.fromOffset(px, rulerHeight + 2 + it.depth * rowHeight)
 						box.button.Size = UDim2.fromOffset(math.max(pw, 1), rowHeight - 2)
 						box.button.BackgroundColor3 = fill
-						box.button.BackgroundTransparency = (selectedName and it.name ~= selectedName) and 0.65 or 0
-						box.label.TextColor3 = textColorFor(fill)
+						local faded = selectedName ~= nil and it.name ~= selectedName
+						box.button.BackgroundTransparency = faded and 0.65 or 0
+						local renderedFill = faded and fill:Lerp(container.BackgroundColor3, 0.65) or fill
+						box.label.TextColor3 = textColorFor(renderedFill)
 
 						if pw > 150 then
 							box.label.Text = string.format("%s  %.3f ms", it.name, it.ms)

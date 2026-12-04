@@ -55,6 +55,11 @@ return function(ctx)
 
 		container.Name = options.name or "MenuBar"
 		container.BackgroundTransparency = options.transparent and 1 or 0
+		if options.backdrop ~= false then
+			UI.widgetBackdrop(container, options.backdropProperties, {
+				transparency = options.backgroundTransparency,
+			})
+		end
 
 		local stroke = UI.stroke(container, palette.border, 1, options.borderTransparency or 0.45)
 

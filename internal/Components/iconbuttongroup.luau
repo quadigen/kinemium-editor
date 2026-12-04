@@ -1,9 +1,38 @@
 local Preferences = require("@internal/preferences")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local TextService = game:GetService("TextService")
 
 return function(ctx)
 	local UI = ctx.UI
+
+	local function badgeDimensions(text, textSize)
+		local font = UI.tokens.font
+		local ok, face = pcall(Font.new, font.family, font.weight, font.style)
+		if ok then
+			local measured, bounds = pcall(function()
+					return TextService:GetTextSize(text, textSize, face, Vector2.new(10000, 1000))
+				end)
+			if measured then
+				local height = math.max(14, textSize + 4)
+				return math.max(height, math.ceil(bounds.X) + 8), height
+			end
+		end
+		local height = math.max(14, textSize + 4)
+		return math.max(height, math.ceil((utf8.len(text) or #text) * textSize * 0.58) + 8), height
+	end
+
+	local function contrastText(background)
+		local function channel(value)
+			return value <= 0.04045 and value / 12.92 or ((value + 0.055) / 1.055) ^ 2.4
+		end
+		local luminance = 0.2126 * channel(background.R)
+			+ 0.7152 * channel(background.G)
+			+ 0.0722 * channel(background.B)
+		local blackContrast = (luminance + 0.05) / 0.05
+		local whiteContrast = 1.05 / (luminance + 0.05)
+		return blackContrast >= whiteContrast and Color3.new(0, 0, 0) or Color3.new(1, 1, 1)
+	end
 
 	local function tween(instance, props, duration, style, direction)
 		local reduceMotion = UI.shared and UI.shared().reduceMotion == true
@@ -407,12 +436,29 @@ return function(ctx)
 			task.defer(refreshIndicator, true)
 		end
 		connect(layout:GetPropertyChangedSignal("AbsoluteContentSize"), reflow)
-		local themeListener
-		if gapToken or paddingToken then
-			themeListener = UI.onThemeChanged(function()
+		local themeListener = UI.onThemeChanged(function()
+			if destroyed then
+				return
+			end
+			if gapToken or paddingToken then
 				task.defer(reflow)
-			end)
-		end
+			end
+			for _, record in ipairs(order) do
+				if record.badge and UI.isAlive(record.badge) then
+					local badgeColor = options.badgeColor or UI.tokens.color.error
+					local label = record.badge:FindFirstChild("BadgeText")
+					local text = label and label.Text or ""
+					local textSize = UI.tokens.type.caption
+					local width, height = badgeDimensions(text, textSize)
+					record.badge.BackgroundColor3 = badgeColor
+					record.badge.Size = UDim2.fromOffset(width, height)
+					if label then
+						label.TextSize = textSize
+						label.TextColor3 = options.badgeTextColor or contrastText(badgeColor)
+					end
+				end
+			end
+		end)
 
 		-- Staggered fade-in of the icons
 		local function playIn()
@@ -560,40 +606,52 @@ return function(ctx)
 				return
 			end
 
+			local badgeText = tostring(text)
+			local badgeTextSize = tokens.type.caption
+			local badgeWidth, badgeHeight = badgeDimensions(badgeText, badgeTextSize)
+			local badgeSize = UDim2.fromOffset(badgeWidth, badgeHeight)
+			local badgeColor = options.badgeColor or tokens.color.error
+			local badgeTextColor = options.badgeTextColor or contrastText(badgeColor)
+
 			if not record.badge then
 				local badge = UI.create("Frame", {
 					Name = "Badge",
 					AnchorPoint = Vector2.new(1, 0),
 					Position = UDim2.new(1, 2, 0, -2),
-					Size = animate and UDim2.fromOffset(0, 0) or UDim2.fromOffset(12, 12),
-					BackgroundColor3 = Color3.fromRGB(235, 70, 70),
+					Size = animate and UDim2.fromOffset(0, 0) or badgeSize,
+					BackgroundColor3 = badgeColor,
 					ZIndex = record.button.ZIndex + 5,
 					Active = false,
 				}, record.button)
 				UI.create("UICorner", { CornerRadius = UDim.new(1, 0) }, badge)
 				local label = UI.label(
 					badge,
-					tostring(text),
+					badgeText,
 					UDim2.fromOffset(0, 0),
 					UDim2.fromScale(1, 1),
-					9,
-					Color3.new(1, 1, 1)
+					badgeTextSize,
+					badgeTextColor
 				)
 				label.TextXAlignment = Enum.TextXAlignment.Center
 				label.TextYAlignment = Enum.TextYAlignment.Center
 				label.Name = "BadgeText"
 				record.badge = badge
 				if animate then
-					tween(badge, { Size = UDim2.fromOffset(12, 12) }, 0.25, Enum.EasingStyle.Back)
+					tween(badge, { Size = badgeSize }, 0.25, Enum.EasingStyle.Back)
 				end
 			else
 				local label = record.badge:FindFirstChild("BadgeText")
+				record.badge.BackgroundColor3 = badgeColor
 				if label then
-					label.Text = tostring(text)
+					label.Text = badgeText
+					label.TextSize = badgeTextSize
+					label.TextColor3 = badgeTextColor
 				end
 				if animate then
-					record.badge.Size = UDim2.fromOffset(8, 8)
-					tween(record.badge, { Size = UDim2.fromOffset(12, 12) }, 0.25, Enum.EasingStyle.Back)
+					record.badge.Size = UDim2.fromOffset(math.min(badgeWidth, 8), math.min(badgeHeight, 8))
+					tween(record.badge, { Size = badgeSize }, 0.25, Enum.EasingStyle.Back)
+				else
+					record.badge.Size = badgeSize
 				end
 			end
 		end

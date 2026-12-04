@@ -122,7 +122,7 @@ local function createWindow(title, onGone)
 	window.ClipsDescendants = true
 	window.Parent = gui
 
-	UI.backdrop(pageContent, 15, Color3.new(0, 0, 0))
+	UI.backdrop(pageContent)
 
 	if not ok then
 		error(window, 0)

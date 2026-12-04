@@ -11,7 +11,7 @@ local Project = game.Project
 local Dialog = game.DialogService
 local tokens = UI.tokens
 
-local DEFAULT_ICON = "builtin://global-icons/project.png"
+local DEFAULT_ICON = "builtin://icons/Folder.svg"
 
 local Preferences = require("@internal/preferences")
 local DELETE_METHODS = { "DeleteProject", "RemoveProject" }
@@ -341,6 +341,7 @@ return function(page, windowControls, gui)
 						enabled = not config.lockFolder,
 					}
 				)
+				UI.tooltip(folderButton, "Choose a project folder", { placement = "below" })
 
 				if config.lockFolder then
 					folderButton.Visible = false
@@ -815,6 +816,7 @@ return function(page, windowControls, gui)
 
 	local selectedProject = nil
 	local cardEntries = {}
+	local emptyState
 
 	local deleteButton, deleteRecord, deleteIcon
 	local editButton, editRecord, editIcon
@@ -862,6 +864,7 @@ return function(page, windowControls, gui)
 			bgTransparency = 0,
 		}
 	)
+	UI.tooltip(deleteButton, "Remove the selected project", { placement = "below" })
 
 	editButton, editRecord, editIcon = UI.iconButton(
 		controls,
@@ -888,55 +891,62 @@ return function(page, windowControls, gui)
 			bgTransparency = 0,
 		}
 	)
+	UI.tooltip(editButton, "Edit the selected project", { placement = "below" })
+
+	local function openCreateProject()
+		createController:SetProjectProperties(nil)
+		createController:Open()
+	end
 
 	local newProject = UI.iconButton(
 		controls,
 		"builtin://global-icons/plus.svg",
 		UDim2.new(1, -(BUTTON_SIZE * 3 + GAP * 2), 0, 0),
 		UDim2.fromOffset(BUTTON_SIZE, BUTTON_SIZE),
-		function()
-			createController:SetProjectProperties(nil)
-			createController:Open()
-		end,
+		openCreateProject,
 		{
 			bgTransparency = 0,
 		}
 	)
+	UI.tooltip(newProject, "Create a new project", { placement = "below" })
+
+	local function importProject()
+		local path = Dialog:PickFolder()
+		if not path or path == "" then
+			return
+		end
+		local ok, manifest = pcall(function()
+			local source = game.Filesystem:ReadFile(path .. "/default.project.json")
+			return game.HttpService:JSONDecode(source)
+		end)
+		if
+			not ok
+			or type(manifest) ~= "table"
+			or type(manifest.name) ~= "string"
+			or type(manifest.tree) ~= "table"
+			or not Project:RegisterProject(path, manifest.name)
+		then
+			notify(
+				"error",
+				"Could not add project",
+				"Choose an unregistered folder containing default.project.json."
+			)
+			return
+		end
+		refreshList()
+		notify("success", "Project added", manifest.name)
+	end
 
 	if Sync.available then
-		UI.iconButton(
+		local importProjectButton = UI.iconButton(
 			controls,
 			"builtin://global-icons/folder.svg",
 			UDim2.new(1, -(BUTTON_SIZE * 4 + GAP * 3), 0, 0),
 			UDim2.fromOffset(BUTTON_SIZE, BUTTON_SIZE),
-			function()
-				local path = Dialog:PickFolder()
-				if not path or path == "" then
-					return
-				end
-				local ok, manifest = pcall(function()
-					local source = game.Filesystem:ReadFile(path .. "/default.project.json")
-					return game.HttpService:JSONDecode(source)
-				end)
-				if
-					not ok
-					or type(manifest) ~= "table"
-					or type(manifest.name) ~= "string"
-					or type(manifest.tree) ~= "table"
-					or not Project:RegisterProject(path, manifest.name)
-				then
-					notify(
-						"error",
-						"Could not add project",
-						"Choose an unregistered folder containing default.project.json."
-					)
-					return
-				end
-				refreshList()
-				notify("success", "Project added", manifest.name)
-			end,
+			importProject,
 			{ bgTransparency = 0 }
 		)
+		UI.tooltip(importProjectButton, "Import an existing project folder", { placement = "below" })
 	end
 
 	local search = UI.input(
@@ -1003,30 +1013,30 @@ return function(page, windowControls, gui)
 
 		icon.Parent = iconFrame
 
-		local title = Instance.new("TextLabel")
+		local title = UI.label(
+			card,
+			project.Name or "Untitled Project",
+			UDim2.new(0, 94, 0, 18),
+			UDim2.new(1, -(94 + ACTIONS_WIDTH + 8), 0, 24),
+			tokens.type.title,
+			tokens.color.text
+		)
 		title.Name = "Title"
-		title.BackgroundTransparency = 1
-		title.Position = UDim2.new(0, 94, 0, 18)
-		title.Size = UDim2.new(1, -(94 + ACTIONS_WIDTH + 8), 0, 24)
-		title.Text = project.Name or "Untitled Project"
-		title.TextColor3 = tokens.color.text
-		title.TextSize = 16
 		title.TextXAlignment = Enum.TextXAlignment.Left
 		title.TextYAlignment = Enum.TextYAlignment.Center
-		title.Parent = card
 
-		local description = Instance.new("TextLabel")
+		local description = UI.label(
+			card,
+			Preferences.get("debugLabels") and project.Path or project.Description or "Kinemium project",
+			UDim2.new(0, 94, 0, 44),
+			UDim2.new(1, -110, 0, 28),
+			tokens.type.body,
+			tokens.color.subtext
+		)
 		description.Name = "Description"
-		description.BackgroundTransparency = 1
-		description.Position = UDim2.new(0, 94, 0, 44)
-		description.Size = UDim2.new(1, -110, 0, 28)
-		description.Text = Preferences.get("debugLabels") and project.Path or project.Description or "Kinemium project"
-		description.TextColor3 = tokens.color.subtext
-		description.TextSize = 13
 		description.TextWrapped = true
 		description.TextXAlignment = Enum.TextXAlignment.Left
 		description.TextYAlignment = Enum.TextYAlignment.Top
-		description.Parent = card
 
 		local _, _, playDropdown = UI.dropdown(
 			card,
@@ -1111,12 +1121,20 @@ return function(page, windowControls, gui)
 		end
 
 		cardEntries = {}
+		if emptyState then
+			UI.forgetButtons(emptyState)
+			emptyState:Destroy()
+			emptyState = nil
+		end
 
 		local query = string.lower(search.Text or "")
+		local allProjects = Project:GetProjects() or {}
+		local showRecentProjects = Preferences.get("showRecentProjects")
+		local projects = showRecentProjects and allProjects or {}
 		local order = 0
 		local selectionStillVisible = false
 
-		for _, project in pairs(Preferences.get("showRecentProjects") and Project:GetProjects() or {}) do
+		for _, project in pairs(projects) do
 			local haystack = string.lower((project.Name or "") .. " " .. (project.Description or ""))
 
 			if query == "" or string.find(haystack, query, 1, true) then
@@ -1131,7 +1149,116 @@ return function(page, windowControls, gui)
 			end
 		end
 
-		cards.CanvasSize = UDim2.fromOffset(0, order * CARD_HEIGHT + math.max(order - 1, 0) * GAP)
+		if order == 0 then
+			local titleText
+			local descriptionText
+			local showClearSearch = query ~= ""
+
+			if showClearSearch then
+				titleText = "No projects match your search"
+				descriptionText = "Try another project name or clear your search."
+			elseif not showRecentProjects and next(allProjects) ~= nil then
+				titleText = "Recent projects are hidden"
+				descriptionText = "Enable Show Recent Projects in Settings to display your project list."
+			else
+				titleText = "No projects yet"
+				descriptionText = "Create a project or import an existing project folder to get started."
+			end
+
+			local showProjectActions = not showClearSearch and (showRecentProjects or next(allProjects) == nil)
+			local emptyHeight = showClearSearch and 104 or (showProjectActions and 112 or 82)
+			emptyState = UI.frame(
+				cards,
+				UDim2.fromOffset(0, 0),
+				UDim2.new(1, -8, 0, emptyHeight),
+				tokens.color.panel,
+				tokens.radius.md
+			)
+			emptyState.Name = "EmptyProjectsState"
+			emptyState.LayoutOrder = 1
+			UI.stroke(emptyState, tokens.color.border, 1, 0)
+
+			local title = UI.label(
+				emptyState,
+				titleText,
+				UDim2.fromOffset(12, 8),
+				UDim2.new(1, -24, 0, 20),
+				tokens.type.body,
+				tokens.color.text
+			)
+			title.TextXAlignment = Enum.TextXAlignment.Left
+
+			local description = UI.label(
+				emptyState,
+				descriptionText,
+				UDim2.fromOffset(12, 31),
+				UDim2.new(1, -24, 0, 34),
+				tokens.type.small,
+				tokens.color.subtext
+			)
+			description.TextWrapped = true
+			description.TextXAlignment = Enum.TextXAlignment.Left
+			description.TextYAlignment = Enum.TextYAlignment.Top
+
+			if showClearSearch then
+				UI.button(
+					emptyState,
+					"Clear search",
+					UDim2.fromOffset(12, 70),
+					UDim2.fromOffset(104, 26),
+					function()
+						search.Text = ""
+					end,
+					{
+						color = tokens.color.surfaceAlt,
+						hoverColor = tokens.color.hover,
+						pressedColor = tokens.color.pressed,
+						textColor = tokens.color.text,
+					}
+				)
+			elseif showProjectActions then
+				UI.button(
+					emptyState,
+					"Create project",
+					UDim2.fromOffset(12, 72),
+					UDim2.fromOffset(132, 28),
+					openCreateProject,
+					{
+						icon = "builtin://global-icons/plus.svg",
+						iconSize = 14,
+						color = tokens.color.accent,
+						hoverColor = tokens.color.accent,
+						pressedColor = tokens.color.accent,
+						textColor = tokens.color.text,
+						radius = tokens.radius.md,
+					}
+				)
+				if Sync.available then
+					UI.button(
+						emptyState,
+						"Import project",
+						UDim2.fromOffset(150, 72),
+						UDim2.fromOffset(132, 28),
+						importProject,
+						{
+							icon = "builtin://global-icons/folder.svg",
+							iconSize = 14,
+						color = tokens.color.surfaceAlt,
+						hoverColor = tokens.color.hover,
+						pressedColor = tokens.color.pressed,
+						textColor = tokens.color.text,
+						radius = tokens.radius.md,
+						border = true,
+						borderColor = tokens.color.border,
+					}
+					)
+				end
+			end
+
+			cards.CanvasSize = UDim2.fromOffset(0, emptyHeight + GAP)
+		else
+			cards.CanvasSize = UDim2.fromOffset(0, order * CARD_HEIGHT + math.max(order - 1, 0) * GAP)
+		end
 
 		if not selectionStillVisible then
 			selectedProject = nil

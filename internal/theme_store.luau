@@ -104,7 +104,7 @@ return function(UI)
 		if type(source) ~= "table" then
 			return nil, "Theme tokens must be an object"
 		end
-		local result = { color = {}, space = {}, radius = {}, type = {}, font = {}, window = {} }
+		local result = { color = {}, space = {}, radius = {}, type = {}, font = {}, window = {}, backdrop = {} }
 		for _, section in ipairs({ "color", "space", "radius", "type" }) do
 			local values = source[section]
 			if values ~= nil and type(values) ~= "table" then
@@ -208,6 +208,58 @@ return function(UI)
 			end
 			result.window[key] = value
 		end
+
+		if source.backdrop ~= nil and type(source.backdrop) ~= "table" then
+			return nil, "Backdrop options must be an object"
+		end
+		local backdrop = source.backdrop or {}
+		for key in pairs(backdrop) do
+			if DEFAULT.backdrop[key] == nil then
+				return nil, "Unknown backdrop option: " .. tostring(key)
+			end
+		end
+		local backdropBounds = {
+			surfaceTransparency = { 0, 1 },
+			blurRadius = { 0, 128 },
+			transparency = { 0, 1 },
+			exponent = { 2, 12 },
+			tintTransparency = { 0, 1 },
+			brightness = { -1, 1 },
+			contrast = { 0, 4 },
+			saturation = { 0, 4 },
+			hueShift = { -360, 360 },
+			morphology = { -64, 64 },
+			displacement = { 0, 64 },
+			pixelate = { 0, 128 },
+			zoom = { 0.01, 8 },
+			offsetXScale = { -4, 4 },
+			offsetXOffset = { -4096, 4096 },
+			offsetYScale = { -4, 4 },
+			offsetYOffset = { -4096, 4096 },
+			parallaxX = { -4, 4 },
+			parallaxY = { -4, 4 },
+		}
+		for key, defaultValue in pairs(DEFAULT.backdrop) do
+			local value = backdrop[key]
+			if value == nil then value = defaultValue end
+			if key == "enabled" or key == "widgetsEnabled" or key == "sample3DViewport" then
+				if type(value) ~= "boolean" then
+					return nil, "Invalid backdrop toggle: " .. key
+				end
+			elseif key == "tintColor" then
+				if serialized then value = parseHex(value) end
+				if typeof(value) ~= "Color3" then
+					return nil, "Invalid backdrop tint color"
+				end
+			else
+				local limits = backdropBounds[key]
+				if not limits or type(value) ~= "number" or value ~= value
+					or value < limits[1] or value > limits[2] then
+					return nil, "Invalid backdrop value: " .. key
+				end
+			end
+			result.backdrop[key] = value
+		end
 		return result
 	end
 
@@ -231,8 +283,12 @@ return function(UI)
 				radius = normalized.radius,
 				type = normalized.type,
 				window = normalized.window,
+				backdrop = {},
 			},
 		}
+		for key, value in pairs(normalized.backdrop) do
+			data.tokens.backdrop[key] = key == "tintColor" and hex(value) or value
+		end
 		for key, value in pairs(normalized.color) do
 			data.tokens.color[key] = hex(value)
 		end

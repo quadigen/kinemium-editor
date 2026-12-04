@@ -509,6 +509,151 @@ return function(scroller)
         percentRow("Image Opacity %", "backgroundImageTransparency", 5, true)
         percentRow("Panel Tint %", "contentTransparency", 6, true)
 
+        local backdropSection = section(
+            "Widget Backdrop",
+            "Shared UIBackdrop styling for editor widgets. New widget surfaces use the 3D viewport sample by default."
+        )
+        local backdropIndex = 1
+
+        local function backdropToggle(label, key)
+            local toggleRow = row(backdropSection, label, backdropIndex)
+            local toggle = UI.switch(
+                toggleRow,
+                UDim2.new(1, -38, 0, 7),
+                draft.backdrop[key] == true,
+                function(value)
+                    draft.backdrop[key] = value
+                    selectedSaved = nil
+                end,
+                { accessibleLabel = label }
+            )
+            UI.tooltip(toggle, label, { placement = "below" })
+            backdropIndex += 1
+        end
+
+        backdropToggle("Enable backdrops on widgets", "widgetsEnabled")
+        backdropToggle("Backdrop effect enabled", "enabled")
+        backdropToggle("Sample the 3D viewport", "sample3DViewport")
+
+        local tintRow = row(backdropSection, "Tint Color", backdropIndex)
+        local tintValue = draft.backdrop.tintColor
+        local tintField = UI.input(
+            tintRow,
+            "#RRGGBB",
+            UDim2.new(1, -valueInset, 0, 3),
+            UDim2.fromOffset(valueWidth - 32, 25),
+            { text = toHex(tintValue), maxLength = 7 }
+        )
+        local tintSwatch, _, tintSwatchRecord
+        local function reflectTint(color)
+            tintField.Text = toHex(color)
+            if tintSwatch then
+                tintSwatch.BackgroundColor3 = color
+                tintSwatchRecord.color = color
+                tintSwatchRecord.defaultColor = color
+                tintSwatchRecord.hoverColor = color
+                tintSwatchRecord.defaultHoverColor = color
+                tintSwatchRecord.pressedColor = color
+            end
+        end
+        tintSwatch, _, tintSwatchRecord = UI.button(
+            tintRow,
+            "",
+            UDim2.new(1, -33, 0, 4),
+            UDim2.fromOffset(25, 23),
+            function()
+                if picker then picker:Destroy(); picker = nil end
+                local overlayRoot = UI.widgetOverlay()
+                local window = workspace:GetWindowDimensions()
+                local x = math.max(0, math.min(tintSwatch.AbsolutePosition.X - 232, window.X - 232))
+                local y = math.max(0, math.min(tintSwatch.AbsolutePosition.Y, window.Y - 300))
+                picker = UI.colorPicker(
+                    overlayRoot,
+                    UDim2.fromOffset(x, y),
+                    UDim2.fromOffset(226, 286),
+                    draft.backdrop.tintColor,
+                    function(color)
+                        draft.backdrop.tintColor = color
+                        selectedSaved = nil
+                        reflectTint(color)
+                    end
+                )
+                local closePicker = UI.iconButton(
+                    picker,
+                    "builtin://global-icons/x.svg",
+                    UDim2.new(1, -25, 0, 5),
+                    UDim2.fromOffset(19, 19),
+                    function()
+                        if picker then picker:Destroy(); picker = nil end
+                    end,
+                    { iconSize = 12 }
+                )
+                closePicker.ZIndex = picker.ZIndex + 2
+                for _, child in ipairs(closePicker:GetDescendants()) do
+                    if child:IsA("GuiObject") then child.ZIndex = closePicker.ZIndex + 1 end
+                end
+                picker.Visible = true
+            end,
+            { color = tintValue, hoverColor = tintValue, pressedColor = tintValue,
+                radius = UI.tokens.radius.xs, border = false }
+        )
+        tintField.FocusLost:Connect(function()
+            local parsed = fromHex(tintField.Text)
+            if parsed then
+                draft.backdrop.tintColor = parsed
+                selectedSaved = nil
+                reflectTint(parsed)
+            else
+                tintField.Text = toHex(draft.backdrop.tintColor)
+                notify("Invalid backdrop tint color", false)
+            end
+        end)
+        backdropIndex += 1
+
+        local backdropNumeric = {
+            { "Widget Surface Transparency", "surfaceTransparency", 0, 1 },
+            { "Effect Transparency", "transparency", 0, 1 },
+            { "Tint Transparency", "tintTransparency", 0, 1 },
+            { "Blur Radius", "blurRadius", 0, 128 },
+            { "Exponent", "exponent", 2, 12 },
+            { "Brightness", "brightness", -1, 1 },
+            { "Contrast", "contrast", 0, 4 },
+            { "Saturation", "saturation", 0, 4 },
+            { "Hue Shift", "hueShift", -360, 360 },
+            { "Morphology", "morphology", -64, 64 },
+            { "Displacement", "displacement", 0, 64 },
+            { "Pixelate", "pixelate", 0, 128 },
+            { "Zoom", "zoom", 0.01, 8 },
+            { "Offset X Scale", "offsetXScale", -4, 4 },
+            { "Offset X Offset", "offsetXOffset", -4096, 4096 },
+            { "Offset Y Scale", "offsetYScale", -4, 4 },
+            { "Offset Y Offset", "offsetYOffset", -4096, 4096 },
+            { "Parallax X", "parallaxX", -4, 4 },
+            { "Parallax Y", "parallaxY", -4, 4 },
+        }
+        for _, item in ipairs(backdropNumeric) do
+            local label, key, minimum, maximum = item[1], item[2], item[3], item[4]
+            local numericRow = row(backdropSection, label, backdropIndex)
+            local field = UI.input(
+                numericRow,
+                tostring(minimum) .. " to " .. tostring(maximum),
+                UDim2.new(1, -valueInset, 0, 3),
+                UDim2.fromOffset(valueWidth, 25),
+                { text = tostring(draft.backdrop[key]), maxLength = 10 }
+            )
+            field.FocusLost:Connect(function()
+                local number = tonumber(field.Text)
+                if number and number == number and number >= minimum and number <= maximum then
+                    draft.backdrop[key] = number
+                    selectedSaved = nil
+                else
+                    notify("Enter a value between " .. tostring(minimum) .. " and " .. tostring(maximum), false)
+                end
+                field.Text = tostring(draft.backdrop[key])
+            end)
+            backdropIndex += 1
+        end
+
         local groups = {
             { title = "Color Tokens", hint = "Edit each color using hex or the picker.", key = "color" },
             { title = "Spacing Tokens", hint = "Control layout spacing in pixels.", key = "space" },

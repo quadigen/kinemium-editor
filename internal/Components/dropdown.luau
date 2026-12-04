@@ -648,16 +648,17 @@ return function(ctx)
 					options.radius or UI.tokens.radius.sm
 				)
 
-				if options.backdrop then
-					UI.create("UIBackdrop", {
-						Enabled = true,
-						BlurRadius = options.backdropBlur or 18,
-						TintColor3 = options.backdropColor or colors.panelRaised,
-						TintTransparency = options.backdropTransparency or options.BackgroundTransparency or 0.85,
-					}, menu)
+				local menuBackdrop
+				if options.backdrop ~= false then
+					menuBackdrop = UI.widgetBackdrop(menu, {
+						BlurRadius = options.backdropBlur,
+						TintColor3 = options.backdropColor,
+						TintTransparency = options.backdropTransparency,
+					}, { transparency = options.BackgroundTransparency })
 				end
 
-				menu.BackgroundTransparency = options.BackgroundTransparency or 0
+				menu.BackgroundTransparency = options.BackgroundTransparency
+					or (menuBackdrop and UI.tokens.backdrop.surfaceTransparency or 0)
 				menu.Name = "DropdownMenu"
 				menu.ZIndex = options.menuZIndex or 100000
 				menu.ClipsDescendants = true
@@ -893,13 +894,17 @@ return function(ctx)
 
 			UI.corner(menu, options.radius or UI.tokens.radius.sm, options.radius == nil and "sm" or nil)
 
-			if options.backdrop then
-				UI.create("UIBackdrop", {
-					Enabled = true,
-					BlurRadius = options.backdropBlur or 18,
-					TintColor3 = options.backdropColor or colors.panelRaised,
-					TintTransparency = options.backdropTransparency or 0.85,
-				}, menu)
+			local menuBackdrop
+			if options.backdrop ~= false then
+				menuBackdrop = UI.widgetBackdrop(menu, {
+					BlurRadius = options.backdropBlur,
+					TintColor3 = options.backdropColor,
+					TintTransparency = options.backdropTransparency,
+				}, { transparency = options.BackgroundTransparency })
+			end
+			if menuBackdrop then
+				menu.BackgroundTransparency = options.BackgroundTransparency
+					or UI.tokens.backdrop.surfaceTransparency
 			end
 
 			menu.Name = "DropdownMenu"

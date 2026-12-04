@@ -2631,7 +2631,7 @@ function CodeEditor.new(parent)
 	self:bindTheme(editor, "GutterColor3", "panel")
 
 	self.Highlighter = UI.create("SyntaxHighlighter", { Parent = editor })
-	UI.create("UIBackdrop", { Parent = editor })
+	UI.widgetBackdrop(editor)
 
 	local statusBar =
 		UI.frame(parent, UDim2.new(0, 0, 1, -STATUS_HEIGHT), UDim2.new(1, 0, 0, STATUS_HEIGHT), C("panel"), 0)
@@ -4810,8 +4810,16 @@ function CodeEditor:buildFindButtons()
 	local findIcons = {
 		prev = "builtin://global-icons/chevron-up.svg",
 		next = "builtin://global-icons/chevron-down.svg",
+		close = "builtin://global-icons/x.svg",
 	}
-	local findText = { case = "Aa", word = "ab", close = "x" }
+	local findText = { case = "Aa", word = "ab" }
+	local findTooltips = {
+		prev = "Previous match",
+		next = "Next match",
+		case = "Match case",
+		word = "Match whole word",
+		close = "Close find bar",
+	}
 
 	local findX = FIND_WIDTH - 8
 
@@ -4848,6 +4856,7 @@ function CodeEditor:buildFindButtons()
 				})
 		end
 
+		UI.tooltip(button, findTooltips[id], { placement = "below" })
 		self.findButtons[id] = { gui = button, label = label, record = record, text = findText[id] }
 	end
 

@@ -356,7 +356,7 @@ setExpanded = function(value)
 	applyWorkspaceLayout()
 
 	if collapseIcon then
-		collapseIcon.Image = "builtin://icons/" .. (expanded and "ArrowUp.svg" or "ArrowDown.svg")
+		collapseIcon.Image = "builtin://global-icons/" .. (expanded and "chevron-up.svg" or "chevron-down.svg")
 	end
 end
 
@@ -733,7 +733,7 @@ do
 	collapseRecord = record
 
 	collapseIcon =
-		UI.image(button, "builtin://icons/ArrowUp.svg", UDim2.new(0.5, -5, 0.5, -5), UDim2.fromOffset(10, 10))
+		UI.image(button, "builtin://global-icons/chevron-up.svg", UDim2.new(0.5, -5, 0.5, -5), UDim2.fromOffset(10, 10))
 end
 
 local function refreshTheme()
@@ -783,13 +783,6 @@ rebuildFlyout()
 setExpanded(true)
 applyTheme()
 applyBackground()
-task.defer(function()
-	local homeGui = game.CoreGui:FindFirstChild("Home")
-	if homeGui.Enabled then
-		return
-	end
-	Plugins.NotifyPending()
-end)
 
 local backgroundConnection = UI.onThemeChanged(applyBackground)
 topbar.Destroying:Connect(function()

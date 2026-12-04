@@ -92,7 +92,7 @@ return function(ctx)
 		local moveSpeed = options.moveSpeed or 22
 		local slideDistance = options.slideDistance or 18
 
-		local backgroundTransparency = options.backgroundTransparency or 0
+		local backgroundTransparency = options.backgroundTransparency or 0.8
 		local borderTransparency = options.borderTransparency or 0.25
 
 		local zIndex = options.zIndex or (150000 + shared.toastSerial * 10)
@@ -124,13 +124,6 @@ return function(ctx)
 			Exponent = options.squircleExponent or 4,
 		}, frame)
 
-		local border = UI.stroke(
-			frame,
-			options.borderColor or accentColor:Lerp(colors.borderStrong, 0.2),
-			options.borderThickness or 1,
-			1
-		)
-
 		local shadow = nil
 
 		if options.shadow ~= false then
@@ -150,9 +143,11 @@ return function(ctx)
 		end
 
 		if options.blur ~= false then
-			blur = UI.create("UIBackdrop", {
-				TintColor3 = options.shadowColor or Color3.new(0, 0, 0),
-			}, frame)
+			blur = UI.widgetBackdrop(frame, {
+				BlurRadius = options.blurRadius,
+				TintColor3 = options.backdropTintColor,
+				TintTransparency = options.backdropTintTransparency,
+			})
 		end
 
 		local statusIcon = UI.image(
@@ -209,9 +204,6 @@ return function(ctx)
 		if UI.registerFocusable then
 			UI.registerFocusable(summaryButton)
 		end
-		local summaryFocus = UI.stroke(summaryButton, colors.focus, 2, 1)
-		summaryButton.SelectionGained:Connect(function() summaryFocus.Transparency = 0 end)
-		summaryButton.SelectionLost:Connect(function() summaryFocus.Transparency = 1 end)
 
 		local summaryLabel = UI.create("TextLabel", {
 			Name = "Message",
@@ -351,7 +343,6 @@ return function(ctx)
 			statusIcon.Image = options.icon or (typeConfigs[kind] or typeConfigs.info).icon
 			statusIcon.ImageColor3 = accentColor
 			frame.BackgroundColor3 = options.backgroundColor or currentColors.panelRaised:Lerp(accentColor, 0.08)
-			border.Color = options.borderColor or accentColor:Lerp(currentColors.borderStrong, 0.2)
 			titleLabel.TextColor3 = options.titleColor or currentColors.text
 			summaryLabel.TextColor3 = options.textColor or currentColors.subtext
 		end
@@ -385,7 +376,9 @@ return function(ctx)
 			state = state,
 			controller = controller,
 			wakeAnimation = function()
-				if wakeAnimation then wakeAnimation() end
+				if wakeAnimation then
+					wakeAnimation()
+				end
 			end,
 		}
 
@@ -587,7 +580,9 @@ return function(ctx)
 			timeoutToken += 1
 
 			state.reason = reason or "closed"
-			if wakeAnimation then wakeAnimation() end
+			if wakeAnimation then
+				wakeAnimation()
+			end
 
 			return true
 		end
@@ -664,7 +659,6 @@ return function(ctx)
 			local slide = (1 - state.alpha) * -slideDistance
 			frame.Position = UDim2.new(0.5, 0, 0, state.y + slide)
 			frame.BackgroundTransparency = 1 - state.alpha * (1 - backgroundTransparency)
-			border.Transparency = 1 - state.alpha * (1 - borderTransparency)
 			titleLabel.TextTransparency = 1 - state.alpha
 			summaryLabel.TextTransparency = 1 - state.alpha
 			statusIcon.ImageTransparency = 1 - state.alpha

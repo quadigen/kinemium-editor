@@ -188,7 +188,7 @@ return function(ctx)
 		frame.InputSink = true
 		frame.ClipsDescendants = true
 		UI.stroke(frame, colors.borderStrong, 1, 0)
-		UI.backdrop(frame, 12)
+		UI.backdrop(frame)
 
 		local keypoints = normalize(initialValue, isColor)
 		local selected = 1

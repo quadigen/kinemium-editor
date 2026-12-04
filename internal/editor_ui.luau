@@ -17,6 +17,10 @@ local shared = {
 	themeObjects = setmetatable({}, { __mode = "k" }),
 	themeBindings = setmetatable({}, { __mode = "k" }),
 	themeSpacingBindings = setmetatable({}, { __mode = "k" }),
+	themeBackdropBindings = setmetatable({}, { __mode = "k" }),
+	widgetBackdropSurfaces = setmetatable({}, { __mode = "k" }),
+	autoWidgetBackdrops = setmetatable({}, { __mode = "k" }),
+	widgetBackdropsEnabled = true,
 	themeFontFaces = setmetatable({}, { __mode = "k" }),
 	themeCornerRoles = setmetatable({}, { __mode = "k" }),
 	themes = {},
@@ -79,12 +83,38 @@ end
 local function copyTable(source)
 	local result = {}
 
-	for key, value in pairs(source) do
+	for key, value in pairs(source or {}) do
 		result[key] = value
 	end
 
 	return result
 end
+
+local DEFAULT_BACKDROP = {
+	widgetsEnabled = true,
+	enabled = true,
+	sample3DViewport = true,
+	blurRadius = 18,
+	surfaceTransparency = 0.45,
+	transparency = 0,
+	exponent = 2,
+	tintColor = Color3.fromRGB(20, 24, 36),
+	tintTransparency = 0.78,
+	brightness = 0,
+	contrast = 1,
+	saturation = 1,
+	hueShift = 0,
+	morphology = 0,
+	displacement = 0,
+	pixelate = 0,
+	zoom = 1,
+	offsetXScale = 0,
+	offsetXOffset = 0,
+	offsetYScale = 0,
+	offsetYOffset = 0,
+	parallaxX = 0,
+	parallaxY = 0,
+}
 
 UI.tokens = {
 	color = {
@@ -212,6 +242,14 @@ UI.tokens = {
 		error = Color3.fromRGB(231, 91, 91),
 
 		success = Color3.fromRGB(81, 184, 122),
+		chart1 = Color3.fromRGB(78, 121, 167),
+		chart2 = Color3.fromRGB(242, 142, 43),
+		chart3 = Color3.fromRGB(89, 161, 79),
+		chart4 = Color3.fromRGB(193, 60, 72),
+		chart5 = Color3.fromRGB(126, 86, 164),
+		chart6 = Color3.fromRGB(44, 125, 135),
+		chart7 = Color3.fromRGB(155, 114, 0),
+		chart8 = Color3.fromRGB(174, 76, 131),
 	},
 
 	space = { xs = 3, sm = 5, md = 8, lg = 12 },
@@ -228,6 +266,7 @@ UI.tokens = {
 		backgroundImageScaleType = "Crop",
 		contentTransparency = 0.78,
 	},
+	backdrop = copyTable(DEFAULT_BACKDROP),
 }
 
 local function themedFont(font)
@@ -326,6 +365,143 @@ UI.colors = {
 	error = UI.tokens.color.error,
 }
 
+local BACKDROP_PROPERTY_KEYS = {
+	Enabled = "enabled",
+	Sample3DViewport = "sample3DViewport",
+	BlurRadius = "blurRadius",
+	Transparency = "transparency",
+	Exponent = "exponent",
+	TintColor3 = "tintColor",
+	TintTransparency = "tintTransparency",
+	Brightness = "brightness",
+	Contrast = "contrast",
+	Saturation = "saturation",
+	HueShift = "hueShift",
+	Morphology = "morphology",
+	Displacement = "displacement",
+	Pixelate = "pixelate",
+	Zoom = "zoom",
+	Offset = "offset",
+	Parallax = "parallax",
+}
+
+local function backdropProperties(config, overrides)
+	local values = copyTable(config or DEFAULT_BACKDROP)
+	for key, value in pairs(overrides or {}) do
+		local token = BACKDROP_PROPERTY_KEYS[key]
+		if token then
+			values[token] = value
+		end
+	end
+	return {
+		Enabled = values.enabled ~= false,
+		Sample3DViewport = values.sample3DViewport ~= false,
+		BlurRadius = values.blurRadius,
+		Transparency = values.transparency,
+		Exponent = values.exponent,
+		TintColor3 = values.tintColor,
+		TintTransparency = values.tintTransparency,
+		Brightness = values.brightness,
+		Contrast = values.contrast,
+		Saturation = values.saturation,
+		HueShift = values.hueShift,
+		Morphology = values.morphology,
+		Displacement = values.displacement,
+		Pixelate = values.pixelate,
+		Zoom = values.zoom,
+		Offset = values.offset or UDim2.new(
+			values.offsetXScale or 0, values.offsetXOffset or 0,
+			values.offsetYScale or 0, values.offsetYOffset or 0
+		),
+		Parallax = values.parallax or Vector2.new(values.parallaxX or 0, values.parallaxY or 0),
+	}
+end
+
+local function applyBackdropProperties(instance, overrides)
+	local properties = backdropProperties(UI.tokens.backdrop, overrides)
+	properties.Enabled = properties.Enabled
+		and shared.widgetBackdropsEnabled
+		and UI.tokens.backdrop.widgetsEnabled ~= false
+		and UI.tokens.backdrop.enabled ~= false
+	for key, value in pairs(properties) do
+		pcall(function()
+			instance[key] = value
+		end)
+	end
+end
+
+function UI.bindBackdrop(instance, properties)
+	if not instance then
+		return instance
+	end
+	shared.themeBackdropBindings[instance] = copyTable(properties)
+	applyBackdropProperties(instance, properties)
+	return instance
+end
+
+function UI.refreshBackdrop(instance)
+	local overrides = instance and shared.themeBackdropBindings[instance]
+	if not overrides then
+		return false
+	end
+	applyBackdropProperties(instance, overrides)
+	return true
+end
+
+local function refreshWidgetBackdrop(parent, state)
+	if not parent or not state then return end
+	local enabled = shared.widgetBackdropsEnabled
+		and UI.tokens.backdrop.widgetsEnabled ~= false
+		and UI.tokens.backdrop.enabled ~= false
+	if enabled then
+		if not state.backdrop or not state.backdrop.Parent then
+			state.backdrop = UI.create("UIBackdrop", state.properties or {}, parent)
+			shared.autoWidgetBackdrops[state.backdrop] = parent
+		end
+		if state.originalTransparency ~= nil then
+			parent.BackgroundTransparency = state.transparency
+				or UI.tokens.backdrop.surfaceTransparency
+		end
+	else
+		if state.backdrop and state.backdrop.Parent == parent then
+			shared.autoWidgetBackdrops[state.backdrop] = nil
+			state.backdrop:Destroy()
+			state.backdrop = nil
+		end
+		if state.originalTransparency ~= nil then
+			parent.BackgroundTransparency = state.originalTransparency
+		end
+	end
+end
+
+function UI.widgetBackdrop(parent, properties, options)
+	if not parent then return nil end
+	options = options or {}
+	local state = shared.widgetBackdropSurfaces[parent]
+	if not state then
+		local transparency
+		pcall(function() transparency = parent.BackgroundTransparency end)
+		state = { originalTransparency = transparency }
+		shared.widgetBackdropSurfaces[parent] = state
+	end
+	state.properties = copyTable(properties)
+	state.transparency = options.transparency
+	refreshWidgetBackdrop(parent, state)
+	return state.backdrop
+end
+
+function UI.setWidgetBackdrops(enabled)
+	shared.widgetBackdropsEnabled = enabled == true
+	for instance in pairs(shared.themeBackdropBindings) do
+		if isAlive(instance) then
+			UI.refreshBackdrop(instance)
+		end
+	end
+	for parent, state in pairs(shared.widgetBackdropSurfaces) do
+		refreshWidgetBackdrop(parent, state)
+	end
+end
+
 local function assign(object, properties)
 	for key, value in pairs(properties or {}) do
 		local ok, message = pcall(function()
@@ -382,6 +558,10 @@ function UI.create(className, properties, parent)
 		object.Parent = parent
 	end
 
+	if object:IsA("UIBackdrop") then
+		UI.bindBackdrop(object, properties)
+	end
+
 	UI.track(object)
 
 	if object:IsA("ScreenGui") and UI.trackRoot then
@@ -424,6 +604,14 @@ do
 				warning = Color3.fromRGB(224, 168, 74),
 				error = Color3.fromRGB(231, 91, 91),
 				success = Color3.fromRGB(81, 184, 122),
+				chart1 = Color3.fromRGB(78, 121, 167),
+				chart2 = Color3.fromRGB(242, 142, 43),
+				chart3 = Color3.fromRGB(89, 161, 79),
+				chart4 = Color3.fromRGB(193, 60, 72),
+				chart5 = Color3.fromRGB(126, 86, 164),
+				chart6 = Color3.fromRGB(44, 125, 135),
+				chart7 = Color3.fromRGB(155, 114, 0),
+				chart8 = Color3.fromRGB(174, 76, 131),
 			},
 			space = { xs = 3, sm = 5, md = 8, lg = 12 },
 			radius = {
@@ -445,6 +633,7 @@ do
 				backgroundImageScaleType = "Crop",
 				contentTransparency = 0.78,
 			},
+			backdrop = copyTable(DEFAULT_BACKDROP),
 		}
 	end
 
@@ -563,6 +752,7 @@ do
 			type = copyTable(spec.type or {}),
 			font = copyTable(spec.font or {}),
 			window = copyTable(spec.window or {}),
+			backdrop = copyTable(spec.backdrop or {}),
 		}
 
 		if not shared.themes[name] then
@@ -581,9 +771,9 @@ do
 	end
 
 	local function mergeSpec(base, overrides)
-		local result = { color = {}, space = {}, radius = {}, type = {}, font = {}, window = {} }
+		local result = { color = {}, space = {}, radius = {}, type = {}, font = {}, window = {}, backdrop = {} }
 
-		for _, section in ipairs({ "color", "space", "radius", "type", "font", "window" }) do
+		for _, section in ipairs({ "color", "space", "radius", "type", "font", "window", "backdrop" }) do
 			for key, value in pairs(base[section] or {}) do
 				result[section][key] = value
 			end
@@ -1216,6 +1406,16 @@ do
 				end
 			end
 		end
+		for instance in pairs(shared.themeBackdropBindings) do
+			if isAlive(instance) then
+				UI.refreshBackdrop(instance)
+			end
+		end
+		for parent, state in pairs(shared.widgetBackdropSurfaces) do
+			if isAlive(parent) then
+				refreshWidgetBackdrop(parent, state)
+			end
+		end
 	end
 
 	local function buildColorMaps(oldColors, newColors)
@@ -1261,6 +1461,9 @@ do
 		end
 		for key, value in pairs(spec.window) do
 			UI.tokens.window[key] = value
+		end
+		for key, value in pairs(spec.backdrop or DEFAULT_BACKDROP) do
+			UI.tokens.backdrop[key] = value
 		end
 	end
 
@@ -1926,7 +2129,9 @@ if StudioAvailable and Studio then
 	require("@internal/theme_store")(UI)
 
 	local function applyStudioPreference(key)
-		if key == "monochrome" then
+		if key == "widgetBackdrops" then
+			UI.setWidgetBackdrops(Studio:GetSetting(key, true) ~= false)
+		elseif key == "monochrome" then
 			UI.setMonochrome(Studio:GetSetting(key, false) == true)
 		elseif key == "reduceMotion" then
 			UI.setReduceMotion(Studio:GetSetting(key, false) == true)
@@ -1955,6 +2160,7 @@ if StudioAvailable and Studio then
 	for _, key in ipairs({
 		"reduceMotion",
 		"diagnostics",
+		"widgetBackdrops",
 		"theme",
 		"monochrome",
 		"appearanceFont",

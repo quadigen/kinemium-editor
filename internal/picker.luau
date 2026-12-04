@@ -112,7 +112,7 @@ function picker.pick(options)
 	if mouse then
 		s.previousIcon = mouse.Icon
 		pcall(function()
-			mouse.Icon = "builtin://icons/Crosshair.svg"
+			mouse.Icon = "builtin://icons/Cursor.svg"
 		end)
 	end
 

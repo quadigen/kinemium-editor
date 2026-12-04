@@ -5,6 +5,23 @@ return function(ctx)
 	local UI = ctx.UI
 	local colors = UI.tokens.color
 	local tooltipSmoothTowards = ctx.tooltipSmoothTowards
+	local CHART_COLOR_KEYS = { "chart1", "chart2", "chart3", "chart4", "chart5", "chart6", "chart7", "chart8" }
+
+	local function linearChannel(value)
+		return value <= 0.04045 and value / 12.92 or ((value + 0.055) / 1.055) ^ 2.4
+	end
+
+	local function relativeLuminance(color)
+		return 0.2126 * linearChannel(color.R)
+			+ 0.7152 * linearChannel(color.G)
+			+ 0.0722 * linearChannel(color.B)
+	end
+
+	local function contrastRatio(a, b)
+		local lighter = math.max(relativeLuminance(a), relativeLuminance(b))
+		local darker = math.min(relativeLuminance(a), relativeLuminance(b))
+		return (lighter + 0.05) / (darker + 0.05)
+	end
 
 	function UI.graph(parent, position, size, options)
 		options = options or {}
@@ -12,16 +29,29 @@ return function(ctx)
 		local colors = UI.tokens.color
 		local UserInputService = game:GetService("UserInputService")
 
-		local palette = {
-			Color3.fromRGB(76, 114, 176),
-			Color3.fromRGB(221, 132, 82),
-			Color3.fromRGB(85, 168, 104),
-			Color3.fromRGB(196, 78, 82),
-			Color3.fromRGB(129, 114, 179),
-			Color3.fromRGB(147, 120, 96),
-			Color3.fromRGB(218, 139, 195),
-			Color3.fromRGB(140, 140, 140),
-		}
+		local function chartColor(index)
+			local key = CHART_COLOR_KEYS[((index - 1) % #CHART_COLOR_KEYS) + 1]
+			local color = options.palette and options.palette[((index - 1) % #CHART_COLOR_KEYS) + 1]
+			if typeof(color) ~= "Color3" then
+				color = UI.tokens.color[key]
+			end
+			local background = options.plotColor or UI.tokens.color.input
+			if contrastRatio(color, background) >= 3 then
+				return color
+			end
+
+			local target = relativeLuminance(background) > 0.45 and Color3.new(0, 0, 0) or Color3.new(1, 1, 1)
+			local low, high = 0, 1
+			for _ = 1, 10 do
+				local middle = (low + high) * 0.5
+				if contrastRatio(color:Lerp(target, middle), background) >= 3 then
+					high = middle
+				else
+					low = middle
+				end
+			end
+			return color:Lerp(target, high)
+		end
 
 		local interactive = options.interactive ~= false
 		local tickTextSize = options.tickTextSize or UI.tokens.type.caption
@@ -1131,7 +1161,9 @@ return function(ctx)
 				values = config.values or {},
 				xs = config.xs,
 				x0 = config.xStart or 0,
-				color = config.color or palette[((index - 1) % #palette) + 1],
+				color = config.color or chartColor(index),
+				autoColor = config.color == nil,
+				paletteIndex = ((index - 1) % #CHART_COLOR_KEYS) + 1,
 				fill = config.fill ~= nil and config.fill or options.fill ~= false,
 				fillTransparency = config.fillTransparency or options.fillTransparency or 0.8,
 				thickness = config.thickness or options.thickness or 1.5,
@@ -1322,6 +1354,22 @@ return function(ctx)
 		for index, config in ipairs(options.series or {}) do
 			table.insert(state.series, normalize(config, index))
 		end
+
+		table.insert(connections, UI.onThemeChanged(function()
+			if state.destroyed then
+				return
+			end
+			for _, series in ipairs(state.series) do
+				if series.autoColor then
+					series.color = chartColor(series.paletteIndex)
+				end
+			end
+			invalidate()
+			buildLegend()
+			if redraw then
+				redraw()
+			end
+		end))
 
 		buildLegend()
 		redraw()

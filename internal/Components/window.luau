@@ -284,15 +284,15 @@ return function(ctx)
 			end)
 		end
 
-		if options.backdrop == true then
-			UI.create("UIBackdrop", {
-				Enabled = true,
-				BlurRadius = options.backdropBlur or 16,
-				TintColor3 = options.backdropColor or colors.panel,
-				TintTransparency = options.backdropTransparency or 0.78,
-			}, panel)
-
-			panel.BackgroundTransparency = options.panelTransparency or 0.08
+		if options.backdrop ~= false then
+			local backdrop = UI.widgetBackdrop(panel, {
+				BlurRadius = options.backdropBlur,
+				TintColor3 = options.backdropColor,
+				TintTransparency = options.backdropTransparency,
+			}, { transparency = options.panelTransparency })
+			if backdrop then
+				panel.BackgroundTransparency = options.panelTransparency or UI.tokens.backdrop.surfaceTransparency
+			end
 		end
 
 		local backgroundImageLabel = UI.image(panel, "", UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1))
@@ -609,11 +609,7 @@ return function(ctx)
 
 			local panelTransparency = styleValue(props, "panelTransparency")
 
-			if options.backdrop == true or panelTransparency ~= nil then
-				if panelTransparency == nil then
-					panelTransparency = options.backdrop and 0.08 or 0
-				end
-
+			if panelTransparency ~= nil then
 				panel.BackgroundTransparency = panelTransparency
 			end
 

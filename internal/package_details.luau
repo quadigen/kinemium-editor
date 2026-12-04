@@ -54,11 +54,11 @@ local ICONS = {
 	id = "builtin://global-icons/fingerprint.svg",
 	namespace = "builtin://global-icons/at-sign.svg",
 	install = "builtin://global-icons/hard-drive-download.svg",
-	about = "builtin://global-icons/info.svg",
+	about = "builtin://global-icons/Info.svg",
 	details = "builtin://global-icons/file.svg",
 	dependencies = "builtin://global-icons/folder.svg",
 	versions = "builtin://global-icons/tag.svg",
-	warning = "builtin://global-icons/warning.svg",
+	warning = "builtin://global-icons/Warning.svg",
 	check = "builtin://global-icons/check.svg",
 }
 

@@ -758,34 +758,30 @@ return function(page, windowControls, gui)
 
 		local contentX = 118
 
-		local title = Instance.new("TextLabel")
+		local title = UI.label(
+			card,
+			manifest.Name or "Unknown Package",
+			UDim2.new(0, contentX, 0, 14),
+			UDim2.new(1, -(contentX + 170), 0, 24),
+			tokens.type.title,
+			tokens.color.text
+		)
 		title.Name = "Title"
-		title.BackgroundTransparency = 1
-		title.Position = UDim2.new(0, contentX, 0, 14)
-		title.Size = UDim2.new(1, -(contentX + 170), 0, 24)
-		title.Text = manifest.Name or "Unknown Package"
-		title.TextColor3 = tokens.color.text
-		title.TextSize = 18
-		title.TextXAlignment = Enum.TextXAlignment.Left
-		title.TextYAlignment = Enum.TextYAlignment.Center
-		title.Parent = card
 
 		local function pill(text, rightOffset, width)
-			local tag = Instance.new("TextLabel")
+			local tag = UI.label(
+				card,
+				text,
+				UDim2.new(1, -rightOffset - width, 0, 12),
+				UDim2.fromOffset(width, 22),
+				tokens.type.caption,
+				tokens.color.text
+			)
 			tag.Name = text
+			tag.BackgroundTransparency = 0
 			tag.BackgroundColor3 = tokens.color.surfaceAlt
-			tag.Position = UDim2.new(1, -rightOffset - width, 0, 12)
-			tag.Size = UDim2.fromOffset(width, 22)
-			tag.Text = text
-			tag.TextColor3 = tokens.color.text
-			tag.TextSize = 11
 			tag.TextXAlignment = Enum.TextXAlignment.Center
-			tag.TextYAlignment = Enum.TextYAlignment.Center
-			tag.Parent = card
-
-			local corner = Instance.new("UICorner")
-			corner.CornerRadius = UDim.new(0, 7)
-			corner.Parent = tag
+			UI.corner(tag, tokens.radius.md, "md")
 		end
 
 		local right = 14
@@ -808,19 +804,19 @@ return function(page, windowControls, gui)
 
 		pill(keyword, right, math.max(58, #keyword * 7 + 16))
 
-		local description = Instance.new("TextLabel")
+		local description = UI.label(
+			card,
+			manifest.Description or "No description provided.",
+			UDim2.new(0, contentX, 0, 42),
+			UDim2.new(1, -(contentX + 16), 0, 38),
+			tokens.type.body,
+			tokens.color.text
+		)
 		description.Name = "Description"
-		description.BackgroundTransparency = 1
-		description.Position = UDim2.new(0, contentX, 0, 42)
-		description.Size = UDim2.new(1, -(contentX + 16), 0, 38)
-		description.Text = manifest.Description or "No description provided."
-		description.TextColor3 = tokens.color.text
 		description.TextTransparency = 0.12
-		description.TextSize = 14
 		description.TextWrapped = true
-		description.TextXAlignment = Enum.TextXAlignment.Left
+		description.TextTruncate = Enum.TextTruncate.None
 		description.TextYAlignment = Enum.TextYAlignment.Top
-		description.Parent = card
 
 		local divider = Instance.new("Frame")
 		divider.BorderSizePixel = 0
@@ -830,36 +826,31 @@ return function(page, windowControls, gui)
 		divider.Size = UDim2.new(1, -(contentX + 16), 0, 1)
 		divider.Parent = card
 
-		local author = Instance.new("TextLabel")
-		author.Name = "Author"
-		author.BackgroundTransparency = 1
-		author.Position = UDim2.new(0, contentX, 1, -28)
-		author.Size = UDim2.new(0, 140, 0, 18)
-		author.Text = "by " .. (manifest.Author or "unknown")
-		author.TextColor3 = tokens.color.accent
-		author.TextSize = 13
-		author.TextXAlignment = Enum.TextXAlignment.Left
-		author.TextYAlignment = Enum.TextYAlignment.Center
-		author.Parent = card
-
-		local stats = Instance.new("TextLabel")
-		stats.Name = "Stats"
-		stats.BackgroundTransparency = 1
-		stats.AnchorPoint = Vector2.new(1, 0)
-		stats.Position = UDim2.new(1, -14, 1, -28)
-		stats.Size = UDim2.new(0, 220, 0, 18)
-
-		stats.Text = string.format(
-			"%s downloads   %s",
-			tostring(plugin.Downloads or 0),
-			string.sub(tostring(plugin.UpdatedAt or ""), 1, 10)
+		local author = UI.label(
+			card,
+			"by " .. (manifest.Author or "unknown"),
+			UDim2.new(0, contentX, 1, -28),
+			UDim2.fromOffset(140, 18),
+			tokens.type.body,
+			tokens.color.accent
 		)
+		author.Name = "Author"
 
-		stats.TextColor3 = tokens.color.subtext
-		stats.TextSize = 12
+		local stats = UI.label(
+			card,
+			string.format(
+				"%s downloads   %s",
+				tostring(plugin.Downloads or 0),
+				string.sub(tostring(plugin.UpdatedAt or ""), 1, 10)
+			),
+			UDim2.new(1, -14, 1, -28),
+			UDim2.fromOffset(220, 18),
+			tokens.type.small,
+			tokens.color.subtext
+		)
+		stats.Name = "Stats"
+		stats.AnchorPoint = Vector2.new(1, 0)
 		stats.TextXAlignment = Enum.TextXAlignment.Right
-		stats.TextYAlignment = Enum.TextYAlignment.Center
-		stats.Parent = card
 
 		local shadow = Instance.new("UIShadow")
 		shadow.BlurRadius = UDim.new(0, 8)
@@ -921,50 +912,43 @@ return function(page, windowControls, gui)
 
 		-- Title
 
-		local title = Instance.new("TextLabel")
+		local title = UI.label(
+			card,
+			manifest.Name or "Unknown Package",
+			UDim2.new(0, 10, 0, THUMBNAIL_HEIGHT + 9),
+			UDim2.new(1, -20, 0, 24),
+			tokens.type.title,
+			tokens.color.text
+		)
 		title.Name = "Title"
-		title.BackgroundTransparency = 1
-		title.Position = UDim2.new(0, 10, 0, THUMBNAIL_HEIGHT + 9)
-		title.Size = UDim2.new(1, -20, 0, 24)
-		title.Text = manifest.Name or "Unknown Package"
-		title.TextColor3 = tokens.color.text
-		title.TextSize = 16
-		title.TextXAlignment = Enum.TextXAlignment.Left
-		title.TextYAlignment = Enum.TextYAlignment.Center
-		title.Parent = card
 
 		-- Author/version
 
-		local metadata = Instance.new("TextLabel")
+		local metadata = UI.label(
+			card,
+			"by " .. (manifest.Author or "unknown") .. "    v" .. (manifest.Version or "?"),
+			UDim2.new(0, 10, 0, THUMBNAIL_HEIGHT + 34),
+			UDim2.new(1, -20, 0, 18),
+			tokens.type.small,
+			tokens.color.subtext
+		)
 		metadata.Name = "Metadata"
-		metadata.BackgroundTransparency = 1
-		metadata.Position = UDim2.new(0, 10, 0, THUMBNAIL_HEIGHT + 34)
-		metadata.Size = UDim2.new(1, -20, 0, 18)
-		metadata.Text = "by " .. (manifest.Author or "unknown") .. "    v" .. (manifest.Version or "?")
-		metadata.TextColor3 = tokens.color.subtext
-		metadata.TextSize = 12
-		metadata.TextXAlignment = Enum.TextXAlignment.Left
-		metadata.TextYAlignment = Enum.TextYAlignment.Center
-		metadata.Parent = card
 
 		-- Bottom metadata
 
-		local stats = Instance.new("TextLabel")
-		stats.Name = "Stats"
-		stats.BackgroundTransparency = 1
-		stats.Position = UDim2.new(0, 10, 1, -27)
-		stats.Size = UDim2.new(1, -20, 0, 18)
-		stats.Text = string.format(
-			"%s downloads   %s",
-			tostring(plugin.Downloads or 0),
-			string.sub(tostring(plugin.UpdatedAt or ""), 1, 10)
+		local stats = UI.label(
+			card,
+			string.format(
+				"%s downloads   %s",
+				tostring(plugin.Downloads or 0),
+				string.sub(tostring(plugin.UpdatedAt or ""), 1, 10)
+			),
+			UDim2.new(0, 10, 1, -27),
+			UDim2.new(1, -20, 0, 18),
+			tokens.type.small,
+			tokens.color.subtext
 		)
-
-		stats.TextColor3 = tokens.color.subtext
-		stats.TextSize = 12
-		stats.TextXAlignment = Enum.TextXAlignment.Left
-		stats.TextYAlignment = Enum.TextYAlignment.Center
-		stats.Parent = card
+		stats.Name = "Stats"
 
 		local shadow = Instance.new("UIShadow")
 		shadow.BlurRadius = UDim.new(0, 8)

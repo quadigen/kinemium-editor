@@ -88,7 +88,7 @@ panel.Visible = false
 panel.ClipsDescendants = true
 panel.Parent = UI.widgetOverlay()
 
-UI.backdrop(panel, 15, Color3.new(0, 0, 0))
+
 
 local scroller = Instance.new("ScrollingFrame")
 scroller.BackgroundTransparency = 1

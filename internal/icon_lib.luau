@@ -145,7 +145,7 @@ panel.Visible = false
 panel.ClipsDescendants = true
 panel.Parent = gui
 
-UI.backdrop(panel, 15, Color3.new(0, 0, 0))
+
 
 local inputHeight = UI.metrics.inputHeight
 local listTop = PAD + inputHeight + 6

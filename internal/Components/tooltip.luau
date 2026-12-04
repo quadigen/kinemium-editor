@@ -37,11 +37,11 @@ return function(ctx)
 
 		local offset = options.offset or Vector2.new(12, 20)
 
-		local textSize = options.textSize or 12
+		local textSize = options.textSize or UI.tokens.type.caption
 
 		local maxWidth = options.maxWidth
 
-		local backgroundTransparency = options.backgroundTransparency or 0
+		local backgroundTransparency = options.backgroundTransparency or UI.tokens.backdrop.surfaceTransparency
 
 		local borderTransparency = options.borderTransparency or 0
 
@@ -74,6 +74,7 @@ return function(ctx)
 			ZIndex = options.zIndex or 100000,
 		}, root)
 
+		UI.widgetBackdrop(tooltip)
 		UI.corner(tooltip, options.cornerRadius or UI.tokens.radius.sm, options.cornerRadius == nil and "sm" or nil)
 
 		local stroke = UI.stroke(tooltip, options.borderColor or colors.borderStrong, options.borderThickness or 1, 1)

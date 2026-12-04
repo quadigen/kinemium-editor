@@ -96,7 +96,7 @@ local toolbar = UI.create("ScrollingFrame", {
 local ruler = rect(content, "Ruler", UDim2.fromOffset(LEFT, TOOL), UDim2.new(1, -LEFT, 0, HEADER))
 ruler.ClipsDescendants = true
 local trackHeader =
-	label(content, "  BONE CHANNELS", UDim2.fromOffset(0, TOOL), UDim2.fromOffset(LEFT, HEADER), colors.subtext)
+	label(content, "  JOINTS", UDim2.fromOffset(0, TOOL), UDim2.fromOffset(LEFT, HEADER), colors.subtext)
 local body = UI.create("ScrollingFrame", {
 	Name = "Tracks",
 	Position = UDim2.fromOffset(0, TOOL + HEADER),
@@ -129,7 +129,7 @@ playTag.ZIndex = 9
 local inspector = rect(content, "Inspector", UDim2.new(0, 0, 1, -INSPECT - STATUS), UDim2.new(1, 0, 0, INSPECT))
 local status = label(
 	content,
-	"Select a rigged MeshPart, then click Rig.",
+	"Choose a character, select a joint, move it, then add a keyframe.",
 	UDim2.new(0, 8, 1, -STATUS),
 	UDim2.new(1, -16, 0, STATUS),
 	colors.subtext
@@ -559,7 +559,7 @@ end
 editFields = function()
 	syncBoneTool()
 	if not chosenBone or not sequence then
-		inspectorTitle.Text = "Select a bone channel to edit a pose"
+		inspectorTitle.Text = "Select a joint to animate"
 		if weightInput then
 			weightInput.Text = ""
 		end
@@ -593,7 +593,7 @@ local function startDragPreview(d)
 		return rig:SetBoneTransforms(transforms)
 	end)
 	if not ok or not applied then
-		msg("Direct bone preview unavailable. The pose will be applied on release.")
+		msg("Live joint preview is unavailable. The pose will be applied when you finish dragging.")
 		return false
 	end
 	return true
@@ -724,7 +724,7 @@ end
 
 local function addKey(all)
 	if not sequence or (not all and not chosenBone) then
-		msg("Select a rig and bone first.")
+		msg("Select a character and joint first.")
 		return
 	end
 	local t = timeOf(cursor)
@@ -735,7 +735,7 @@ local function addKey(all)
 		end
 	end
 	chosenTime = t
-	commit(all and "Keyed all bones." or "Keyframe inserted.")
+	commit(all and "Added keyframes for every joint." or "Keyframe added.")
 end
 local function deleteKey()
 	if not sequence or not chosenBone or not chosenTime or not findPose(chosenBone, chosenTime) then
@@ -755,7 +755,7 @@ local function moveKey(bone, old, new)
 		return
 	end
 	if findPose(bone, new) then
-		msg("Destination already has a key for this bone.")
+		msg("This joint already has a keyframe at that time.")
 		return
 	end
 	checkpoint()
@@ -776,7 +776,7 @@ local function copyKey()
 end
 local function pasteKey()
 	if not clipboard or not chosenBone or not sequence then
-		msg("Copy a pose and select a target bone.")
+		msg("Copy a pose, then select the joint you want to apply it to.")
 		return
 	end
 	checkpoint()
@@ -810,7 +810,7 @@ local function neighbor(dir)
 end
 setPlaying = function()
 	if not sequence or not track then
-		msg("Load a rig before playing.")
+		msg("Choose a character before playing.")
 		return
 	end
 	if playing then
@@ -986,14 +986,14 @@ closeSession = function()
 end
 local function openRig(mesh, source, host, newName)
 	if not mesh or not mesh:IsA("MeshPart") then
-		msg("Select a rigged MeshPart in Explorer.")
+		msg("Choose a character or model with joints.")
 		return false
 	end
 	local ok, names = pcall(function()
 		return mesh:GetBoneNames()
 	end)
 	if not ok or type(names) ~= "table" or #names == 0 then
-		msg("No bones found. Wait for the mesh to load, or choose a skinned mesh.")
+		msg("This model has no joints yet. Choose a character or model with a skeleton.")
 		return false
 	end
 	if source and not (source:IsA("Animation") or source:IsA("KeyframeSequence")) then
@@ -1090,7 +1090,7 @@ local function openRig(mesh, source, host, newName)
 	span = endFrame
 	body.CanvasPosition = Vector2.new(0, 0)
 	nameInput.Text, endInput.Text = sequence.Name, tostring(endFrame)
-	trackHeader.Text = "  " .. mesh.Name .. "  /  " .. tostring(#bones) .. " bones"
+	trackHeader.Text = "  " .. mesh.Name .. "  •  " .. tostring(#bones) .. " joints"
 	if setMode then
 		setMode(false)
 	end
@@ -1098,7 +1098,7 @@ local function openRig(mesh, source, host, newName)
 	render()
 	editFields()
 	if reload() then
-		msg("Loaded " .. mesh.Name .. ". Click a bone in the viewport or timeline to pose it.")
+		msg("Ready. Drag a joint in the viewport to pose it; the pose is saved as a keyframe.")
 	end
 	return true
 end
@@ -1168,76 +1168,70 @@ local function save()
 	msg("Saved " .. n .. " as an Animation instance. Save the project to persist it.")
 end
 
-local x = 6
-local function tool(text, w, callback, tip, icon)
+local advancedInspectorItems = {}
+local toolbarItems = {}
+local advancedMode = false
+local advancedToggle
+local function updateToolbar()
+	local offset = 6
+	for _, item in ipairs(toolbarItems) do
+		local visible = not item.advanced or advancedMode
+		item.object.Visible = visible
+		if visible then
+			item.object.Position = UDim2.fromOffset(offset, item.y or 4)
+			offset += item.width + 3
+		end
+	end
+	toolbar.CanvasSize = UDim2.fromOffset(offset + 6, 0)
+end
+local function addToolbarItem(object, width, advanced, y)
+	table.insert(toolbarItems, { object = object, width = width, advanced = advanced == true, y = y })
+	return object
+end
+local function tool(text, w, callback, tip, icon, advanced)
 	local o, _, rec = UI.button(
 		toolbar,
 		text,
-		UDim2.fromOffset(x, 4),
+		UDim2.fromOffset(0, 4),
 		UDim2.fromOffset(w, 24),
 		callback,
 		icon and { icon = icon, iconSize = 14 } or {}
 	)
+	addToolbarItem(o, w, advanced)
 	if tip and UI.tooltip then
 		UI.tooltip(o, tip)
 	end
-	x += w + 3
 	return o, rec
 end
-tool("Rig", 45, function()
+tool("Character", 82, function()
 	showPicker()
-end, "Choose a rig or start a new animation")
+end, "Choose a character or model to animate")
 tool("Save", 49, save)
-tool("First", 42, function()
-	seek(0)
-end, "First frame")
-tool("Prev", 42, function()
+advancedToggle = tool("Advanced", 72, function()
+	advancedMode = not advancedMode
+	advancedToggle.Text = advancedMode and "Simple" or "Advanced"
+	updateToolbar()
+	for _, object in ipairs(advancedInspectorItems) do
+		object.Visible = advancedMode
+	end
+	if advancedMode then
+		msg("Advanced timeline and pose controls shown.")
+	else
+		msg("Simple animation controls shown.")
+	end
+end, "Show or hide detailed timeline controls")
+tool("Previous", 60, function()
 	neighbor(-1)
 end, "Previous keyframe")
 local playButton, playRecord = tool("Play", 44, function()
 	setPlaying()
-end, "Play / pause")
-tool("Next", 42, function()
+end, "Play / pause the animation")
+tool("Next", 46, function()
 	neighbor(1)
 end, "Next keyframe")
-tool("Last", 42, function()
-	seek(endFrame)
-end, "Last frame")
-tool("Key", 48, function()
+tool("Add Keyframe", 82, function()
 	addKey(false)
-end, "Insert a key for the selected bone")
-tool("Key all", 56, function()
-	addKey(true)
-end, "Key every bone")
-tool("Delete", 60, deleteKey)
-tool("Undo", 48, function()
-	UI.history.undo()
-end)
-tool("Redo", 48, function()
-	UI.history.redo()
-end)
-tool("Zoom out", 68, function()
-	span = math.min(MAX_TIME * FPS, span * 1.5)
-	render()
-end, "Zoom out")
-tool("Zoom in", 62, function()
-	span = math.max(5, span / 1.5)
-	follow(cursor)
-	render()
-end, "Zoom in")
-tool("Fit", 36, function()
-	first = 0
-	span = math.max(endFrame, 5)
-	render()
-end)
-tool("Earlier", 53, function()
-	first = math.max(0, first - span / 2)
-	render()
-end, "Pan earlier")
-tool("Later", 47, function()
-	first = math.min(MAX_TIME * FPS - span, first + span / 2)
-	render()
-end, "Pan later")
+end, "Add a keyframe for the selected joint")
 local loopRecord
 local _loopButton
 _loopButton, loopRecord = tool("Loop", 48, function()
@@ -1250,20 +1244,59 @@ _loopButton, loopRecord = tool("Loop", 48, function()
 	if loopRecord then
 		UI.setButtonState(loopRecord, sequence.Loop and "selected" or nil)
 	end
-	msg(sequence.Loop and "Loop on." or "Loop off.")
-end)
-label(toolbar, "Frame", UDim2.fromOffset(x, 0), UDim2.fromOffset(42, TOOL), colors.subtext)
-x += 43
-frameInput = input(toolbar, "0", UDim2.fromOffset(x, 4), UDim2.fromOffset(54, 26))
-x += 58
-label(toolbar, "End", UDim2.fromOffset(x, 0), UDim2.fromOffset(29, TOOL), colors.subtext)
-x += 30
-endInput = input(toolbar, "120", UDim2.fromOffset(x, 4), UDim2.fromOffset(58, 24))
-toolbar.CanvasSize = UDim2.fromOffset(x + 64, 0)
+	msg(sequence.Loop and "Loop is on." or "Loop is off.")
+end, "Repeat the animation")
+tool("First", 42, function()
+	seek(0)
+end, "Go to the first frame", nil, true)
+tool("Last", 42, function()
+	seek(endFrame)
+end, "Go to the end", nil, true)
+tool("Key all", 56, function()
+	addKey(true)
+end, "Add keyframes for every joint", nil, true)
+tool("Delete", 60, deleteKey, "Delete the selected keyframe", nil, true)
+tool("Undo", 48, function()
+	UI.history.undo()
+end, "Undo the last edit", nil, true)
+tool("Redo", 48, function()
+	UI.history.redo()
+end, "Redo the last edit", nil, true)
+tool("Zoom out", 68, function()
+	span = math.min(MAX_TIME * FPS, span * 1.5)
+	render()
+end, "Zoom out of the timeline", nil, true)
+tool("Zoom in", 62, function()
+	span = math.max(5, span / 1.5)
+	follow(cursor)
+	render()
+end, "Zoom into the timeline", nil, true)
+tool("Fit", 36, function()
+	first = 0
+	span = math.max(endFrame, 5)
+	render()
+end, "Fit the animation in the timeline", nil, true)
+tool("Earlier", 53, function()
+	first = math.max(0, first - span / 2)
+	render()
+end, "Scroll earlier in time", nil, true)
+tool("Later", 47, function()
+	first = math.min(MAX_TIME * FPS - span, first + span / 2)
+	render()
+end, "Scroll later in time", nil, true)
+local frameLabel = label(toolbar, "Frame", UDim2.fromOffset(0, 0), UDim2.fromOffset(42, TOOL), colors.subtext)
+addToolbarItem(frameLabel, 43, true, 0)
+frameInput = input(toolbar, "0", UDim2.fromOffset(0, 4), UDim2.fromOffset(54, 26))
+addToolbarItem(frameInput, 58, true)
+local endLabel = label(toolbar, "End", UDim2.fromOffset(0, 0), UDim2.fromOffset(29, TOOL), colors.subtext)
+addToolbarItem(endLabel, 30, true, 0)
+endInput = input(toolbar, "120", UDim2.fromOffset(0, 4), UDim2.fromOffset(58, 24))
+addToolbarItem(endInput, 64, true)
+updateToolbar()
 
 inspectorTitle = label(
 	inspector,
-	"Select a bone channel to edit a pose",
+	"Select a joint to animate",
 	UDim2.fromOffset(8, 3),
 	UDim2.new(1, -16, 0, 24),
 	colors.subtext
@@ -1286,16 +1319,20 @@ end, {})
 moveToolRecord, rotateToolRecord = moveRecord, rotateRecord
 label(
 	inspector,
-	"Drag a viewport handle to pose the selected bone.",
+	"Choose a joint, move or rotate it, then add a keyframe.",
 	UDim2.fromOffset(158, 31),
 	UDim2.new(1, -166, 0, 24),
 	colors.subtext
 )
-UI.button(inspector, "Copy", UDim2.fromOffset(8, 60), UDim2.fromOffset(58, 24), copyKey, {})
-UI.button(inspector, "Paste", UDim2.fromOffset(70, 60), UDim2.fromOffset(58, 24), pasteKey, {})
+local copyButton = UI.button(inspector, "Copy", UDim2.fromOffset(8, 60), UDim2.fromOffset(58, 24), copyKey, {})
+local pasteButton = UI.button(inspector, "Paste", UDim2.fromOffset(70, 60), UDim2.fromOffset(58, 24), pasteKey, {})
 UI.button(inspector, "Reset", UDim2.fromOffset(132, 60), UDim2.fromOffset(68, 24), resetPose, {})
-label(inspector, "Weight", UDim2.fromOffset(208, 60), UDim2.fromOffset(48, 24), colors.subtext)
+local weightLabel = label(inspector, "Weight", UDim2.fromOffset(208, 60), UDim2.fromOffset(48, 24), colors.subtext)
 weightInput = input(inspector, "1", UDim2.fromOffset(256, 60), UDim2.fromOffset(48, 24))
+table.insert(advancedInspectorItems, copyButton)
+table.insert(advancedInspectorItems, pasteButton)
+table.insert(advancedInspectorItems, weightLabel)
+table.insert(advancedInspectorItems, weightInput)
 UI.tooltip(weightInput, "Blend weight of the selected bone pose")
 connect(weightInput.FocusLost, function()
 	local n = tonumber(weightInput.Text)
@@ -1317,7 +1354,11 @@ connect(weightInput.FocusLost, function()
 	chosenTime = t
 	commit("Updated pose weight.")
 end)
-label(inspector, "Esc cancels a handle drag.", UDim2.fromOffset(312, 60), UDim2.new(1, -320, 0, 20), colors.subtext)
+local escapeHint = label(inspector, "Esc cancels a handle drag.", UDim2.fromOffset(312, 60), UDim2.new(1, -320, 0, 20), colors.subtext)
+table.insert(advancedInspectorItems, escapeHint)
+for _, object in ipairs(advancedInspectorItems) do
+	object.Visible = false
+end
 connect(frameInput.FocusLost, function()
 	local n = tonumber(frameInput.Text)
 	if finite(n) then
@@ -1356,14 +1397,14 @@ local pickerTitle =
 	label(picker, "Create an animation", UDim2.fromOffset(16, 8), UDim2.new(0.55, -195, 0, 25), colors.text)
 label(
 	picker,
-	"Choose a rigged MeshPart from the scene, name the animation, then press Start.",
+	"Choose a 3D character or model, give your animation a name, then press Start.",
 	UDim2.fromOffset(16, 35),
 	UDim2.new(1, -32, 0, 21),
 	colors.subtext
 )
 local searchBox = UI.input(
 	picker,
-	"Filter rigs…",
+	"Search models…",
 	UDim2.fromOffset(16, 64),
 	UDim2.new(0.55, -20, 0, 26),
 	{ selectAllOnFocus = false }
@@ -1386,12 +1427,12 @@ local rigList = UI.create("ScrollingFrame", {
 local rigRows = rect(rigList, "RigRows", UDim2.fromOffset(0, 0), UDim2.new(1, -6, 0, 0))
 line(picker, UDim2.new(0.55, 8, 0, 64), UDim2.new(0, 1, 1, -104))
 local detail = rect(picker, "RigDetails", UDim2.new(0.55, 20, 0, 64), UDim2.new(0.45, -36, 1, -104))
-label(detail, "SELECTED RIG", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 21), colors.subtext)
-local selectedRigName = label(detail, "No rig selected", UDim2.fromOffset(0, 23), UDim2.new(1, 0, 0, 25), colors.text)
+label(detail, "SELECTED MODEL", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 21), colors.subtext)
+local selectedRigName = label(detail, "No model selected", UDim2.fromOffset(0, 23), UDim2.new(1, 0, 0, 25), colors.text)
 selectedRigName.TextTruncate = Enum.TextTruncate.AtEnd
 local selectedRigInfo = label(
 	detail,
-	"Select a MeshPart containing bones.",
+	"Choose a character or model with joints.",
 	UDim2.fromOffset(0, 49),
 	UDim2.new(1, 0, 0, 38),
 	colors.subtext
@@ -1432,21 +1473,23 @@ local discardButton = UI.button(
 		if sequence and not saved then
 			closeSession()
 			showPicker()
-			msg("Draft discarded. Choose a rig to start again.")
+			msg("Draft discarded. Choose a character to start again.")
 		end
 	end,
 	{}
 )
 pickerStatus =
-	label(picker, "Looking for rigged MeshParts…", UDim2.new(0, 16, 1, -32), UDim2.new(1, -32, 0, 25), colors.subtext)
+	label(picker, "Looking for animated models…", UDim2.new(0, 16, 1, -32), UDim2.new(1, -32, 0, 25), colors.subtext)
 local rigEntries, filteredRigs = {}, {}
 local selectedEntry
 local reuseExisting = false
+local pickerAdvanced = false
 local reuseButton, reuseRecord
+local openExistingButton, pickerAdvancedToggle
 local _reuseUnused
 reuseButton, _reuseUnused, reuseRecord = UI.button(
 	detail,
-	"Reuse host",
+	"Use existing animator",
 	UDim2.fromOffset(0, 191),
 	UDim2.new(0.5, -3, 0, 26),
 	function()
@@ -1455,8 +1498,8 @@ reuseButton, _reuseUnused, reuseRecord = UI.button(
 			UI.setButtonState(reuseRecord, reuseExisting and "selected" or nil)
 		end
 		msg(
-			reuseExisting and "Existing host allowed. Stop competing tracks before editing."
-				or "Use a temporary animation host only."
+			reuseExisting and "Using the character's existing animator. Stop other animations before editing."
+				or "Using a temporary animator for preview."
 		)
 	end,
 	{}
@@ -1497,15 +1540,18 @@ local function entryFor(mesh)
 	return { mesh = mesh, name = mesh.Name, path = path, count = #names }
 end
 local function updatePickerSelection()
-	selectedRigName.Text = selectedEntry and selectedEntry.name or "No rig selected"
-	selectedRigInfo.Text = selectedEntry and (tostring(selectedEntry.count) .. " bones  •  " .. selectedEntry.path)
-		or "Select a MeshPart containing bones."
+	selectedRigName.Text = selectedEntry and selectedEntry.name or "No model selected"
+	selectedRigInfo.Text = selectedEntry and (tostring(selectedEntry.count) .. " joints found")
+		or "Choose a character or model with a skeleton."
 	if startRecord then
 		UI.setButtonState(startRecord, selectedEntry and "selected" or nil)
 	end
 	discardButton.Visible = sequence ~= nil and not saved
 	local host = selectedEntry and selectedEntry.mesh.Parent and existingHost(selectedEntry.mesh)
-	reuseButton.Visible = host ~= nil
+	reuseButton.Visible = host ~= nil and pickerAdvanced
+	if openExistingButton then
+		openExistingButton.Visible = pickerAdvanced
+	end
 	if not host then
 		reuseExisting = false
 	end
@@ -1546,7 +1592,7 @@ local function drawPickerRows()
 		name.TextTruncate = Enum.TextTruncate.AtEnd
 		local count = label(
 			rigRows,
-			tostring(e.count) .. " bones",
+			tostring(e.count) .. " joints",
 			UDim2.new(1, -85, 0, y),
 			UDim2.fromOffset(77, PICK_ROW),
 			colors.subtext
@@ -1582,7 +1628,7 @@ local function useExplorerSelection()
 	local mesh = selectedObjects()
 	local e = entryFor(mesh)
 	if not e then
-		msg("Select a loaded rigged MeshPart in Explorer, then click Use selection.")
+		msg("Select a rigged character or model in Explorer, then click Use selected model.")
 		return
 	end
 	for _, row in ipairs(rigEntries) do
@@ -1610,7 +1656,7 @@ local function useExplorerSelection()
 			break
 		end
 	end
-	msg("Selected " .. e.name .. ". Enter a name and press Start.")
+	msg("Selected " .. e.name .. ". Give the animation a name and press Start.")
 end
 local function scanRigs()
 	scanRevision += 1
@@ -1620,7 +1666,7 @@ local function scanRigs()
 	if not previous then
 		previous = preferred
 	end
-	msg("Scanning Workspace for rigged MeshParts…")
+	msg("Looking for animated characters and models…")
 	task.spawn(function()
 		local found = {}
 		local ok, objects = pcall(function()
@@ -1665,14 +1711,14 @@ local function scanRigs()
 		end
 		filterRigs(true)
 		msg(
-			#found == 0 and "No loaded rigs found. Import a skinned mesh, then Refresh."
-				or (tostring(#found) .. " rig(s) found. Choose one and press Start.")
+			#found == 0 and "No animated models found. Add or import a character with joints, then Refresh."
+				or (tostring(#found) .. " model(s) found. Choose one and press Start.")
 		)
 	end)
 end
 UI.button(picker, "Refresh", UDim2.new(0.55, -174, 0, 8), UDim2.fromOffset(68, 26), scanRigs, {})
-UI.button(picker, "Use selection", UDim2.new(0.55, -100, 0, 8), UDim2.fromOffset(96, 26), useExplorerSelection, {})
-UI.button(detail, "Open selected animation", UDim2.fromOffset(0, 223), UDim2.new(1, 0, 0, 26), function()
+UI.button(picker, "Use selected model", UDim2.new(0.55, -100, 0, 8), UDim2.fromOffset(96, 26), useExplorerSelection, {})
+openExistingButton = UI.button(detail, "Open existing animation", UDim2.fromOffset(0, 255), UDim2.new(1, 0, 0, 26), function()
 	local mesh, source = selectedObjects()
 	mesh = mesh or (selectedEntry and selectedEntry.mesh)
 	if not source then
@@ -1685,11 +1731,17 @@ UI.button(detail, "Open selected animation", UDim2.fromOffset(0, 223), UDim2.new
 	end
 	local host = existingHost(mesh)
 	if host and (not reuseExisting or not selectedEntry or selectedEntry.mesh ~= mesh) then
-		msg("Select this rig and enable Reuse host first.")
+		msg("Select the matching model, then enable Use existing animator in More options.")
 		return
 	end
 	openRig(mesh, source, host)
 end, {})
+pickerAdvancedToggle = UI.button(detail, "More options", UDim2.fromOffset(0, 223), UDim2.new(1, 0, 0, 26), function()
+	pickerAdvanced = not pickerAdvanced
+	pickerAdvancedToggle.Text = pickerAdvanced and "Hide options" or "More options"
+	updatePickerSelection()
+end, {})
+UI.tooltip(pickerAdvancedToggle, "Existing animation and animation-controller options")
 connect(searchBox:GetPropertyChangedSignal("Text"), function()
 	filterRigs(true)
 end)
@@ -1731,12 +1783,12 @@ pickerClick = function(p)
 end
 function Animator.StartSelected()
 	if not selectedEntry then
-		msg("Choose a rigged MeshPart first.")
+		msg("Choose a character or model first.")
 		return false
 	end
 	local e = entryFor(selectedEntry.mesh)
 	if not e then
-		msg("This rig is no longer ready. Refresh the list.")
+		msg("This model is no longer available. Refresh the list.")
 		return false
 	end
 	local name = string.match(pickerName.Text or "", "^%s*(.-)%s*$")
@@ -1746,7 +1798,7 @@ function Animator.StartSelected()
 	end
 	local host = existingHost(e.mesh)
 	if host and not reuseExisting then
-		msg("This rig has an animation host. Toggle Reuse host to continue.")
+		msg("This character already has an animator. Open More options to use it.")
 		return false
 	end
 	return openRig(e.mesh, nil, host, name)
@@ -1920,6 +1972,7 @@ connect(RunService.Heartbeat, function(dt)
 	local loop = sequence ~= nil and sequence.Loop == true
 	if playRecord and lastPlayState ~= playing then
 		UI.setButtonState(playRecord, playing and "selected" or nil)
+		playButton.Text = playing and "Pause" or "Play"
 		lastPlayState = playing
 	end
 	if loopRecord and lastLoopState ~= loop then

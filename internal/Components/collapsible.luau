@@ -36,6 +36,15 @@ return function(ctx)
 			UI.frame(parent, position or UDim2.new(), size or UDim2.new(1, 0, 0, headerH), bgColor, radius)
 		frame.Name = options.name or title
 		frame.ClipsDescendants = true
+		if options.backdrop ~= false then
+			UI.widgetBackdrop(frame, nil, { transparency = options.backgroundTransparency })
+		end
+
+		local shadow = Instance.new("UIShadow")
+		shadow.Name = "Shadow"
+		shadow.Transparency = 0.8
+		shadow.BlurRadius = UDim.new(0, 0.8)
+		shadow.Parent = frame
 
 		if options.layoutOrder then
 			frame.LayoutOrder = options.layoutOrder

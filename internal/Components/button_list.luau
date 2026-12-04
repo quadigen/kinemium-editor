@@ -1,6 +1,22 @@
+local TextService = game:GetService("TextService")
+
 return function(ctx)
 	local UI = ctx.UI
 	local colors = UI.tokens.color
+
+	local function measureTextWidth(text, textSize)
+		local font = UI.tokens.font
+		local ok, face = pcall(Font.new, font.family, font.weight, font.style)
+		if ok then
+			local measured, bounds = pcall(function()
+					return TextService:GetTextSize(text, textSize, face, Vector2.new(10000, 1000))
+				end)
+			if measured then
+				return math.ceil(bounds.X)
+			end
+		end
+		return math.ceil((utf8.len(text) or #text) * textSize * 0.58)
+	end
 
 	function UI.buttonList(parent, position, size, buttons, options)
 		options = options or {}
@@ -9,8 +25,15 @@ return function(ctx)
 		local horizontal = options.direction == "horizontal"
 		local iconPrefix = options.iconPrefix or "builtin://global-icons/"
 
-		local BASE =
-			{ rowHeight = 22, gap = 0, iconSize = 14, textSize = 12, paddingX = 6, iconGap = 6, separatorSpace = 7 }
+		local BASE = {
+			rowHeight = 22,
+			gap = 0,
+			iconSize = 14,
+			textSize = UI.tokens.type.small,
+			paddingX = 6,
+			iconGap = 6,
+			separatorSpace = 7,
+		}
 
 		local scale = options.scale or 1
 		local rowHeight, gap, iconSize, textSize, paddingX, iconGap, separatorSpace, charWidth
@@ -52,7 +75,8 @@ return function(ctx)
 				return config.width
 			end
 			local text = tostring(config.text or config.label or config.name or "")
-			local width = math.ceil(#text * charWidth) + paddingX * 2
+			local measuredWidth = options.charWidth and math.ceil((utf8.len(text) or #text) * charWidth) or measureTextWidth(text, textSize)
+			local width = measuredWidth + paddingX * 2
 			if config.icon then
 				width += iconSize + iconGap
 			end
@@ -94,6 +118,7 @@ return function(ctx)
 		}, container)
 
 		local controller = { frame = container, layout = layout, items = {}, selected = options.selected }
+		local themeConnection
 
 		local function paint(item, hovered)
 			if not item.enabled then
@@ -323,12 +348,29 @@ return function(ctx)
 		end
 
 		function controller:Destroy()
+			if themeConnection then
+				themeConnection:Disconnect()
+				themeConnection = nil
+			end
 			UI.forgetButtons(container)
 			container:Destroy()
 		end
 
 		controller.buttonConfigs = buttons or {}
 		build()
+
+		themeConnection = UI.onThemeChanged(function()
+			if not UI.isAlive(container) then
+				return
+			end
+			BASE.textSize = UI.tokens.type.small
+			applyScale(scale)
+			layout.Padding = UDim.new(0, gap)
+			if autoSize and not horizontal then
+				container.Size = UDim2.fromOffset(computeAutoWidth(controller.buttonConfigs), 0)
+			end
+			build()
+		end)
 
 		return container, controller
 	end
