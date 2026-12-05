@@ -284,17 +284,6 @@ return function(ctx)
 			end)
 		end
 
-		if options.backdrop ~= false then
-			local backdrop = UI.widgetBackdrop(panel, {
-				BlurRadius = options.backdropBlur,
-				TintColor3 = options.backdropColor,
-				TintTransparency = options.backdropTransparency,
-			}, { transparency = options.panelTransparency })
-			if backdrop then
-				panel.BackgroundTransparency = options.panelTransparency or UI.tokens.backdrop.surfaceTransparency
-			end
-		end
-
 		local backgroundImageLabel = UI.image(panel, "", UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1))
 		backgroundImageLabel.Name = "BackgroundImage"
 		backgroundImageLabel.ZIndex = panel.ZIndex
@@ -500,6 +489,16 @@ return function(ctx)
 		content.Name = "Content"
 		content.ClipsDescendants = true
 
+		-- The content frame is the visible surface; a backdrop on the outer
+		-- panel is covered by this frame and cannot be seen.
+		if options.backdrop == true then
+			UI.widgetBackdrop(content, {
+				BlurRadius = options.backdropBlur,
+				TintColor3 = options.backdropColor,
+				TintTransparency = options.backdropTransparency,
+			})
+		end
+
 		local tabsController = nil
 
 		if hasTabs then
@@ -600,9 +599,12 @@ return function(ctx)
 				styleValue(props, "backgroundImageColor")
 			)
 			local themeTint = UI.tokens.window.contentTransparency
+			local backdropTransparency = options.backdrop == true and UI.widgetBackdropsActive()
+				and UI.tokens.backdrop.surfaceTransparency
+				or 0
 			local contentTransparency = props.contentTransparency
 				or options.contentTransparency
-				or (imageVisible and themeTint or options.contentTransparencyWithoutImage or 0)
+				or (imageVisible and themeTint or options.contentTransparencyWithoutImage or backdropTransparency)
 			local headerTransparency = styleValue(props, "headerTransparency") or (imageVisible and themeTint or 0)
 
 			panel.BackgroundColor3 = styleValue(props, "panelColor") or tokens.panel

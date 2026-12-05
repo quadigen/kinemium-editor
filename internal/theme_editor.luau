@@ -511,7 +511,7 @@ return function(scroller)
 
         local backdropSection = section(
             "Widget Backdrop",
-            "Shared UIBackdrop styling for editor widgets. New widget surfaces use the 3D viewport sample by default."
+            "Configure the appearance of supported widgets when backdrops are enabled."
         )
         local backdropIndex = 1
 

@@ -470,7 +470,10 @@ function Editor.new(options)
 		self.connections,
 		UserInputService.InputBegan:Connect(function(input)
 			if input.UserInputType == Enum.UserInputType.MouseButton1 then
-				self:tryBeginMoveAt(UserInputService:GetMouseLocation())
+				local point = UserInputService:GetMouseLocation()
+				if not self:hasNativeInputAt(point) then
+					self:tryBeginMoveAt(point)
+				end
 			end
 			self:onKey(input)
 		end)
@@ -588,7 +591,58 @@ function Editor:IsDragging()
 	return self.drag ~= nil
 end
 
-function Editor:Update() end
+function Editor:hasNativeInputAt(point)
+	local target = self:findAt(point, true)
+	return target ~= nil and target.HasNativeInput == true
+end
+
+function Editor:Update()
+	local nativeInput = self.enabled
+		and self.canPick
+		and not self:isMenuOpen()
+		and self:hasNativeInputAt(UserInputService:GetMouseLocation())
+
+	local hitActive = self.enabled and self.canPick and not nativeInput
+	if self.hit.Active ~= hitActive then
+		self.hit.Active = hitActive
+	end
+	if self.hit.Interactable ~= hitActive then
+		self.hit.Interactable = hitActive
+	end
+
+	local selectionActive = self.enabled and not nativeInput
+	if self.box.Active ~= selectionActive then
+		self.box.Active = selectionActive
+	end
+	if self.box.Interactable ~= selectionActive then
+		self.box.Interactable = selectionActive
+	end
+	if self.box.InputSink ~= selectionActive then
+		self.box.InputSink = selectionActive
+	end
+
+	for _, handle in pairs(self.handles) do
+		if handle.Active ~= selectionActive then
+			handle.Active = selectionActive
+		end
+		if handle.Interactable ~= selectionActive then
+			handle.Interactable = selectionActive
+		end
+		if handle.InputSink ~= selectionActive then
+			handle.InputSink = selectionActive
+		end
+	end
+
+	if self.rotateHandle.Active ~= selectionActive then
+		self.rotateHandle.Active = selectionActive
+	end
+	if self.rotateHandle.Interactable ~= selectionActive then
+		self.rotateHandle.Interactable = selectionActive
+	end
+	if self.rotateHandle.InputSink ~= selectionActive then
+		self.rotateHandle.InputSink = selectionActive
+	end
+end
 
 function Editor:Notify(text)
 	toastMessage("success", "Notification", text)
@@ -644,7 +698,10 @@ function Editor:findAt(point, includeLocked)
 				if obj:IsA("GuiObject") then
 					order += 1
 
-					if isVisibleChain(obj) and (includeLocked or not self:isLocked(obj)) then
+					-- Do not let the editor's own transparent viewport hit surface
+					-- mask project GUI objects while resolving native input targets.
+					local isEditorOverlay = obj == self.overlay or obj:IsDescendantOf(self.overlay)
+					if not isEditorOverlay and isVisibleChain(obj) and (includeLocked or not self:isLocked(obj)) then
 						local size = obj.AbsoluteSize
 						local center = obj.AbsolutePosition + size / 2
 						local v = point - center

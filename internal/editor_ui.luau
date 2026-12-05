@@ -20,7 +20,7 @@ local shared = {
 	themeBackdropBindings = setmetatable({}, { __mode = "k" }),
 	widgetBackdropSurfaces = setmetatable({}, { __mode = "k" }),
 	autoWidgetBackdrops = setmetatable({}, { __mode = "k" }),
-	widgetBackdropsEnabled = true,
+	widgetBackdropsEnabled = false,
 	themeFontFaces = setmetatable({}, { __mode = "k" }),
 	themeCornerRoles = setmetatable({}, { __mode = "k" }),
 	themes = {},
@@ -417,12 +417,19 @@ local function backdropProperties(config, overrides)
 	}
 end
 
-local function applyBackdropProperties(instance, overrides)
-	local properties = backdropProperties(UI.tokens.backdrop, overrides)
-	properties.Enabled = properties.Enabled
-		and shared.widgetBackdropsEnabled
+function UI.widgetBackdropsActive()
+	return shared.widgetBackdropsEnabled
 		and UI.tokens.backdrop.widgetsEnabled ~= false
 		and UI.tokens.backdrop.enabled ~= false
+end
+
+local function applyBackdropProperties(instance, overrides)
+	local properties = backdropProperties(UI.tokens.backdrop, overrides)
+	local parent = shared.autoWidgetBackdrops[instance]
+	local state = parent and shared.widgetBackdropSurfaces[parent]
+	properties.Enabled = properties.Enabled
+		and UI.widgetBackdropsActive()
+		and (not state or state.enabled ~= false)
 	for key, value in pairs(properties) do
 		pcall(function()
 			instance[key] = value
@@ -450,28 +457,39 @@ end
 
 local function refreshWidgetBackdrop(parent, state)
 	if not parent or not state then return end
-	local enabled = shared.widgetBackdropsEnabled
-		and UI.tokens.backdrop.widgetsEnabled ~= false
-		and UI.tokens.backdrop.enabled ~= false
-	if enabled then
-		if not state.backdrop or not state.backdrop.Parent then
-			state.backdrop = UI.create("UIBackdrop", state.properties or {}, parent)
-			shared.autoWidgetBackdrops[state.backdrop] = parent
-		end
-		if state.originalTransparency ~= nil then
-			parent.BackgroundTransparency = state.transparency
-				or UI.tokens.backdrop.surfaceTransparency
-		end
-	else
-		if state.backdrop and state.backdrop.Parent == parent then
-			shared.autoWidgetBackdrops[state.backdrop] = nil
-			state.backdrop:Destroy()
-			state.backdrop = nil
-		end
-		if state.originalTransparency ~= nil then
+
+	-- Keep a stable instance even while the feature is disabled. Callers may
+	-- retain references to the UIBackdrop and toggle it later.
+	if not state.backdrop or state.backdrop.Parent ~= parent then
+		state.backdrop = UI.create("UIBackdrop", state.properties or {}, parent)
+		shared.autoWidgetBackdrops[state.backdrop] = parent
+	end
+
+	local enabled = UI.widgetBackdropsActive()
+	local properties = backdropProperties(UI.tokens.backdrop, state.properties)
+	state.backdrop.Enabled = enabled and state.enabled ~= false and properties.Enabled
+
+	if state.manageTransparency ~= false then
+		if enabled then
+			if state.originalTransparency ~= nil then
+				parent.BackgroundTransparency = state.transparency
+					or UI.tokens.backdrop.surfaceTransparency
+			end
+		elseif state.originalTransparency ~= nil then
 			parent.BackgroundTransparency = state.originalTransparency
 		end
 	end
+end
+
+function UI.setWidgetBackdropEnabled(parent, enabled)
+	local state = parent and shared.widgetBackdropSurfaces[parent]
+	if not state then
+		return false
+	end
+
+	state.enabled = enabled == true
+	refreshWidgetBackdrop(parent, state)
+	return true
 end
 
 function UI.widgetBackdrop(parent, properties, options)
@@ -486,6 +504,7 @@ function UI.widgetBackdrop(parent, properties, options)
 	end
 	state.properties = copyTable(properties)
 	state.transparency = options.transparency
+	state.manageTransparency = options.manageTransparency ~= false
 	refreshWidgetBackdrop(parent, state)
 	return state.backdrop
 end
@@ -2130,7 +2149,7 @@ if StudioAvailable and Studio then
 
 	local function applyStudioPreference(key)
 		if key == "widgetBackdrops" then
-			UI.setWidgetBackdrops(Studio:GetSetting(key, true) ~= false)
+			UI.setWidgetBackdrops(Studio:GetSetting(key, false) == true)
 		elseif key == "monochrome" then
 			UI.setMonochrome(Studio:GetSetting(key, false) == true)
 		elseif key == "reduceMotion" then

@@ -2631,7 +2631,7 @@ function CodeEditor.new(parent)
 	self:bindTheme(editor, "GutterColor3", "panel")
 
 	self.Highlighter = UI.create("SyntaxHighlighter", { Parent = editor })
-	UI.widgetBackdrop(editor)
+	UI.widgetBackdrop(editor, nil, { manageTransparency = false })
 
 	local statusBar =
 		UI.frame(parent, UDim2.new(0, 0, 1, -STATUS_HEIGHT), UDim2.new(1, 0, 0, STATUS_HEIGHT), C("panel"), 0)
@@ -2965,8 +2965,6 @@ function CodeEditor:bindWindowBackground(parent, content, source)
 
 	local image = UI.image(background, "", UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1))
 	local tint = UI.frame(background, UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1))
-	local backdrop = self.TextBox:FindFirstChildOfClass("UIBackdrop")
-
 	local function syncBackground()
 		local visible = source.Visible
 		background.Visible = visible
@@ -2979,7 +2977,7 @@ function CodeEditor:bindWindowBackground(parent, content, source)
 		self.TabStrip.BackgroundTransparency = visible and 1 or 0
 		self.StatusBar.BackgroundTransparency = visible and 1 or 0
 		self.TextBox.BackgroundTransparency = visible and 1 or 0.3
-		backdrop.Enabled = not visible
+		UI.setWidgetBackdropEnabled(self.TextBox, not visible)
 	end
 
 	for _, property in ipairs({ "Visible", "Image", "ImageColor3", "ScaleType", "ImageTransparency" }) do

@@ -133,7 +133,7 @@ local function buildCategories()
 							kind = "switch",
 							key = "widgetBackdrops",
 							title = "Widget Backdrops",
-							description = "Give editor windows, cards, menus and popups a sampled 3D glass backdrop.",
+							description = "Enable sampled 3D glass backdrops for supported editor widgets. Disabled by default.",
 						},
 						{
 							kind = "switch",
@@ -653,7 +653,7 @@ local function buildCategories()
 		name = "Plugins",
 		icon = "builtin://global-icons/package.svg",
 		group = "Advanced",
-		description = "Configure settings declared by installed native extensions.",
+		description = "Configure settings registered by Luau plugins and installed native extensions.",
 		sections = {},
 	}
 	local nativeLoader
@@ -730,14 +730,88 @@ local function buildCategories()
 			end
 		end
 	end
+	local pluginService
+	pcall(function()
+		pluginService = game:GetService("Plugin")
+	end)
+	if pluginService then
+		local ok, registeredSettings = pcall(function()
+			return pluginService:GetRegisteredSettings()
+		end)
+		if ok and type(registeredSettings) == "table" then
+			local sectionsByPlugin = {}
+			local sectionOrder = {}
+			for _, setting in ipairs(registeredSettings) do
+				local pluginId = tostring(setting.PluginId or "")
+				local pluginName = tostring(setting.PluginName or pluginId or "Luau plugin")
+				local settingKey = tostring(setting.Key or "")
+				local settingType = tostring(setting.Type or "string")
+				if pluginId ~= "" and settingKey ~= "" then
+					local section = sectionsByPlugin[pluginId]
+					if not section then
+						section = {
+							title = pluginName,
+							rows = {},
+						}
+						sectionsByPlugin[pluginId] = section
+						table.insert(sectionOrder, pluginId)
+					end
+					local row = {
+						key = "luau-plugin:" .. pluginId .. ":" .. settingKey,
+						title = tostring(setting.Label or settingKey),
+						description = tostring(setting.Description or ""),
+						valueType = settingType,
+						getValue = function()
+							local readOk, value = pcall(function()
+								return pluginService:GetPluginSetting(pluginId, settingKey)
+							end)
+							if readOk and value ~= nil then
+								return value
+							end
+							return setting.Value
+						end,
+						setValue = function(value)
+							local writeOk, stored, err = pcall(function()
+								return pluginService:SetPluginSetting(pluginId, settingKey, value)
+							end)
+						if not writeOk or stored ~= true then
+							UI.toast("luau-plugin-setting", {
+								type = "error",
+								title = "Could not save plugin setting",
+								message = tostring(writeOk and err or stored),
+							})
+							return false
+						end
+						return true
+						end,
+					}
+					if settingType == "boolean" then
+						row.kind = "switch"
+					elseif settingType == "select" then
+						row.kind = "dropdown"
+						row.items = setting.Options or {}
+					else
+						row.kind = "input"
+						row.minimum = setting.HasMin and setting.Min or nil
+						row.maximum = setting.HasMax and setting.Max or nil
+						row.step = setting.HasStep and setting.Step or nil
+					end
+					table.insert(section.rows, row)
+				end
+			end
+			for _, pluginId in ipairs(sectionOrder) do
+				table.insert(pluginSettingsCategory.sections, sectionsByPlugin[pluginId])
+			end
+		end
+	end
 	if #pluginSettingsCategory.sections == 0 then
 		table.insert(pluginSettingsCategory.sections, {
-			title = "Native Extensions",
+			title = "Plugins",
 			rows = {
 				{
 					kind = "value",
-					title = "No native extensions installed",
-					value = "Install extensions from Marketplace to see their settings here.",
+					title = "No plugin settings registered",
+					value = "Luau plugins register settings through Plugin:RegisterSetting(); native extensions declare them in extension.json.",
 					valueWidth = 300,
 				},
 			},

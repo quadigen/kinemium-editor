@@ -155,7 +155,7 @@ local panel, content = UI.window(
 	theme.InspectorCoordinates.Position,
 	theme.InspectorCoordinates.Size,
 	"Inspector",
-	{ managedLayout = true }
+	{ managedLayout = true, backdrop = true }
 )
 panel:GetPropertyChangedSignal("Visible"):Connect(function()
 	StudioThemeService:SetDockWindowVisible("Inspector", panel.Visible)

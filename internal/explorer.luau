@@ -26,6 +26,7 @@ local gui = UI.widgetOverlay()
 local panel, tabContent, _, windowControls =
 	UI.window("Explorer", theme.ExplorerCoordinates.Position, theme.ExplorerCoordinates.Size, "Explorer", {
 		managedLayout = true,
+		backdrop = true,
 		minSize = Vector2.new(24, 24),
 		tabs = {
 			"Explorer",
@@ -94,6 +95,7 @@ local function floatTab(name, point)
 	local window, pageHolder, _, controls =
 		UI.window("Detached" .. name, UDim2.fromOffset(x, y), UDim2.fromOffset(width, height), name, {
 			closable = true,
+			backdrop = true,
 			onClose = function()
 				dockTab(name)
 			end,
@@ -2167,8 +2169,13 @@ local function scanForRenames()
 	local count = #indexedNodes
 	for _ = 1, math.min(NAME_SCAN_BATCH, count) do
 		local entry = indexedNodes[nameScanCursor]
-		if entry.name ~= entry.instance.Name then
-			invalidateTree()
+		-- Native extension unload can destroy instances between Explorer
+		-- index builds. A stale Instance proxy throws on property access.
+		local accessible, currentName = pcall(function()
+			return entry.instance.Name
+		end)
+		if not accessible or entry.name ~= currentName then
+			invalidateTree(true)
 			return
 		end
 		nameScanCursor += 1
