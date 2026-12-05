@@ -26,6 +26,18 @@ return function(ctx)
 		title.TextXAlignment = Enum.TextXAlignment.Left
 
 		local color = initialColor or Color3.new(1, 1, 1)
+		-- HSV colors have fractional channels; %X requires integer byte values.
+		local function colorChannelToByte(channel)
+			return math.floor(math.clamp(channel, 0, 1) * 255 + 0.5)
+		end
+		local function colorToHex(value)
+			return string.format(
+				"#%02X%02X%02X",
+				colorChannelToByte(value.R),
+				colorChannelToByte(value.G),
+				colorChannelToByte(value.B)
+			)
+		end
 		local hue, saturation, value = color:ToHSV()
 		local draggingSquare, draggingHue = false, false
 		local redraw
@@ -114,7 +126,7 @@ return function(ctx)
 			UI.label(picker, "HEX", UDim2.fromOffset(10, 208), UDim2.fromOffset(28, 20), 11, colors.subtext)
 		hexLabel.TextXAlignment = Enum.TextXAlignment.Left
 		local hexInput = UI.input(picker, "#FFFFFF", UDim2.fromOffset(42, 205), UDim2.new(1, -52, 0, 24), {
-			text = string.format("#%02X%02X%02X", color.R * 255, color.G * 255, color.B * 255),
+			text = colorToHex(color),
 			maxLength = 7,
 			textSize = 12,
 		})
@@ -157,7 +169,7 @@ return function(ctx)
 			square.BackgroundColor3 = Color3.fromHSV(hue, 1, 1)
 			squareCursor.Position = UDim2.new(saturation, -6, 1 - value, -6)
 			hueCursor.Position = UDim2.new(hue, -2, 0, -2)
-			hexInput.Text = string.format("#%02X%02X%02X", color.R * 255, color.G * 255, color.B * 255)
+			hexInput.Text = colorToHex(color)
 		end
 
 		local function updateColor(notify)
@@ -254,7 +266,7 @@ return function(ctx)
 			}, swatches)
 			if UI.registerFocusable then UI.registerFocusable(swatchButton) end
 			if UI.setAccessibleName then
-				UI.setAccessibleName(swatchButton, string.format("Set color to #%02X%02X%02X", preset.R * 255, preset.G * 255, preset.B * 255))
+				UI.setAccessibleName(swatchButton, "Set color to " .. colorToHex(preset))
 			end
 			local swatchFocus = UI.stroke(swatchButton, colors.focus, 2, 1)
 			swatchButton.SelectionGained:Connect(function() swatchFocus.Transparency = 0 end)

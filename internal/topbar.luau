@@ -231,6 +231,20 @@ local function fireRoute(route)
 		return
 	end
 
+	-- The Projects page is owned by Home, not by the editor toolbar itself.
+	-- Use its registered controller when no native route bridge is available.
+	local projectManager = UI.ProjectManager
+	if projectManager then
+		if route == "open_projects" and projectManager.showProjects then
+			projectManager.showProjects()
+			return
+		elseif route == "new_project" and projectManager.openCreateProject then
+			projectManager.showProjects()
+			projectManager.openCreateProject()
+			return
+		end
+	end
+
 	local windowName = string.match(route, "^toggle_(.+)$")
 
 	if windowName then

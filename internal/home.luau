@@ -121,6 +121,7 @@ UI.root().Enabled = false
 UI.RootOverlay().Enabled = false
 
 local project_active = project_manager(windowControls.pages.Projects, windowControls, gui)
+UI.ProjectManager = project_active
 ensureMarketplace = plugin_marketplace(windowControls.pages.Marketplace, windowControls, gui)
 credits_page(windowControls.pages.Credits, windowControls, gui)
 user(windowControls.pages.Settings, false)

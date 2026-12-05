@@ -9,6 +9,7 @@ local exporter = require("@internal/exporter")
 
 local Project = game.Project
 local Dialog = game.DialogService
+local UserInputService = game:GetService("UserInputService")
 local tokens = UI.tokens
 
 local DEFAULT_ICON = "builtin://icons/Folder.svg"
@@ -121,6 +122,20 @@ return function(page, windowControls, gui)
 		end
 	end
 
+	local function showProjects()
+		windowControls.selectTab("Projects")
+		if refreshList then
+			refreshList()
+		end
+		gui.Enabled = true
+		UI.root().Enabled = false
+		UI.widgetOverlay().Enabled = false
+		UI.RootOverlay().Enabled = false
+		if shared.ScriptLayer then
+			shared.ScriptLayer.Enabled = false
+		end
+	end
+
 	local function openProject(project)
 		if IsWeb then
 			local opened = Project:SetActiveProject(project.Path)
@@ -129,6 +144,39 @@ return function(page, windowControls, gui)
 			else
 				notify("error", "Could not open project", project.Path)
 			end
+			return
+		end
+
+		-- Android runs inside one Activity, so load the project in-place instead
+		-- of asking the native desktop launcher to spawn another engine process.
+		if UserInputService.TouchEnabled then
+			local active = Project:GetActiveProject()
+			if active and active.Path ~= project.Path then
+				local dirtyOk, dirty = pcall(function()
+					return Project:HasUnsavedChanges()
+				end)
+				if not dirtyOk then
+					notify("error", "Could not check unsaved changes", tostring(dirty))
+					return
+				end
+				if dirty then
+					notify("warning", "Unsaved changes", "Save the current project before switching projects.")
+					return
+				end
+			end
+
+			local ok, opened = pcall(function()
+				return Project:OpenProject(project.Path)
+			end)
+			if not ok or not opened then
+				notify(
+					"error",
+					"Could not open project",
+					ok and "The engine could not load this project." or tostring(opened)
+				)
+				return
+			end
+			showProject(project)
 			return
 		end
 
@@ -820,6 +868,7 @@ return function(page, windowControls, gui)
 
 	local deleteButton, deleteRecord, deleteIcon
 	local editButton, editRecord, editIcon
+	local openButton, openRecord, openIcon
 
 	local function updateControls()
 		local enabled = selectedProject ~= nil
@@ -831,6 +880,10 @@ return function(page, windowControls, gui)
 		editRecord.enabled = enabled
 		editButton.Active = enabled
 		editIcon.ImageTransparency = enabled and 0 or 0.6
+
+		openRecord.enabled = enabled
+		openButton.Active = enabled
+		openIcon.ImageTransparency = enabled and 0 or 0.6
 	end
 
 	deleteButton, deleteRecord, deleteIcon = UI.iconButton(
@@ -893,6 +946,22 @@ return function(page, windowControls, gui)
 	)
 	UI.tooltip(editButton, "Edit the selected project", { placement = "below" })
 
+	openButton, openRecord, openIcon = UI.iconButton(
+		controls,
+		"builtin://global-icons/folder.svg",
+		UDim2.new(1, -(BUTTON_SIZE * 3 + GAP * 2), 0, 0),
+		UDim2.fromOffset(BUTTON_SIZE, BUTTON_SIZE),
+		function()
+			if selectedProject then
+				openProject(selectedProject)
+			end
+		end,
+		{
+			bgTransparency = 0,
+		}
+	)
+	UI.tooltip(openButton, "Open the selected project", { placement = "below" })
+
 	local function openCreateProject()
 		createController:SetProjectProperties(nil)
 		createController:Open()
@@ -901,7 +970,7 @@ return function(page, windowControls, gui)
 	local newProject = UI.iconButton(
 		controls,
 		"builtin://global-icons/plus.svg",
-		UDim2.new(1, -(BUTTON_SIZE * 3 + GAP * 2), 0, 0),
+		UDim2.new(1, -(BUTTON_SIZE * 4 + GAP * 3), 0, 0),
 		UDim2.fromOffset(BUTTON_SIZE, BUTTON_SIZE),
 		openCreateProject,
 		{
@@ -941,7 +1010,7 @@ return function(page, windowControls, gui)
 		local importProjectButton = UI.iconButton(
 			controls,
 			"builtin://global-icons/folder.svg",
-			UDim2.new(1, -(BUTTON_SIZE * 4 + GAP * 3), 0, 0),
+			UDim2.new(1, -(BUTTON_SIZE * 5 + GAP * 4), 0, 0),
 			UDim2.fromOffset(BUTTON_SIZE, BUTTON_SIZE),
 			importProject,
 			{ bgTransparency = 0 }
@@ -953,7 +1022,7 @@ return function(page, windowControls, gui)
 		controls,
 		"Search projects…",
 		UDim2.new(0, 0, 0, 0),
-		UDim2.new(1, -((BUTTON_SIZE + GAP) * (Sync.available and 4 or 3)), 0, BUTTON_SIZE),
+		UDim2.new(1, -((BUTTON_SIZE + GAP) * (Sync.available and 5 or 4)), 0, BUTTON_SIZE),
 		{
 			text = "",
 			maxLength = 64,
@@ -1305,7 +1374,9 @@ return function(page, windowControls, gui)
 
 	return {
 		showProject = showProject,
+		showProjects = showProjects,
 		openProject = openProject,
+		openCreateProject = openCreateProject,
 		refreshList = refreshList,
 	}
 end
