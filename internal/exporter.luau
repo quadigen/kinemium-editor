@@ -157,9 +157,12 @@ local function resolveOutput(name)
 		if name == "Windows" and not string.match(string.lower(nameWithExtension), "%.exe$") then
 			return nameWithExtension .. ".exe"
 		end
+		if name == "Android" and not string.match(string.lower(nameWithExtension), "%.apk$") then
+			return nameWithExtension .. ".apk"
+		end
 		return nameWithExtension
 	end
-	return values.General.projectName .. (store.format == "AAB" and ".aab" or ".apk")
+	return values.General.projectName
 end
 
 local function updateStatus()
@@ -296,8 +299,13 @@ local COMPRESS = { "None", "Fast", "Best" }
 local WEB_COMPRESS = { "None", "Gzip", "Brotli" }
 local DESKTOP_ARCH = { "x86_64", "arm64" }
 
-local OS_TAG = { Windows = "windows", Linux = "linux", MacOS = "macos" }
+local OS_TAG = { Windows = "windows", Linux = "linux", MacOS = "macos", Android = "android", Web = "web" }
 local ARCH_TAG = { x86_64 = "x86_64", arm64 = "arm64" }
+-- Platforms that can't host the game server: Client + Server exports only
+-- the client for them, connecting to the General page's server address.
+local CLIENT_ONLY = { Android = true, Web = true }
+-- Fixed architectures: one APK holds every Android ABI, the web runs WebAssembly.
+local FIXED_ARCH = { Android = "universal", Web = "wasm32" }
 
 local ENABLED_FIELD = {
 	key = "enabled",
@@ -342,6 +350,24 @@ local pages = {
 				options = { "Client + Server", "Single Player" },
 				default = "Client + Server",
 				tooltip = "Single Player exports one game executable and its runtime dependencies.",
+			},
+			{
+				key = "serverAddress",
+				label = "Server Address",
+				type = "text",
+				default = "127.0.0.1",
+				validate = notEmpty("Server address"),
+				tooltip = "Where Client + Server clients connect. Phones and browsers need your server's public address or domain.",
+			},
+			{
+				key = "serverPort",
+				label = "Server Port",
+				type = "number",
+				default = 8080,
+				min = 1,
+				max = 65535,
+				decimals = 0,
+				tooltip = "The port the exported server listens on and clients connect to.",
 			},
 			{
 				key = "clean",
@@ -531,7 +557,6 @@ local pages = {
 
 	{
 		Name = "Android",
-		Unavailable = true,
 		Icon = "builtin://global-icons/android.png",
 		OpenCallback = function() end,
 		CloseCallback = function() end,
@@ -543,13 +568,15 @@ local pages = {
 				type = "dropdown",
 				options = { "APK", "AAB" },
 				default = "APK",
+				unavailable = "Exports are APKs. Google Play app bundles (AAB) aren't supported yet.",
 			},
 			{
 				key = "arch",
 				label = "Architecture",
 				type = "dropdown",
-				options = { "arm64-v8a", "armeabi-v7a", "x86_64" },
-				default = "arm64-v8a",
+				options = { "arm64-v8a + x86_64" },
+				default = "arm64-v8a + x86_64",
+				unavailable = "One APK runs on arm64 phones and x86_64 emulators and Chromebooks.",
 			},
 			{
 				key = "mode",
@@ -560,31 +587,59 @@ local pages = {
 				unavailable = "Export uses prebuilt release templates.",
 			},
 			{
+				key = "output",
+				label = "Output Name",
+				type = "text",
+				default = "Game.apk",
+				validate = fileName("Output name"),
+			},
+			{
 				key = "package",
 				label = "Package Name",
 				type = "text",
-				default = "com.example.game",
+				default = "dev.kinemium.game.mygame",
 				validate = reverseDomain("Package name"),
+				tooltip = "The app's ID on Android. Each game needs its own; keep it the same for every update.",
 			},
-			{ key = "versionCode", label = "Version Code", type = "number", default = 1, min = 1, decimals = 0 },
-			{ key = "minSdk", label = "Min SDK", type = "number", default = 24, min = 1, max = 99, decimals = 0 },
-			{ key = "icon", label = "Icon", type = "text", default = "", placeholder = "path/to/icon.png" },
-			{ key = "sign", label = "Sign Package", type = "checkbox", default = false },
 			{
-				key = "keystore",
-				label = "Keystore",
+				key = "versionCode",
+				label = "Version Code",
+				type = "number",
+				default = 1,
+				min = 1,
+				decimals = 0,
+				unavailable = "Exports keep the Kinemium app's version code.",
+			},
+			{
+				key = "minSdk",
+				label = "Min SDK",
+				type = "number",
+				default = 30,
+				min = 1,
+				max = 99,
+				decimals = 0,
+				unavailable = "Kinemium runs on Android 11 (SDK 30) and later.",
+			},
+			{
+				key = "icon",
+				label = "Icon",
 				type = "text",
 				default = "",
-				placeholder = "path/to/release.keystore",
-				dependsOn = "sign",
-				required = true,
+				placeholder = "path/to/icon.png",
+				unavailable = "Exports use the Kinemium app icon for now.",
+			},
+			{
+				key = "sign",
+				label = "Sign Package",
+				type = "checkbox",
+				default = true,
+				unavailable = "Signed automatically with your Kinemium Android key (android-signing.key in your user data folder). Back it up: updates must be signed with the same key.",
 			},
 		},
 	},
 
 	{
-		Name = "Emscripten",
-		Unavailable = true,
+		Name = "Web",
 		Icon = "builtin://global-icons/emscripten.png",
 		OpenCallback = function() end,
 		CloseCallback = function() end,
@@ -600,10 +655,11 @@ local pages = {
 			},
 			{
 				key = "output",
-				label = "Output Name",
+				label = "Folder Name",
 				type = "text",
-				default = "index.html",
-				validate = fileName("Output name"),
+				default = "Game",
+				validate = fileName("Folder name"),
+				tooltip = "The export is a folder with index.html. Upload it to any web host; it must be served over HTTP.",
 			},
 			{
 				key = "memory",
@@ -613,14 +669,22 @@ local pages = {
 				min = 16,
 				max = 4096,
 				decimals = 0,
+				unavailable = "The engine grows its memory as the game needs it.",
 			},
-			{ key = "compression", label = "Compression", type = "dropdown", options = WEB_COMPRESS, default = "Gzip" },
+			{
+				key = "compression",
+				label = "Compression",
+				type = "dropdown",
+				options = WEB_COMPRESS,
+				default = "None",
+				unavailable = "Turn on gzip or Brotli on your web host instead.",
+			},
 			{
 				key = "threads",
 				label = "Threads",
 				type = "checkbox",
 				default = false,
-				tooltip = "Needs cross-origin isolation headers on your host.",
+				unavailable = "The web runtime is single-threaded.",
 			},
 		},
 	},
@@ -934,7 +998,7 @@ local function buildConfig(name)
 	config.platform = name
 	config.output = resolveOutput(name)
 	config.os_name = OS_TAG[name]
-	config.arch_name = ARCH_TAG[values[name].arch] or values[name].arch
+	config.arch_name = FIXED_ARCH[name] or ARCH_TAG[values[name].arch] or values[name].arch
 	config.general = table.clone(values.General)
 
 	return config
@@ -966,22 +1030,29 @@ local function exportPlatform(name, config, project, buildFolder, gameFile, nati
 	local platformFolder = platformOutputFolder(buildFolder, name, config.general.gameType)
 	local singleplayer = config.general.gameType == "Single Player"
 	local icon = config.icon and trim(config.icon) or ""
+	local target = singleplayer and "Singleplayer" or (CLIENT_ONLY[name] and "Client" or "Both")
+	-- Desktop windows show the version; app and page names don't.
+	local title = trim(config.general.projectName)
+	if not CLIENT_ONLY[name] then
+		title ..= " v" .. trim(config.general.version)
+	end
 	ExporterService:ExportExecutable(
-		singleplayer and "Singleplayer" or "Both",
+		target,
 		platformFolder,
-		singleplayer and "" or "127.0.0.1",
-		singleplayer and 0 or 8080,
+		singleplayer and "" or trim(config.general.serverAddress),
+		singleplayer and 0 or math.floor(tonumber(config.general.serverPort) or 8080),
 		gameFile,
 		config.os_name,
 		config.arch_name,
 		{
 			outputName = config.output,
-			title = trim(config.general.projectName) .. " v" .. trim(config.general.version),
+			title = title,
 			console = config.console,
 			clean = config.general.clean,
-			compression = config.compression,
+			compression = not CLIENT_ONLY[name] and config.compression or nil,
 			nativeExtensions = nativeExtensions,
 			icon = name == "Windows" and icon ~= "" and projectPath(project, icon) or "",
+			androidPackage = name == "Android" and trim(config.package) or nil,
 		}
 	)
 
@@ -1263,7 +1334,21 @@ local function syncGameSettings()
 		{ "Windows", "icon", settings.Icon },
 		{ "Linux", "output", outputBase .. ".x86_64" },
 		{ "MacOS", "output", outputBase },
+		{ "Android", "output", outputBase .. ".apk" },
+		{ "Web", "output", outputBase },
 	}
+	-- Each game needs its own Android ID; suggest one from the game's name
+	-- until the developer picks one.
+	local android = values.Android
+	if android and (android.package == nil or string.match(android.package, "^dev%.kinemium%.game%.")) then
+		local slug = string.gsub(string.lower(outputBase), "[^%w]", "")
+		if slug == "" then
+			slug = "game"
+		elseif string.match(slug, "^%d") then
+			slug = "g" .. slug
+		end
+		table.insert(updates, { "Android", "package", "dev.kinemium.game." .. string.sub(slug, 1, 40) })
+	end
 	for _, update in ipairs(updates) do
 		local pageName, key, value = update[1], update[2], update[3]
 		if value ~= nil and values[pageName] then
