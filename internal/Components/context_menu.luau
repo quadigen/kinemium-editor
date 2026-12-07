@@ -770,8 +770,8 @@ return function(ctx)
 				UI.stroke(inner, options.borderColor or colors.borderStrong, 1, options.borderTransparency or 0)
 			)
 
-			if options.backdrop ~= false then
-				local backdrop = UI.widgetBackdrop(inner, {
+			if options.backdrop == true then
+				local backdrop = UI.backdrop(inner, {
 					BlurRadius = options.backdropBlur,
 					TintColor3 = options.backdropColor,
 					TintTransparency = options.backdropTransparency,

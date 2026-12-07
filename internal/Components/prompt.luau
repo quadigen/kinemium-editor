@@ -117,7 +117,8 @@ return function(ctx)
 			destroyed = false,
 		}
 
-		local needsBackdrop = true or dim or options.closeOnBackdrop == true or options.blur ~= nil
+		local needsBackdrop = modal or dim or options.closeOnBackdrop == true
+			or (options.blur ~= nil and options.blur ~= false)
 		local backdrop
 		if needsBackdrop then
 			backdrop = UI.create(options.closeOnBackdrop == true and "TextButton" or "Frame", {
@@ -182,7 +183,7 @@ return function(ctx)
 		end
 
 		if options.glass ~= false then
-			controller.panelBackdrop = UI.widgetBackdrop(panel, {
+			controller.panelBackdrop = UI.backdrop(panel, {
 				BlurRadius = options.glassBlur,
 				TintColor3 = options.glassColor,
 				TintTransparency = options.glassTransparency,

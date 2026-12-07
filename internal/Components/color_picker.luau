@@ -4,7 +4,8 @@ return function(ctx)
 	local UserInputService = game:GetService("UserInputService")
 	local GuiService = game:GetService("GuiService")
 
-	function UI.colorPicker(parent, position, size, initialColor, callback)
+	function UI.colorPicker(parent, position, size, initialColor, callback, options)
+		options = options or {}
 		local colors = UI.tokens.color
 
 		local picker = UI.frame(parent, position, size or UDim2.fromOffset(226, 286), colors.panel, UI.tokens.radius.md)
@@ -13,7 +14,9 @@ return function(ctx)
 		picker.BackgroundTransparency = 0.5
 		picker.BackgroundColor3 = Color3.new(0, 0, 0)
 		UI.stroke(picker, colors.borderStrong, 1, 0)
-		UI.widgetBackdrop(picker)
+		if options.backdrop == true then
+			UI.backdrop(picker, options.backdropProperties)
+		end
 
 		local title = UI.label(
 			picker,

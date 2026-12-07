@@ -10,8 +10,8 @@ return function(ctx)
 		local card =
 			UI.frame(parent, position, size, options.color or colors.surface, options.radius or UI.tokens.radius.md)
 
-		if options.backdrop ~= false then
-			UI.widgetBackdrop(card, nil, { transparency = options.backgroundTransparency })
+		if options.backdrop == true then
+			UI.backdrop(card, nil, nil, { transparency = options.backgroundTransparency })
 		end
 
 		if options.border ~= false then

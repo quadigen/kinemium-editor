@@ -1149,6 +1149,15 @@ local function runExport(names)
 		gameFile = snapshotFolder .. "/game.kine"
 		nativeExtensions = NativeExtensionDependencies.GetRequiredArchivePaths()
 		assert(ExportService:ExportToFile(gameFile, buildFolder), "Could not save the game map for export.")
+		-- ExportToFile saves on a worker thread; wait for it, or the export
+		-- reads a missing or stale game.kine.
+		statusLabel.TextColor3 = tokens.color.subtext
+		statusLabel.Text = "Saving the game…"
+		while ExportService:IsExporting() do
+			sleep(0.05)
+		end
+		local saveError = ExportService:GetExportError()
+		assert(saveError == "", "Could not save the game map for export: " .. tostring(saveError))
 	end)
 	if not prepared then
 		exporting = false

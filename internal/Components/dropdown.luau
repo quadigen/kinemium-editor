@@ -649,12 +649,12 @@ return function(ctx)
 				)
 
 				local menuBackdrop
-				if options.backdrop ~= false then
-					menuBackdrop = UI.widgetBackdrop(menu, {
+				if options.backdrop == true then
+					menuBackdrop = UI.backdrop(menu, {
 						BlurRadius = options.backdropBlur,
 						TintColor3 = options.backdropColor,
 						TintTransparency = options.backdropTransparency,
-					}, { transparency = options.BackgroundTransparency })
+					}, nil, { transparency = options.BackgroundTransparency })
 				end
 
 				menu.BackgroundTransparency = options.BackgroundTransparency
@@ -895,12 +895,12 @@ return function(ctx)
 			UI.corner(menu, options.radius or UI.tokens.radius.sm, options.radius == nil and "sm" or nil)
 
 			local menuBackdrop
-			if options.backdrop ~= false then
-				menuBackdrop = UI.widgetBackdrop(menu, {
+			if options.backdrop == true then
+				menuBackdrop = UI.backdrop(menu, {
 					BlurRadius = options.backdropBlur,
 					TintColor3 = options.backdropColor,
 					TintTransparency = options.backdropTransparency,
-				}, { transparency = options.BackgroundTransparency })
+				}, nil, { transparency = options.BackgroundTransparency })
 			end
 			if menuBackdrop then
 				menu.BackgroundTransparency = options.BackgroundTransparency

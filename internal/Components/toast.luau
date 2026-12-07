@@ -143,11 +143,11 @@ return function(ctx)
 		end
 
 		if options.blur ~= false then
-			blur = UI.widgetBackdrop(frame, {
+			blur = UI.backdrop(frame, {
 				BlurRadius = options.blurRadius,
 				TintColor3 = options.backdropTintColor,
 				TintTransparency = options.backdropTintTransparency,
-			})
+			}, { manageTransparency = false })
 		end
 
 		local statusIcon = UI.image(

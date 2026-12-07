@@ -13,8 +13,8 @@ return function(ctx)
 		)
 
 		group.ClipsDescendants = true
-		if options.backdrop ~= false then
-			UI.widgetBackdrop(group, options.backdropProperties, {
+		if options.backdrop == true then
+			UI.backdrop(group, options.backdropProperties, nil, {
 				transparency = options.backgroundTransparency,
 			})
 		end

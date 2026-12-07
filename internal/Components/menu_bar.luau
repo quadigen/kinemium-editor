@@ -55,8 +55,8 @@ return function(ctx)
 
 		container.Name = options.name or "MenuBar"
 		container.BackgroundTransparency = options.transparent and 1 or 0
-		if options.backdrop ~= false then
-			UI.widgetBackdrop(container, options.backdropProperties, {
+		if options.backdrop == true then
+			UI.backdrop(container, options.backdropProperties, nil, {
 				transparency = options.backgroundTransparency,
 			})
 		end

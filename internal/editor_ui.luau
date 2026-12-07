@@ -18,7 +18,7 @@ local shared = {
 	themeBindings = setmetatable({}, { __mode = "k" }),
 	themeSpacingBindings = setmetatable({}, { __mode = "k" }),
 	themeBackdropBindings = setmetatable({}, { __mode = "k" }),
-	widgetBackdropSurfaces = setmetatable({}, { __mode = "k" }),
+	backdropSurfaces = setmetatable({}, { __mode = "k" }),
 	autoWidgetBackdrops = setmetatable({}, { __mode = "k" }),
 	widgetBackdropsEnabled = false,
 	themeFontFaces = setmetatable({}, { __mode = "k" }),
@@ -426,10 +426,12 @@ end
 local function applyBackdropProperties(instance, overrides)
 	local properties = backdropProperties(UI.tokens.backdrop, overrides)
 	local parent = shared.autoWidgetBackdrops[instance]
-	local state = parent and shared.widgetBackdropSurfaces[parent]
-	properties.Enabled = properties.Enabled
-		and UI.widgetBackdropsActive()
-		and (not state or state.enabled ~= false)
+	local state = parent and shared.backdropSurfaces[parent]
+	if parent then
+		properties.Enabled = properties.Enabled
+			and UI.widgetBackdropsActive()
+			and (not state or state.enabled ~= false)
+	end
 	for key, value in pairs(properties) do
 		pcall(function()
 			instance[key] = value
@@ -455,19 +457,25 @@ function UI.refreshBackdrop(instance)
 	return true
 end
 
-local function refreshWidgetBackdrop(parent, state)
+local function refreshBackdropSurface(parent, state)
 	if not parent or not state then return end
 
-	-- Keep a stable instance even while the feature is disabled. Callers may
-	-- retain references to the UIBackdrop and toggle it later.
 	if not state.backdrop or state.backdrop.Parent ~= parent then
 		state.backdrop = UI.create("UIBackdrop", state.properties or {}, parent)
-		shared.autoWidgetBackdrops[state.backdrop] = parent
 	end
 
-	local enabled = UI.widgetBackdropsActive()
+	if state.widget then
+		shared.autoWidgetBackdrops[state.backdrop] = parent
+	else
+		shared.autoWidgetBackdrops[state.backdrop] = nil
+	end
+
 	local properties = backdropProperties(UI.tokens.backdrop, state.properties)
-	state.backdrop.Enabled = enabled and state.enabled ~= false and properties.Enabled
+	local enabled = properties.Enabled and state.enabled ~= false
+	if state.widget then
+		enabled = enabled and UI.widgetBackdropsActive()
+	end
+	state.backdrop.Enabled = enabled
 
 	if state.manageTransparency ~= false then
 		if enabled then
@@ -481,32 +489,43 @@ local function refreshWidgetBackdrop(parent, state)
 	end
 end
 
-function UI.setWidgetBackdropEnabled(parent, enabled)
-	local state = parent and shared.widgetBackdropSurfaces[parent]
+function UI.manageBackdropSurface(parent, properties, options, isWidget)
+	if not parent then return nil end
+	options = options or {}
+
+	local state = shared.backdropSurfaces[parent]
+	if not state then
+		local transparency
+		pcall(function() transparency = parent.BackgroundTransparency end)
+		state = { originalTransparency = transparency }
+		shared.backdropSurfaces[parent] = state
+	end
+
+	state.properties = copyTable(properties)
+	state.transparency = options.transparency
+	state.manageTransparency = options.manageTransparency ~= false
+	state.widget = isWidget == true
+	refreshBackdropSurface(parent, state)
+	return state.backdrop
+end
+
+function UI.setBackdropEnabled(parent, enabled)
+	local state = parent and shared.backdropSurfaces[parent]
 	if not state then
 		return false
 	end
 
 	state.enabled = enabled == true
-	refreshWidgetBackdrop(parent, state)
+	refreshBackdropSurface(parent, state)
 	return true
 end
 
+function UI.setWidgetBackdropEnabled(parent, enabled)
+	return UI.setBackdropEnabled(parent, enabled)
+end
+
 function UI.widgetBackdrop(parent, properties, options)
-	if not parent then return nil end
-	options = options or {}
-	local state = shared.widgetBackdropSurfaces[parent]
-	if not state then
-		local transparency
-		pcall(function() transparency = parent.BackgroundTransparency end)
-		state = { originalTransparency = transparency }
-		shared.widgetBackdropSurfaces[parent] = state
-	end
-	state.properties = copyTable(properties)
-	state.transparency = options.transparency
-	state.manageTransparency = options.manageTransparency ~= false
-	refreshWidgetBackdrop(parent, state)
-	return state.backdrop
+	return UI.manageBackdropSurface(parent, properties, options, true)
 end
 
 function UI.setWidgetBackdrops(enabled)
@@ -516,8 +535,10 @@ function UI.setWidgetBackdrops(enabled)
 			UI.refreshBackdrop(instance)
 		end
 	end
-	for parent, state in pairs(shared.widgetBackdropSurfaces) do
-		refreshWidgetBackdrop(parent, state)
+	for parent, state in pairs(shared.backdropSurfaces) do
+		if state.widget then
+			refreshBackdropSurface(parent, state)
+		end
 	end
 end
 
@@ -1430,9 +1451,9 @@ do
 				UI.refreshBackdrop(instance)
 			end
 		end
-		for parent, state in pairs(shared.widgetBackdropSurfaces) do
+		for parent, state in pairs(shared.backdropSurfaces) do
 			if isAlive(parent) then
-				refreshWidgetBackdrop(parent, state)
+				refreshBackdropSurface(parent, state)
 			end
 		end
 	end
