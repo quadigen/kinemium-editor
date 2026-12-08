@@ -29,8 +29,10 @@ return function(ctx)
 
 			local focused = UserInputService:GetFocusedTextBox()
 			if focused then
-				local ok, multiline = pcall(function() return focused.MultiLine end)
-				if ok and multiline then return end
+				-- Code editors own Tab (indent, accept suggestion) even though they
+				-- do not set MultiLine.
+				local ok, keepsTab = pcall(function() return focused.MultiLine or focused.CodeEditor end)
+				if ok and keepsTab then return end
 				focused:ReleaseFocus()
 			elseif gameProcessed then
 				return

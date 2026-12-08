@@ -73,7 +73,8 @@ local SUGGEST_DETAIL_WIDTH = 124
 local SUGGEST_ROW_HEIGHT = 25
 local SUGGEST_MAX_ROWS = 8
 local SUGGEST_PADDING = 4
-local SUGGEST_ICON_SIZE = 12
+local SUGGEST_ICON_SIZE = 16
+local SUGGEST_DETAILS_WIDTH = 300
 local SUGGEST_LINE_HEIGHT = 22
 
 local DIAGNOSTIC_WIDTH = 500
@@ -99,21 +100,40 @@ local REFLECTION_INHERIT_OPTIONS = { IncludeInherited = true } -- options table 
 local iconRoot = "builtin://global-icons/"
 
 local KIND_ICONS = {
-	Keyword = "sparkle.png",
-	Snippet = "sparkle.png",
-	Local = "pencil.svg",
-	Global = "folder.svg",
-	Type = "folder.svg",
-	Instance = "folder.svg",
-	Table = "grid.svg",
-	Property = "grid.svg",
-	Member = "grid.svg",
-	Value = "grid.svg",
-	Function = "api.png",
-	Method = "api.png",
-	Callback = "api.png",
-	Event = "info.png",
-	Service = "info.png",
+	Keyword = "codicon-symbol-keyword.svg",
+	Snippet = "codicon-symbol-snippet.svg",
+	Local = "codicon-symbol-variable.svg",
+	Global = "codicon-symbol-variable.svg",
+	Type = "codicon-symbol-class.svg",
+	Instance = "codicon-symbol-field.svg",
+	Table = "codicon-symbol-namespace.svg",
+	Property = "codicon-symbol-property.svg",
+	Member = "codicon-symbol-field.svg",
+	Value = "codicon-symbol-constant.svg",
+	Function = "codicon-symbol-method.svg",
+	Method = "codicon-symbol-method.svg",
+	Callback = "codicon-symbol-method.svg",
+	Event = "codicon-symbol-event.svg",
+	Service = "codicon-symbol-class.svg",
+}
+
+-- Monaco's symbolIcon.*Foreground colours (vs-dark).
+local KIND_ICON_COLORS = {
+	Keyword = Color3.fromRGB(204, 204, 204),
+	Snippet = Color3.fromRGB(204, 204, 204),
+	Local = Color3.fromRGB(117, 190, 255),
+	Global = Color3.fromRGB(117, 190, 255),
+	Type = Color3.fromRGB(238, 157, 40),
+	Instance = Color3.fromRGB(117, 190, 255),
+	Table = Color3.fromRGB(204, 204, 204),
+	Property = Color3.fromRGB(204, 204, 204),
+	Member = Color3.fromRGB(117, 190, 255),
+	Value = Color3.fromRGB(204, 204, 204),
+	Function = Color3.fromRGB(177, 128, 215),
+	Method = Color3.fromRGB(177, 128, 215),
+	Callback = Color3.fromRGB(177, 128, 215),
+	Event = Color3.fromRGB(238, 157, 40),
+	Service = Color3.fromRGB(238, 157, 40),
 }
 
 local KIND_COLOR_KEYS = {
@@ -408,16 +428,16 @@ addMembers(
 )
 
 local SNIPPETS = {
-	{ name = "fori", detail = "numeric for", body = "for i = 1, $0 do\n\t\nend" },
-	{ name = "foreach", detail = "ipairs loop", body = "for _, value in ipairs($0) do\n\t\nend" },
-	{ name = "forpairs", detail = "pairs loop", body = "for key, value in pairs($0) do\n\t\nend" },
-	{ name = "lfunc", detail = "local function", body = "local function $0()\n\t\nend" },
-	{ name = "ifelse", detail = "if / else", body = "if $0 then\n\t\nelse\n\t\nend" },
-	{ name = "whiledo", detail = "while loop", body = "while $0 do\n\t\nend" },
-	{ name = "pcallf", detail = "protected call", body = "local ok, result = pcall(function()\n\t$0\nend)" },
-	{ name = "svc", detail = "GetService", body = 'game:GetService("$0")' },
+	{ name = "fori", detail = "numeric for", body = "for ${1:i} = ${2:1}, ${3:count} do\n\t$0\nend" },
+	{ name = "foreach", detail = "ipairs loop", body = "for ${1:index}, ${2:value} in ipairs(${3:list}) do\n\t$0\nend" },
+	{ name = "forpairs", detail = "pairs loop", body = "for ${1:key}, ${2:value} in pairs(${3:map}) do\n\t$0\nend" },
+	{ name = "lfunc", detail = "local function", body = "local function ${1:name}(${2})\n\t$0\nend" },
+	{ name = "ifelse", detail = "if / else", body = "if ${1:condition} then\n\t${2}\nelse\n\t$0\nend" },
+	{ name = "whiledo", detail = "while loop", body = "while ${1:condition} do\n\t$0\nend" },
+	{ name = "pcallf", detail = "protected call", body = "local ${1:ok}, ${2:result} = pcall(function()\n\t$0\nend)" },
+	{ name = "svc", detail = "GetService", body = 'game:GetService("${1:Players}")$0' },
 	{ name = "tspawn", detail = "task.spawn", body = "task.spawn(function()\n\t$0\nend)" },
-	{ name = "conn", detail = ":Connect", body = ":Connect(function($0)\n\t\nend)" },
+	{ name = "conn", detail = ":Connect", body = ":Connect(function(${1})\n\t$0\nend)" },
 	{ name = "module", detail = "module skeleton", body = "local Module = {}\n\n$0\n\nreturn Module" },
 }
 
@@ -649,42 +669,202 @@ local function identifierAt(text, cursor)
 	return start, finish
 end
 
-local function scoreMatch(name, prefix)
-	if prefix == "" then
-		return 1
+local function isWordStart(name, position)
+	if position == 1 then
+		return true
 	end
+	local previous = string.sub(name, position - 1, position - 1)
+	local current = string.sub(name, position, position)
+	if previous == "_" or previous == "." or previous == ":" or previous == "-" or previous == " " then
+		return true
+	end
+	return (string.match(previous, "%l") ~= nil and string.match(current, "%u") ~= nil)
+		or (string.match(previous, "%a") ~= nil and string.match(current, "%d") ~= nil)
+end
 
+-- Monaco-style fuzzy match. Every typed character must appear in order and
+-- the first must land on a word start; contiguous runs, word starts (camelCase,
+-- snake_case) and matching case score higher. Returns a sort key (lower is
+-- better) and the matched character positions, or nil when it doesn't match.
+local function scoreMatch(name, prefix)
+	local m, n = #prefix, #name
+	if m == 0 then
+		return 1, {}
+	end
+	if m > n then
+		return nil
+	end
 	local lowered = string.lower(name)
 	local loweredPrefix = string.lower(prefix)
 
-	if lowered == loweredPrefix then
-		return 0
+	local scan = 1
+	for index = 1, m do
+		scan = string.find(lowered, string.sub(loweredPrefix, index, index), scan, true)
+		if scan == nil then
+			return nil
+		end
+		scan += 1
 	end
 
-	if string.sub(lowered, 1, #loweredPrefix) == loweredPrefix then
-		return 1
+	local previous = {}
+	local back = {}
+	for i = 1, m do
+		local row, rowBack = {}, {}
+		local wanted = string.byte(loweredPrefix, i)
+		local wantedRaw = string.byte(prefix, i)
+		local runBest, runIndex = nil, nil
+		for j = i, n - (m - i) do
+			if i > 1 and j >= 3 then
+				local candidate = previous[j - 2]
+				if candidate ~= nil and (runBest == nil or candidate > runBest) then
+					runBest, runIndex = candidate, j - 2
+				end
+			end
+			if string.byte(lowered, j) == wanted then
+				local start = isWordStart(name, j)
+				local bonus = 1 + (string.byte(name, j) == wantedRaw and 1 or 0) + (start and 6 or 0)
+				if i == 1 then
+					if start then
+						row[j] = bonus + (j == 1 and 8 or 0)
+					end
+				else
+					local best, from = nil, nil
+					local adjacent = previous[j - 1]
+					if adjacent ~= nil then
+						best, from = adjacent + bonus + 5, j - 1
+					end
+					if runBest ~= nil then
+						local gapped = runBest + bonus - (start and 0 or 3)
+						if best == nil or gapped > best then
+							best, from = gapped, runIndex
+						end
+					end
+					if best ~= nil then
+						row[j], rowBack[j] = best, from
+					end
+				end
+			end
+		end
+		previous, back[i] = row, rowBack
 	end
 
-	local index = 1
-
-	for position = 1, #lowered do
-		if
-			index <= #loweredPrefix
-			and string.sub(lowered, position, position) == string.sub(loweredPrefix, index, index)
-		then
-			index += 1
+	local bestScore, bestEnd = nil, nil
+	for j, value in pairs(previous) do
+		if bestScore == nil or value > bestScore or (value == bestScore and j < bestEnd) then
+			bestScore, bestEnd = value, j
 		end
 	end
-
-	if index > #loweredPrefix then
-		return 2
+	if bestScore == nil then
+		return nil
 	end
 
-	if string.find(lowered, loweredPrefix, 1, true) ~= nil then
-		return 3
+	local positions = table.create(m)
+	local cursor = bestEnd
+	for i = m, 1, -1 do
+		positions[i] = cursor
+		cursor = back[i][cursor]
 	end
 
-	return nil
+	if lowered == loweredPrefix then
+		bestScore += 100
+	elseif positions[1] == 1 and bestEnd == m then
+		bestScore += 20
+	end
+
+	return -bestScore, positions
+end
+
+local RICH_ESCAPES = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;" }
+
+local function escapeRich(text)
+	return (string.gsub(text, "[&<>]", RICH_ESCAPES))
+end
+
+local function colorHex(color)
+	return string.format(
+		"#%02X%02X%02X",
+		math.floor(color.R * 255 + 0.5),
+		math.floor(color.G * 255 + 0.5),
+		math.floor(color.B * 255 + 0.5)
+	)
+end
+
+-- Rich text for a suggestion label with the matched characters highlighted
+-- like Monaco's editorSuggestWidget.highlightForeground.
+local function highlightMatches(name, matches, highlight)
+	if matches == nil or #matches == 0 then
+		return escapeRich(name)
+	end
+	local marked = {}
+	for _, position in ipairs(matches) do
+		marked[position] = true
+	end
+	local parts = {}
+	local index = 1
+	while index <= #name do
+		local on = marked[index] == true
+		local finish = index
+		while finish < #name and (marked[finish + 1] == true) == on do
+			finish += 1
+		end
+		local chunk = escapeRich(string.sub(name, index, finish))
+		if on then
+			chunk = '<font color="' .. highlight .. '"><b>' .. chunk .. "</b></font>"
+		end
+		table.insert(parts, chunk)
+		index = finish + 1
+	end
+	return table.concat(parts)
+end
+
+-- Parses a TextMate/Monaco snippet body ($1, ${1:default}, $0, \$) into plain
+-- text and its tab stops (byte offsets), ordered 1, 2, ... with $0 last.
+local function parseSnippet(body)
+	local out, stops, seen = {}, {}, {}
+	local length = 0
+	local index = 1
+	while index <= #body do
+		local character = string.sub(body, index, index)
+		local stopIndex, default, consumed = nil, nil, nil
+		if character == "\\" and string.sub(body, index + 1, index + 1) == "$" then
+			character, consumed = "$", 2
+		elseif character == "$" then
+			local digits = string.match(body, "^%$(%d+)", index)
+			if digits then
+				stopIndex, default, consumed = tonumber(digits), "", 1 + #digits
+			else
+				local number, text = string.match(body, "^%${(%d+):([^}]*)}", index)
+				if number then
+					stopIndex, default, consumed = tonumber(number), text, 4 + #number + #text
+				else
+					number = string.match(body, "^%${(%d+)}", index)
+					if number then
+						stopIndex, default, consumed = tonumber(number), "", 3 + #number
+					end
+				end
+			end
+		end
+		if stopIndex ~= nil then
+			if not seen[stopIndex] then
+				seen[stopIndex] = true
+				table.insert(stops, { index = stopIndex, offset = length, length = #default })
+			end
+			table.insert(out, default)
+			length += #default
+			index += consumed
+		else
+			table.insert(out, character)
+			length += #character
+			index += consumed or 1
+		end
+	end
+	table.sort(stops, function(a, b)
+		if (a.index == 0) ~= (b.index == 0) then
+			return b.index == 0
+		end
+		return a.index < b.index
+	end)
+	return table.concat(out), stops
 end
 
 local MAGIC_CHARACTERS = {
@@ -2707,6 +2887,13 @@ function CodeEditor.new(parent)
 	)
 
 	self.PopupRows = transparentFrame(popup, "Rows")
+	self.PopupRows.Size = UDim2.new(0, SUGGEST_WIDTH, 1, 0)
+
+	-- Monaco's "read more" side panel (Ctrl+Space while the list is open).
+	self.PopupDetails = transparentFrame(popup, "Details")
+	self.PopupDetails.Position = UDim2.fromOffset(SUGGEST_WIDTH, 0)
+	self.PopupDetails.Size = UDim2.new(0, SUGGEST_DETAILS_WIDTH, 1, 0)
+	self.PopupDetails.Visible = false
 
 	local hint = UI.frame(
 		suggestionLayer,
@@ -4296,7 +4483,10 @@ function CodeEditor:updateSuggestionList()
 
 	for _, candidate in ipairs(self:collectCandidates(chain)) do
 		local skip = candidate.kind == "Local" and candidate.name == chain.prefix
-		local score = not skip and scoreMatch(candidate.name, chain.prefix) or nil
+		local score, matches
+		if not skip then
+			score, matches = scoreMatch(candidate.name, chain.prefix)
+		end
 
 		if score ~= nil then
 			table.insert(ranked, {
@@ -4307,6 +4497,7 @@ function CodeEditor:updateSuggestionList()
 				insert = candidate.insert,
 				params = candidate.params,
 				deprecated = candidate.deprecated,
+				matches = matches,
 				score = score + (candidate.snippet and 0.5 or 0) + (candidate.deprecated and 0.25 or 0),
 				quote = false,
 			})
@@ -4431,7 +4622,7 @@ function CodeEditor:showStringList(info)
 	local ranked = {}
 
 	for _, candidate in ipairs(candidates or {}) do
-		local score = scoreMatch(candidate.name, info.prefix)
+		local score, matches = scoreMatch(candidate.name, info.prefix)
 
 		if score ~= nil then
 			table.insert(ranked, {
@@ -4439,6 +4630,7 @@ function CodeEditor:showStringList(info)
 				kind = candidate.kind,
 				detail = candidate.detail,
 				deprecated = candidate.deprecated,
+				matches = matches,
 				score = score + (candidate.deprecated and 0.25 or 0),
 				quote = info.quote == "",
 				needsClose = (info.quote ~= "" and not info.hasClose) and info.quote or nil,
@@ -4509,7 +4701,7 @@ function CodeEditor:updateTargets()
 		y = math.max(8, anchor.Y - popupHeight - 4 - stack)
 	end
 
-	local x = math.clamp(anchor.X, 8, math.max(8, screen.X - SUGGEST_WIDTH - 8))
+	local x = math.clamp(anchor.X, 8, math.max(8, screen.X - self.popupSize.X - 8))
 
 	self.popupTarget = Vector2.new(x, y)
 
@@ -4618,10 +4810,15 @@ function CodeEditor:renderSuggestions()
 
 	self:scrollToSelection()
 
+	local details = self.suggestDetailsOpen == true
+	local width = SUGGEST_WIDTH + (details and SUGGEST_DETAILS_WIDTH or 0)
 	local height = count * SUGGEST_ROW_HEIGHT + SUGGEST_PADDING * 2
+	if details then
+		height = math.max(height, 5 * SUGGEST_ROW_HEIGHT + SUGGEST_PADDING * 2)
+	end
 
-	self.Popup.Size = UDim2.fromOffset(SUGGEST_WIDTH, height)
-	self.popupSize = Vector2.new(SUGGEST_WIDTH, height)
+	self.Popup.Size = UDim2.fromOffset(width, height)
+	self.popupSize = Vector2.new(width, height)
 
 	if not self.Popup.Visible then
 		self.popupPlaced = false
@@ -4634,6 +4831,9 @@ function CodeEditor:renderSuggestions()
 	self.rows = {}
 
 	local first = self.suggestionScroll
+	local highlight = colorHex(C("accent"))
+	local rowWidth = SUGGEST_WIDTH - SUGGEST_PADDING * 2
+	local labelX = SUGGEST_ICON_SIZE + 12
 
 	for offset = 0, count - 1 do
 		local index = first + offset + 1
@@ -4644,48 +4844,73 @@ function CodeEditor:renderSuggestions()
 			self.PopupRows,
 			"",
 			UDim2.fromOffset(SUGGEST_PADDING, SUGGEST_PADDING + offset * SUGGEST_ROW_HEIGHT),
-			UDim2.new(1, -SUGGEST_PADDING * 2, 0, SUGGEST_ROW_HEIGHT),
+			UDim2.fromOffset(rowWidth, SUGGEST_ROW_HEIGHT),
 			function()
 				self:acceptSuggestion(index)
 			end,
 			{
 				color = isSelected and C("selection") or C("surface"),
-				hoverColor = C("selectionHover"),
+				hoverColor = isSelected and C("selection") or C("selectionHover"),
 				radius = cornerRadius("xs"),
 				border = false,
+				selectable = false,
 			}
 		)
 
 		local icon = UI.image(
 			row,
-			iconRoot .. (KIND_ICONS[suggestion.kind] or "placeholder.png"),
+			iconRoot .. (KIND_ICONS[suggestion.kind] or "codicon-symbol-misc.svg"),
 			UDim2.fromOffset(5, math.floor((SUGGEST_ROW_HEIGHT - SUGGEST_ICON_SIZE) / 2)),
 			UDim2.fromOffset(SUGGEST_ICON_SIZE, SUGGEST_ICON_SIZE)
 		)
 
-		icon.ImageTransparency = isSelected and 0 or 0.45
+		icon.ImageColor3 = KIND_ICON_COLORS[suggestion.kind] or Color3.fromRGB(204, 204, 204)
 
-		UI.label(
+		-- Monaco shows the detail only on the focused row, with a "read more"
+		-- chevron while the details panel is closed.
+		local showDetail = isSelected and not details
+		local reserve = showDetail and (SUGGEST_DETAIL_WIDTH + 24) or 6
+		local text = highlightMatches(suggestion.name, suggestion.matches, highlight)
+		if suggestion.deprecated then
+			text = "<s>" .. text .. "</s>"
+		end
+
+		local label = UI.label(
 			row,
-			suggestion.name,
-			UDim2.fromOffset(SUGGEST_ICON_SIZE + 11, 3),
-			UDim2.new(1, -(SUGGEST_DETAIL_WIDTH + 18 + SUGGEST_ICON_SIZE), 1, -6),
+			text,
+			UDim2.fromOffset(labelX, 2),
+			UDim2.fromOffset(rowWidth - labelX - reserve, SUGGEST_ROW_HEIGHT - 4),
 			fontSize("small"),
-			isSelected and C("text") or (suggestion.deprecated and C("muted") or kindColor(suggestion.kind))
-		)
-
-		local detailLabel = UI.label(
-			row,
-			(suggestion.deprecated and "deprecated " or "") .. (suggestion.detail or suggestion.kind or ""),
-			UDim2.new(1, -(SUGGEST_DETAIL_WIDTH + 6), 0, 3),
-			UDim2.fromOffset(SUGGEST_DETAIL_WIDTH, SUGGEST_ROW_HEIGHT - 6),
-			fontSize("caption"),
-			C("muted")
+			suggestion.deprecated and C("muted") or C("text")
 		)
 
 		pcall(function()
-			detailLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			label.RichText = true
 		end)
+
+		if showDetail then
+			local detailLabel = UI.label(
+				row,
+				(suggestion.deprecated and "deprecated " or "") .. (suggestion.detail or suggestion.kind or ""),
+				UDim2.fromOffset(rowWidth - SUGGEST_DETAIL_WIDTH - 22, 2),
+				UDim2.fromOffset(SUGGEST_DETAIL_WIDTH, SUGGEST_ROW_HEIGHT - 4),
+				fontSize("caption"),
+				C("muted")
+			)
+
+			pcall(function()
+				detailLabel.TextXAlignment = Enum.TextXAlignment.Right
+				detailLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			end)
+
+			local chevron = UI.image(
+				row,
+				iconRoot .. "codicon-chevron-right.svg",
+				UDim2.fromOffset(rowWidth - 18, math.floor((SUGGEST_ROW_HEIGHT - 14) / 2)),
+				UDim2.fromOffset(14, 14)
+			)
+			chevron.ImageColor3 = C("subtext")
+		end
 
 		table.insert(self.rows, row)
 	end
@@ -4704,6 +4929,68 @@ function CodeEditor:renderSuggestions()
 			1
 		)
 	end
+
+	self:renderSuggestionDetails()
+end
+
+function CodeEditor:renderSuggestionDetails()
+	local panel = self.PopupDetails
+	if panel == nil then
+		return
+	end
+	UI.clear(panel)
+	local suggestion = self.suggestions[self.suggestionIndex]
+	panel.Visible = self.suggestDetailsOpen == true and suggestion ~= nil
+	if not panel.Visible then
+		return
+	end
+
+	UI.frame(panel, UDim2.fromOffset(0, 0), UDim2.new(0, 1, 1, 0), C("border"), 0)
+
+	local heading = suggestion.detail or suggestion.kind or ""
+	if suggestion.params ~= nil then
+		heading = suggestion.name .. "(" .. table.concat(suggestion.params, ", ") .. ")"
+			.. (suggestion.detail and (" · " .. suggestion.detail) or "")
+	end
+
+	local title = UI.label(
+		panel,
+		heading,
+		UDim2.fromOffset(10, 6),
+		UDim2.new(1, -20, 0, SUGGEST_ROW_HEIGHT),
+		fontSize("small"),
+		C("text")
+	)
+	pcall(function()
+		title.TextTruncate = Enum.TextTruncate.AtEnd
+	end)
+
+	local body = suggestion.documentation
+	if body == nil and suggestion.snippet ~= nil then
+		body = (parseSnippet(suggestion.snippet))
+	end
+	if body == nil then
+		body = (suggestion.deprecated and "Deprecated. " or "") .. suggestion.kind
+	end
+
+	local bodyLabel = UI.label(
+		panel,
+		body,
+		UDim2.fromOffset(10, 6 + SUGGEST_ROW_HEIGHT),
+		UDim2.new(1, -20, 1, -(12 + SUGGEST_ROW_HEIGHT)),
+		fontSize("caption"),
+		C("subtext")
+	)
+	pcall(function()
+		bodyLabel.TextWrapped = true
+		bodyLabel.TextTruncate = Enum.TextTruncate.None
+		bodyLabel.TextYAlignment = Enum.TextYAlignment.Top
+	end)
+end
+
+function CodeEditor:toggleSuggestionDetails()
+	self.suggestDetailsOpen = not self.suggestDetailsOpen
+	self:renderSuggestions()
 end
 
 function CodeEditor:acceptSuggestion(index)
@@ -4736,11 +5023,10 @@ function CodeEditor:acceptSuggestion(index)
 		local lineStart = lineBounds(text, range.start)
 		local indent = string.match(string.sub(text, lineStart, range.start - 1), "^[ \t]*") or ""
 		local body = (string.gsub(suggestion.snippet, "\n", "\n" .. indent))
-		local marker = string.find(body, "$0", 1, true)
-		local clean = marker and (string.sub(body, 1, marker - 1) .. string.sub(body, marker + 2)) or body
+		local clean, stops = parseSnippet(body)
 
 		self.TextBox:ReplaceRange(range.start, range.finish, clean)
-		self.TextBox.CursorPosition = range.start + (marker and marker - 1 or #clean)
+		self:startSnippet(range.start, clean, stops)
 	else
 		local insert = suggestion.insert or suggestion.name
 
@@ -4775,6 +5061,64 @@ function CodeEditor:acceptSuggestion(index)
 	self.TextBox:CaptureFocus()
 
 	self:renderArgumentHint()
+end
+
+-- Snippet mode: Tab / Shift+Tab walk the placeholders, $0 ends it.
+function CodeEditor:startSnippet(origin, clean, stops)
+	self.snippetSession = nil
+	local list = {}
+	for _, stop in ipairs(stops) do
+		table.insert(list, {
+			first = origin + stop.offset,
+			finish = origin + stop.offset + stop.length,
+			final = stop.index == 0,
+		})
+	end
+	if #list == 0 or not list[#list].final then
+		table.insert(list, { first = origin + #clean, finish = origin + #clean, final = true })
+	end
+	self.snippetSession = { stops = list, index = 0, textLength = #self.TextBox.Text }
+	self:snippetJump(1)
+end
+
+function CodeEditor:snippetJump(delta)
+	local session = self.snippetSession
+	if session == nil then
+		return false
+	end
+	local stops = session.stops
+	local current = stops[session.index]
+	local length = #self.TextBox.Text
+	if current ~= nil then
+		-- Edits since the last jump happened inside the current placeholder:
+		-- grow it and shift the placeholders after it.
+		local change = length - session.textLength
+		local oldFinish = current.finish
+		current.finish += change
+		for _, stop in ipairs(stops) do
+			if stop ~= current and stop.first >= oldFinish then
+				stop.first += change
+				stop.finish += change
+			end
+		end
+		local cursor = self.TextBox.CursorPosition or 0
+		if cursor < current.first or cursor > current.finish then
+			self.snippetSession = nil
+			return false
+		end
+	end
+	session.textLength = length
+	local target = stops[math.max(session.index + delta, 1)]
+	if target == nil then
+		self.snippetSession = nil
+		return false
+	end
+	session.index = math.max(session.index + delta, 1)
+	self:setSelection(target.first, target.finish)
+	if target.final then
+		self.snippetSession = nil
+	end
+	return true
 end
 
 function CodeEditor:forceSuggestions()
@@ -5981,67 +6325,425 @@ function CodeEditor:refreshDiagnostics()
 	end)
 end
 
+-- Monaco's default keybindings (the Windows/Linux keymap; Ctrl stands for Cmd
+-- on macOS). Cursor, selection, clipboard and undo keys are handled by the
+-- engine TextBox itself; this table covers everything the editor implements.
+-- Returns true when the key was used.
 function CodeEditor:handleShortcut(keyCode)
 	local K = Enum.KeyCode
+	local ctrl, shift, alt = modifierHeld(), shiftHeld(), altHeld()
+	local box = self.TextBox
 
-	if keyCode == K.Z then
-		if shiftHeld() then
-			UI.history.redo()
+	-- Ctrl+K chords.
+	if self.pendingChord == "K" then
+		self.pendingChord = nil
+		if ctrl and keyCode == K.C then
+			self:setLineComment(true)
+		elseif ctrl and keyCode == K.U then
+			self:setLineComment(false)
+		elseif ctrl and keyCode == K.D then
+			box:MoveToNextOccurrence()
+		elseif ctrl and keyCode == K.X then
+			self:trimTrailingWhitespace()
+		elseif ctrl and keyCode == K.I then
+			self:showHoverAtCursor()
+		elseif ctrl and keyCode == K.F then
+			self:formatDocument()
+		elseif keyCode == K.LeftControl or keyCode == K.RightControl
+			or keyCode == K.LeftShift or keyCode == K.RightShift
+			or keyCode == K.LeftAlt or keyCode == K.RightAlt
+			or keyCode == K.LeftSuper or keyCode == K.RightSuper
+		then
+			self.pendingChord = "K"
+			return false
 		else
-			UI.history.undo()
+			self:notify("The key combination (Ctrl+K, " .. keyCode.Name .. ") is not a command.")
 		end
-	elseif keyCode == K.Y or keyCode == K.R then
-		UI.history.redo()
-	elseif keyCode == K.F then
+		return true
+	end
+
+	if ctrl and not shift and not alt and keyCode == K.K then
+		self.pendingChord = "K"
+		self:notify("(Ctrl+K) was pressed. Waiting for second key of chord...")
+		return true
+	end
+
+	-- Function keys.
+	if keyCode == K.F1 then
+		return self:showCommandPalette()
+	elseif keyCode == K.F2 and not ctrl then
+		self:renameSymbol()
+		return true
+	elseif keyCode == K.F3 then
+		if self.findVisible then
+			self:runFind(shift and -1 or 1)
+		else
+			self:openFind(false)
+		end
+		return true
+	elseif keyCode == K.F8 then
+		self:goToDiagnostic(shift and -1 or 1)
+		return true
+	elseif keyCode == K.F12 then
+		if shift then
+			self:findReferences()
+		else
+			self:goToDefinition()
+		end
+		return true
+	end
+
+	-- Alt combinations.
+	if alt and not ctrl then
+		if keyCode == K.Up or keyCode == K.Down then
+			self:dismissSuggestions()
+			local direction = keyCode == K.Up and -1 or 1
+			if shift then
+				self:copyLines(direction)
+			else
+				self:moveLines(direction)
+			end
+			return true
+		elseif shift and keyCode == K.Right then
+			self:expandSelection()
+			return true
+		elseif shift and keyCode == K.Left then
+			self:shrinkSelection()
+			return true
+		elseif shift and keyCode == K.A then
+			self:toggleBlockComment()
+			return true
+		elseif shift and keyCode == K.F then
+			self:formatDocument()
+			return true
+		end
+		return false
+	end
+
+	if not ctrl then
+		return false
+	end
+
+	if shift and not alt then
+		if keyCode == K.K then
+			self:deleteLines()
+		elseif keyCode == K.Return or keyCode == K.KeypadEnter then
+			self:dismissSuggestions()
+			self:insertLine(true)
+		elseif keyCode == K.BackSlash then
+			self:jumpToMatchingBracket()
+		elseif keyCode == K.O then
+			self:showSymbols()
+		elseif keyCode == K.P then
+			return self:showCommandPalette()
+		elseif keyCode == K.Space then
+			self:renderArgumentHint()
+		elseif keyCode == K.T then
+			self:reopenClosed()
+		elseif keyCode == K.Tab then
+			self:cycleDocument(-1)
+		else
+			return false
+		end
+		return true
+	end
+
+	if alt then
+		return false
+	end
+
+	if keyCode == K.F then
 		self:openFind(false)
 	elseif keyCode == K.H then
 		self:openFind(true)
 	elseif keyCode == K.G then
 		self:openGoTo()
-	elseif keyCode == K.D then
-		self:duplicateLines()
-	elseif keyCode == K.K and shiftHeld() then
-		self:deleteLines()
 	elseif keyCode == K.Slash then
 		self:toggleComment()
-	elseif keyCode == K.S and altHeld() then
-		self:sortLines(shiftHeld())
-	elseif keyCode == K.S then
-		self:saveActive()
-	elseif keyCode == K.W then
-		self:closeDocument(self.activeDocument)
-	elseif keyCode == K.T and shiftHeld() then
-		self:reopenClosed()
-	elseif keyCode == K.Tab then
-		self:cycleDocument(shiftHeld() and -1 or 1)
-	elseif keyCode == K.Space and shiftHeld() then
-		self:selectEnclosing()
-	elseif keyCode == K.Space then
-		self:forceSuggestions()
-	elseif keyCode == K.U and shiftHeld() then
-		self:toggleCase()
-	elseif keyCode == K.E then
-		self:findWordUnderCursor()
-	elseif keyCode == K.O and shiftHeld() then
-		self:showSymbols()
-	elseif keyCode == K.L then
-		self:selectLine()
-	elseif keyCode == K.J then
-		self:joinLines()
-	elseif keyCode == K.Return or keyCode == K.KeypadEnter then
-		self:dismissSuggestions()
-		self:insertLine(shiftHeld())
 	elseif keyCode == K.RightBracket then
 		self:shiftIndent(1)
 	elseif keyCode == K.LeftBracket then
 		self:shiftIndent(-1)
-	elseif keyCode == K.BackSlash and shiftHeld() then
-		self:jumpToMatchingBracket()
+	elseif keyCode == K.Space and #self.suggestions > 0 then
+		self:toggleSuggestionDetails()
+	elseif keyCode == K.Space or keyCode == K.I then
+		self:forceSuggestions()
+	elseif keyCode == K.Return or keyCode == K.KeypadEnter then
+		self:dismissSuggestions()
+		self:insertLine(false)
+	elseif keyCode == K.S then
+		self:saveActive()
+	elseif keyCode == K.W then
+		self:closeDocument(self.activeDocument)
+	elseif keyCode == K.Tab then
+		self:cycleDocument(1)
 	else
 		return false
 	end
 
 	return true
+end
+
+-- Shift+Alt+Up / Shift+Alt+Down: duplicate the selected lines, leaving the
+-- cursor on the copy in the direction pressed.
+function CodeEditor:copyLines(direction)
+	if not self:hasDocument() then
+		return
+	end
+	if direction > 0 then
+		self:duplicateLines()
+		return
+	end
+	local text, blockStart, blockEnd, first, finish, hasSelection = self:selectedBlock()
+	local block = string.sub(text, blockStart, blockEnd - 1)
+	self.TextBox:ReplaceRange(blockEnd, blockEnd, "\n" .. block)
+	if hasSelection then
+		self:setSelection(first, finish)
+	else
+		self.TextBox.CursorPosition = first
+	end
+end
+
+-- Ctrl+K Ctrl+C / Ctrl+K Ctrl+U: add or remove line comments, unlike Ctrl+/
+-- which toggles.
+function CodeEditor:setLineComment(add)
+	local marker = self.activeDocument and self.activeDocument.language.lineComment
+	if not marker then
+		return
+	end
+	local text, blockStart, blockEnd, first, finish, hasSelection = self:selectedBlock()
+	local pattern = escapePattern(marker)
+	local block = string.sub(text, blockStart, blockEnd - 1)
+	local lines = string.split(block, "\n")
+	for index, line in ipairs(lines) do
+		if string.match(line, "%S") then
+			if add then
+				local indent = string.match(line, "^%s*")
+				lines[index] = indent .. marker .. " " .. string.sub(line, #indent + 1)
+			else
+				lines[index] = (string.gsub(line, "^(%s*)" .. pattern .. " ?", "%1", 1))
+			end
+		end
+	end
+	local replaced = table.concat(lines, "\n")
+	if replaced == block then
+		return
+	end
+	self.TextBox:ReplaceRange(blockStart, blockEnd, replaced)
+	if hasSelection or #lines > 1 then
+		self:setSelection(blockStart, blockStart + #replaced)
+	else
+		self.TextBox.CursorPosition = math.max(blockStart, first + (#replaced - #block))
+	end
+end
+
+-- Shift+Alt+A: wrap the selection in a block comment, or unwrap it.
+function CodeEditor:toggleBlockComment()
+	local language = self.activeDocument and self.activeDocument.language
+	if not language then
+		return
+	end
+	local open, close = language.blockCommentStart, language.blockCommentEnd
+	if not open and language.lineComment == "--" then
+		open, close = "--[[", "]]"
+	elseif not open and language.lineComment == "//" then
+		open, close = "/*", "*/"
+	end
+	if not open then
+		return
+	end
+	local first, finish = self:getSelection()
+	local text = self.TextBox.Text
+	local selected = string.sub(text, first, finish - 1)
+	local before = string.sub(text, math.max(first - #open, 1), first - 1)
+	local after = string.sub(text, finish, finish + #close - 1)
+	if before == open and after == close then
+		self.TextBox:ReplaceRange(first - #open, finish + #close, selected)
+		self:setSelection(first - #open, finish - #open)
+	elseif string.sub(selected, 1, #open) == open and string.sub(selected, -#close) == close then
+		local inner = string.sub(selected, #open + 1, #selected - #close)
+		self.TextBox:ReplaceRange(first, finish, inner)
+		self:setSelection(first, first + #inner)
+	else
+		self.TextBox:ReplaceRange(first, finish, open .. selected .. close)
+		self:setSelection(first + #open, finish + #open)
+	end
+end
+
+-- Shift+Alt+Right / Shift+Alt+Left: smart select, remembering each step so
+-- shrinking walks back.
+function CodeEditor:expandSelection()
+	local first, finish = self:getSelection()
+	self.selectionStack = self.selectionStack or {}
+	local top = self.selectionStack[#self.selectionStack]
+	if not (top and top.first == first and top.finish == finish) then
+		self.selectionStack = {}
+	end
+	table.insert(self.selectionStack, { first = first, finish = finish })
+	local text = self.TextBox.Text
+	if first == finish then
+		local wordStart, wordFinish = first, first
+		while wordStart > 1 and string.match(string.sub(text, wordStart - 1, wordStart - 1), "[%w_]") do
+			wordStart -= 1
+		end
+		while wordFinish <= #text and string.match(string.sub(text, wordFinish, wordFinish), "[%w_]") do
+			wordFinish += 1
+		end
+		if wordFinish > wordStart then
+			self:setSelection(wordStart, wordFinish)
+			table.insert(self.selectionStack, { first = wordStart, finish = wordFinish, mark = true })
+			return
+		end
+	end
+	self:selectEnclosing()
+	local newFirst, newFinish = self:getSelection()
+	table.insert(self.selectionStack, { first = newFirst, finish = newFinish, mark = true })
+end
+
+function CodeEditor:shrinkSelection()
+	local stack = self.selectionStack
+	if not stack or #stack < 2 then
+		return
+	end
+	table.remove(stack) -- current
+	local previous = table.remove(stack)
+	if previous then
+		self:setSelection(previous.first, previous.finish)
+		if #stack > 0 then
+			table.insert(stack, { first = previous.first, finish = previous.finish, mark = true })
+		end
+	end
+end
+
+function CodeEditor:wordAtCursor()
+	local text = self.TextBox.Text
+	local cursor = math.max(self.TextBox.CursorPosition or 1, 1)
+	local wordStart, wordFinish = cursor, cursor
+	while wordStart > 1 and string.match(string.sub(text, wordStart - 1, wordStart - 1), "[%w_]") do
+		wordStart -= 1
+	end
+	while wordFinish <= #text and string.match(string.sub(text, wordFinish, wordFinish), "[%w_]") do
+		wordFinish += 1
+	end
+	if wordFinish <= wordStart then
+		return nil
+	end
+	return string.sub(text, wordStart, wordFinish - 1), wordStart, wordFinish
+end
+
+-- F12: jump to where the identifier under the cursor is declared in this
+-- document, preferring the nearest declaration above the cursor.
+function CodeEditor:goToDefinition()
+	local name, wordStart = self:wordAtCursor()
+	if not name then
+		return
+	end
+	local text = "\n" .. self.TextBox.Text
+	local escaped = escapePattern(name)
+	local tail = "%f[^%w_]"
+	-- Each pattern captures the position where the name starts.
+	local patterns = {
+		"local%s+function%s+()" .. escaped .. tail,
+		"\n%s*function%s+()" .. escaped .. "%s*%(",
+		"function%s+[%w_%.]+[%.:]()" .. escaped .. "%s*%(",
+		"local%s+()" .. escaped .. tail,
+		"local%s+[%w_]+%s*[:%w_%s<>%?]-,%s*()" .. escaped .. tail,
+		"for%s+()" .. escaped .. tail,
+		"for%s+[%w_]+%s*,%s*()" .. escaped .. tail,
+		"function[^\n%(]*%([^%)]-%f[%w_]()" .. escaped .. tail,
+		"type%s+()" .. escaped .. tail,
+		"\n[ \t]*()" .. escaped .. "%s*=[^=]",
+	}
+	local cursor = wordStart + 1 -- account for the leading "\n"
+	local best
+	for _, pattern in ipairs(patterns) do
+		for position in string.gmatch(text, pattern) do
+			if position ~= cursor then
+				local better = best == nil
+					or (position < cursor and (best > cursor or position > best))
+				if better then
+					best = position
+				end
+			end
+		end
+	end
+	if not best then
+		self:notify("No definition found for '" .. name .. "'")
+		return
+	end
+	local line, column = lineColumn(self.TextBox.Text, best - 1)
+	self.TextBox:GoToLine(line, column, #name)
+end
+
+-- Shift+F12: select every reference to the identifier under the cursor.
+function CodeEditor:findReferences()
+	local name = self:wordAtCursor()
+	if not name then
+		return
+	end
+	self.TextBox:SelectAllOccurrences()
+	self:notify(tostring(self.TextBox.CursorCount) .. " references to '" .. name .. "'")
+end
+
+-- F2: rename the identifier under the cursor by editing every whole-word
+-- occurrence at once.
+function CodeEditor:renameSymbol()
+	local name = self:wordAtCursor()
+	if not name then
+		self:notify("Rename: place the cursor on an identifier")
+		return
+	end
+	self.TextBox:SelectAllOccurrences()
+	self:notify("Renaming " .. tostring(self.TextBox.CursorCount) .. " occurrences of '" .. name .. "' · Esc to finish")
+end
+
+-- Ctrl+K Ctrl+X: remove trailing whitespace.
+function CodeEditor:trimTrailingWhitespace()
+	local box = self.TextBox
+	local text = box.Text
+	local cleaned = string.gsub(text, "[ \t]+(\r?\n)", "%1")
+	cleaned = string.gsub(cleaned, "[ \t]+$", "")
+	if cleaned ~= text then
+		local cursor = box.CursorPosition
+		box:ReplaceRange(1, #text + 1, cleaned)
+		box.CursorPosition = math.min(cursor, #cleaned + 1)
+	end
+end
+
+-- Shift+Alt+F: format the document (whitespace clean-up and re-indent).
+function CodeEditor:formatDocument()
+	if not self:hasDocument() then
+		return
+	end
+	self:trimTrailingWhitespace()
+	self:notify("Formatted document")
+end
+
+-- Ctrl+K Ctrl+I: show the diagnostic or hover info at the cursor.
+function CodeEditor:showHoverAtCursor()
+	local cursor = self.TextBox.CursorPosition
+	local ok, diagnostic = pcall(function()
+		return self.TextBox:DiagnosticAtCursor()
+	end)
+	if ok and diagnostic then
+		self:showDiagnosticPopup(diagnostic)
+		self.diagnosticPinned = true
+		self.pinnedCursor = cursor
+		return
+	end
+	local name = self:wordAtCursor()
+	if name and self.showHoverFor then
+		self:showHoverFor(name)
+	end
+end
+
+function CodeEditor:showCommandPalette()
+	local palette = self.commandPalette
+	if palette and palette.open then
+		palette:open(self)
+		return true
+	end
+	return false
 end
 
 function CodeEditor:handleVim(key)
@@ -6284,19 +6986,9 @@ function CodeEditor:wireEditor()
 
 		local shortcuts = Preferences.get("enableKeyboardShortcuts")
 		local enter = keyCode == Enum.KeyCode.Return or keyCode == Enum.KeyCode.KeypadEnter
-		if shortcuts and modifierHeld() and self:handleShortcut(keyCode) then
-			self.TextBox.KeyHandled = true
-
-			return
-		end
-
-		if shortcuts and keyCode == Enum.KeyCode.F3 then
-			if self.findVisible then
-				self:runFind(shiftHeld() and -1 or 1)
-			else
-				self:openFind(false)
-			end
-
+		if shortcuts and not (#self.suggestions > 0 and not modifierHeld() and not altHeld())
+			and self:handleShortcut(keyCode)
+		then
 			self.TextBox.KeyHandled = true
 
 			return
@@ -6319,22 +7011,10 @@ function CodeEditor:wireEditor()
 			end
 		end
 
-		if shortcuts and keyCode == Enum.KeyCode.F8 then
-			self:goToDiagnostic()
-			self.TextBox.KeyHandled = true
-
-			return
-		end
-
-		if shortcuts and altHeld() and (keyCode == Enum.KeyCode.Up or keyCode == Enum.KeyCode.Down) then
-			self:dismissSuggestions()
-			self:moveLines(keyCode == Enum.KeyCode.Up and -1 or 1)
-			self.TextBox.KeyHandled = true
-
-			return
-		end
-
 		if keyCode == Enum.KeyCode.Escape then
+			local leftSnippet = self.snippetSession ~= nil
+			self.snippetSession = nil
+
 			if self.goToVisible then
 				self:closeGoTo()
 				self.TextBox.KeyHandled = true
@@ -6349,12 +7029,22 @@ function CodeEditor:wireEditor()
 				return
 			end
 
-			if #self.suggestions > 0 or self.Hint.Visible then
+			if #self.suggestions > 0 or self.Hint.Visible or leftSnippet then
 				self:dismissSuggestions()
 				self.TextBox.KeyHandled = true
 			end
 
 			return
+		end
+
+		if keyCode == Enum.KeyCode.Tab and self.snippetSession ~= nil and #self.suggestions == 0
+			and not modifierHeld() and not altHeld()
+		then
+			if self:snippetJump(shiftHeld() and -1 or 1) then
+				self.TextBox.KeyHandled = true
+
+				return
+			end
 		end
 
 		if enter and Preferences.get("enterNewline") then

@@ -67,6 +67,10 @@ return function(page, windowControls, gui)
 			Description = "Explorer icons",
 		},
 		{
+			Name = "Codicons",
+			Description = "Code editor symbol icons · © Microsoft Corporation, CC BY 4.0",
+		},
+		{
 			Name = "Manifold",
 			Description = "CSG and Unions",
 		},
