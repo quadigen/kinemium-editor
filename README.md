@@ -8,6 +8,17 @@ When Kinemium starts in editor mode, the engine automatically fetches and caches
 
 Keeping the editor separate from the engine allows the UI and editor tooling to be updated independently without requiring the entire engine to be rebuilt.
 
+## 2D viewport
+
+When the workspace is 2D, click a Part2D, Sprite2D or other 2D object in the
+viewport to select it. Drag to move it, use the handles to resize it, and use
+the Rotate tool to turn it, the same as GUI objects. Snapping, guides, undo,
+nudging with the arrow keys, copy and paste all work. Grouping 2D objects puts
+them in a Model2D. Screen GUI is drawn over the world, so it is picked first.
+
+Pan with the middle mouse button or Space + left drag, and scroll to zoom
+around the pointer.
+
 ## Material Maker
 
 Open **Material Editor** from the Home toolbar and select **Graph**. Use **Add

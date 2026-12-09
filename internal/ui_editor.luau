@@ -96,6 +96,13 @@ local function udim2(x, y)
 	return UDim2.new(x.Scale, x.Offset, y.Scale, y.Offset)
 end
 
+local function optionValue(value)
+	if type(value) == "function" then
+		return value() == true
+	end
+	return value == true
+end
+
 local function snapValue(value, origin, step)
 	return math.floor((value - origin) / step + 0.5) * step + origin
 end
@@ -217,9 +224,21 @@ function Editor.new(options)
 	self.snapStep = options.snapStep or 4
 	self.rotateSnap = options.rotateSnap or 15
 	self.canPick = options.canPick ~= false
-	self.clearOnEmpty = options.clearOnEmpty == true
+	-- clearOnEmpty, contextOnEmpty and editWorld2D may be booleans or functions.
+	self.clearOnEmptyOption = options.clearOnEmpty
 	self.contextMenu = options.contextMenu ~= false
-	self.contextOnEmpty = options.contextOnEmpty == true
+	self.contextOnEmptyOption = options.contextOnEmpty
+	-- 2D world objects (Part2D, Sprite2D, ...) are drawn through the 2D camera;
+	-- these map between world space and window coordinates.
+	self.editWorld2D = options.editWorld2D
+	self.worldToScreen = options.worldToScreen
+	self.screenToWorld = options.screenToWorld
+	self.worldZoom = options.worldZoom or function()
+		return 1
+	end
+	self.isPanning = options.isPanning or function()
+		return false
+	end
 	self.shortcuts = options.shortcuts ~= false
 	self.guides = options.guides ~= false
 	self.smoothDrag = options.smoothDrag ~= false
@@ -413,6 +432,9 @@ function Editor.new(options)
 			picker.submit(self:findAt(Vector2.new(x, y), true))
 			return
 		end
+		if self.isPanning() then
+			return
+		end
 		self:beginDrag("move")
 	end)
 
@@ -491,6 +513,67 @@ function Editor.new(options)
 	return self
 end
 
+-- ---- 2D world objects ------------------------------------------------------
+--
+-- GUI objects live in window coordinates. Part2D and the other WorldObject2D
+-- classes parented under Workspace live in world coordinates: their
+-- AbsolutePosition/AbsoluteSize are world pixels, drawn through the editor's
+-- Camera2D. Each object's drag math runs in its own space; only drawing and
+-- pointer input are converted.
+
+function Editor:worldEnabled()
+	return self.worldToScreen ~= nil and self.screenToWorld ~= nil and optionValue(self.editWorld2D)
+end
+
+function Editor:isWorldObject(obj)
+	if not obj:IsA("WorldObject2D") or obj:IsA("Camera2D") or not obj:IsDescendantOf(workspace) then
+		return false
+	end
+	return obj:FindFirstAncestorWhichIsA("ScreenGui") == nil and obj:FindFirstAncestorWhichIsA("SurfaceGui") == nil
+end
+
+function Editor:isEditable(obj)
+	if not UI.isAlive(obj) or not obj:IsA("GuiObject") then
+		return false
+	end
+	if self:isWorldObject(obj) then
+		local helpers = UI.editorSceneFolder()
+		return self:worldEnabled() and not (helpers and obj:IsDescendantOf(helpers))
+	end
+	return self:screenGuiOf(obj) ~= nil
+end
+
+-- Window pixels per unit of the object's own space.
+function Editor:spaceScale(obj)
+	if obj and self:isWorldObject(obj) then
+		return self.worldZoom()
+	end
+	return 1
+end
+
+function Editor:toScreen(obj, point)
+	if obj and self:isWorldObject(obj) then
+		return self.worldToScreen(point)
+	end
+	return point
+end
+
+function Editor:toSpace(obj, point)
+	if obj and self:isWorldObject(obj) then
+		return self.screenToWorld(point)
+	end
+	return point
+end
+
+-- Top-left corner and size of the object's unrotated box, in window pixels.
+function Editor:screenRect(obj)
+	local position, size = obj.AbsolutePosition, obj.AbsoluteSize
+	if self:isWorldObject(obj) then
+		return self.worldToScreen(position), size * self.worldZoom()
+	end
+	return position, size
+end
+
 function Editor:screenGuiOf(obj)
 	local screenGui = obj:FindFirstAncestorWhichIsA("ScreenGui")
 
@@ -503,6 +586,15 @@ end
 
 function Editor:parentInfo(obj)
 	local parent = obj.Parent
+
+	-- World objects outside a 2D parent resolve Scale against the 2D viewport.
+	if self:isWorldObject(obj) and not (parent and parent:IsA("GuiBase2d")) then
+		local ok, size = pcall(function()
+			return game:GetService("Workspace2D").ViewportSize
+		end)
+		size = ok and size or Vector2.new(1280, 720)
+		return Vector2.new(math.max(size.X, 1), math.max(size.Y, 1)), Vector2.zero
+	end
 
 	if parent and parent:IsA("GuiBase2d") then
 		local size = parent.AbsoluteSize
@@ -558,7 +650,7 @@ function Editor:refresh()
 	local selected = Selection:Get()
 
 	for _, obj in ipairs(selected or {}) do
-		if obj:IsA("GuiObject") and self:screenGuiOf(obj) then
+		if self:isEditable(obj) then
 			table.insert(list, obj)
 		end
 	end
@@ -727,6 +819,54 @@ function Editor:findAt(point, includeLocked)
 		end
 	end
 
+	-- Screen GUI draws over the 2D world, so world objects only win when no
+	-- GUI object is under the pointer.
+	if best == nil and self:worldEnabled() then
+		best = self:findWorldAt(point, includeLocked)
+	end
+
+	return best
+end
+
+function Editor:findWorldAt(point, includeLocked)
+	local world = self.screenToWorld(point)
+	local helpers = UI.editorSceneFolder()
+	local best, bestZ, bestDepth, bestOrder = nil, -math.huge, -1, -1
+	local order = 0
+
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("WorldObject2D") and not obj:IsA("Camera2D") then
+			order += 1
+			local size = obj.AbsoluteSize
+			if
+				size.X > 0
+				and size.Y > 0
+				and isVisibleChain(obj)
+				and (includeLocked or not self:isLocked(obj))
+				and self:isWorldObject(obj)
+				and not (helpers and obj:IsDescendantOf(helpers))
+			then
+				local v = world - (obj.AbsolutePosition + size / 2)
+				local r = math.rad(-obj.Rotation)
+				local lx = v.X * math.cos(r) - v.Y * math.sin(r)
+				local ly = v.X * math.sin(r) + v.Y * math.cos(r)
+
+				if math.abs(lx) <= size.X / 2 and math.abs(ly) <= size.Y / 2 then
+					local z = obj.ZIndex
+					local depth = depthOf(obj)
+
+					if
+						z > bestZ
+						or (z == bestZ and depth > bestDepth)
+						or (z == bestZ and depth == bestDepth and order > bestOrder)
+					then
+						best, bestZ, bestDepth, bestOrder = obj, z, depth, order
+					end
+				end
+			end
+		end
+	end
+
 	return best
 end
 
@@ -741,6 +881,10 @@ function Editor:inSelection(obj)
 end
 
 function Editor:pickAt(point)
+	if self.isPanning() then
+		return
+	end
+
 	if picker.isActive() then
 		picker.submit(self:findAt(point, true))
 		return
@@ -772,7 +916,7 @@ function Editor:pickAt(point)
 		if not self:inSelection(best) then
 			self:setSelection({ best })
 		end
-	elseif self.clearOnEmpty then
+	elseif optionValue(self.clearOnEmptyOption) then
 		self:setSelection({})
 	end
 
@@ -867,7 +1011,7 @@ function Editor:syncSelection()
 	local alive = {}
 
 	for _, obj in ipairs(self.selection) do
-		if self:screenGuiOf(obj) then
+		if self:isEditable(obj) then
 			table.insert(alive, obj)
 		end
 	end
@@ -924,7 +1068,7 @@ end
 function Editor:beginDrag(mode, handle)
 	local obj = self.target
 
-	if picker.isActive() or not obj or not self.enabled or self.drag then
+	if picker.isActive() or not obj or not self.enabled or self.drag or self.isPanning() then
 		return
 	end
 
@@ -932,6 +1076,8 @@ function Editor:beginDrag(mode, handle)
 		self:notify("Object is locked")
 		return
 	end
+
+	local targetScale = self:spaceScale(obj)
 
 	local parentSize, parentAbs = self:parentInfo(obj)
 	local pos, size = obj.AbsolutePosition, obj.AbsoluteSize
@@ -948,7 +1094,13 @@ function Editor:beginDrag(mode, handle)
 
 				before[other] = snapshot(other)
 
-				table.insert(others, { obj = other, position = other.Position, parentSize = otherParentSize })
+				table.insert(others, {
+					obj = other,
+					position = other.Position,
+					parentSize = otherParentSize,
+					-- Converts the target's movement into this object's space.
+					ratio = targetScale / math.max(self:spaceScale(other), 1e-6),
+				})
 			end
 		end
 	end
@@ -962,7 +1114,7 @@ function Editor:beginDrag(mode, handle)
 	self.drag = {
 		mode = mode,
 		handle = handle,
-		mouse = UserInputService:GetMouseLocation(),
+		mouse = self:toSpace(obj, UserInputService:GetMouseLocation()),
 		pos = pos,
 		size = size,
 		position = obj.Position,
@@ -980,9 +1132,23 @@ function Editor:beginDrag(mode, handle)
 	}
 end
 
+-- Whether the window point is inside the selected object's box.
+function Editor:SelectionContains(point)
+	local obj = self.target
+	if not self.enabled or not obj or not self:isEditable(obj) or not self.box.Visible then
+		return false
+	end
+	local position, size = obj.AbsolutePosition, obj.AbsoluteSize
+	local offset = self:toSpace(obj, point) - (position + size / 2)
+	local angle = math.rad(-obj.Rotation)
+	local x = offset.X * math.cos(angle) - offset.Y * math.sin(angle)
+	local y = offset.X * math.sin(angle) + offset.Y * math.cos(angle)
+	return math.abs(x) <= size.X / 2 + 4 and math.abs(y) <= size.Y / 2 + 4
+end
+
 function Editor:tryBeginMoveAt(point)
 	local obj = self.target
-	if not self.enabled or not obj or self.drag or picker.isActive() or self:isMenuOpen() then
+	if not self.enabled or not obj or self.drag or picker.isActive() or self:isMenuOpen() or self.isPanning() then
 		return false
 	end
 	local tool = self.getTool()
@@ -997,7 +1163,7 @@ function Editor:tryBeginMoveAt(point)
 		return false
 	end
 	local center = position + size / 2
-	local offset = point - center
+	local offset = self:toSpace(obj, point) - center
 	local angle = math.rad(-obj.Rotation)
 	local x = offset.X * math.cos(angle) - offset.Y * math.sin(angle)
 	local y = offset.X * math.sin(angle) + offset.Y * math.cos(angle)
@@ -1117,10 +1283,11 @@ function Editor:applyDrag(mouse)
 		return
 	end
 
+	mouse = self:toSpace(obj, mouse)
 	local dx, dy = mouse.X - d.mouse.X, mouse.Y - d.mouse.Y
 
 	if not d.active then
-		if math.abs(dx) + math.abs(dy) < 3 then
+		if (math.abs(dx) + math.abs(dy)) * self:spaceScale(obj) < 3 then
 			return
 		end
 
@@ -1265,8 +1432,8 @@ function Editor:applyDrag(mouse)
 		for _, entry in ipairs(d.others) do
 			self:applyProps(entry.obj, {
 				Position = udim2(
-					shiftUDim(entry.position.X, appliedX, entry.parentSize.X),
-					shiftUDim(entry.position.Y, appliedY, entry.parentSize.Y)
+					shiftUDim(entry.position.X, appliedX * (entry.ratio or 1), entry.parentSize.X),
+					shiftUDim(entry.position.Y, appliedY * (entry.ratio or 1), entry.parentSize.Y)
 				),
 			})
 		end
@@ -1397,7 +1564,15 @@ function Editor:Paste()
 	local offset = 10 * self.pasteCount
 
 	self:transact("Paste", function(ctx)
-		local parent = self.target and self.target.Parent or self:ensureScreenGui(ctx)
+		local parent = self.target and self.target.Parent
+		if not parent then
+			local first = self.clipboard[1]
+			if first:IsA("WorldObject2D") and self:worldEnabled() then
+				parent = workspace
+			else
+				parent = self:ensureScreenGui(ctx)
+			end
+		end
 
 		for _, source in ipairs(self.clipboard) do
 			local ok, clone = pcall(function()
@@ -1457,6 +1632,23 @@ function Editor:Group()
 		if obj.Parent == parent then
 			table.insert(members, obj)
 		end
+	end
+
+	-- World objects group into a Model2D, which keeps their positions.
+	if self:isWorldObject(members[1]) then
+		local model = Instance.new("Model2D")
+		self:transact("Group", function(ctx)
+			ctx.created(model)
+			model.Name = "Model2D"
+			model.Parent = parent
+			for _, obj in ipairs(members) do
+				ctx.touch(obj)
+				obj.Parent = model
+			end
+		end)
+		self:setSelection(members)
+		self:notify("Grouped " .. #members .. " objects into a Model2D")
+		return
 	end
 
 	local minX, minY, maxX, maxY, maxZ = math.huge, math.huge, -math.huge, -math.huge, -math.huge
@@ -1842,7 +2034,7 @@ function Editor:onRightClick(point)
 		if not self:inSelection(hit) then
 			self:setSelection({ hit })
 		end
-	elseif not self.contextOnEmpty then
+	elseif not optionValue(self.contextOnEmptyOption) then
 		return
 	end
 
@@ -2166,7 +2358,7 @@ end
 function Editor:tickBox(dt)
 	local obj = self.target
 
-	if obj and (not UI.isAlive(obj) or not self:screenGuiOf(obj)) then
+	if obj and not self:isEditable(obj) then
 		self.target = nil
 		self.drag = nil
 		obj = nil
@@ -2179,8 +2371,8 @@ function Editor:tickBox(dt)
 	local locked = false
 
 	if show then
-		local size = obj.AbsoluteSize
-		local pos = obj.AbsolutePosition - self.overlay.AbsolutePosition
+		local pos, size = self:screenRect(obj)
+		pos -= self.overlay.AbsolutePosition
 		local rotation = obj.Rotation
 		local tool = self.getTool()
 		local r = rotation % 360
@@ -2332,8 +2524,8 @@ function Editor:tickExtras()
 					self.extraFrames[used] = frame
 				end
 
-				local size = obj.AbsoluteSize
-				local center = obj.AbsolutePosition - self.overlay.AbsolutePosition + size / 2
+				local position, size = self:screenRect(obj)
+				local center = position - self.overlay.AbsolutePosition + size / 2
 
 				frame.Position = UDim2.fromOffset(center.X, center.Y)
 				frame.Size = UDim2.fromOffset(math.max(size.X, 1), math.max(size.Y, 1))
@@ -2363,8 +2555,8 @@ function Editor:tickHover(dt)
 	local hv = self.hv
 
 	if obj then
-		local size = obj.AbsoluteSize
-		local pos = obj.AbsolutePosition - self.overlay.AbsolutePosition
+		local pos, size = self:screenRect(obj)
+		pos -= self.overlay.AbsolutePosition
 
 		stepRect(hv, pos.X, pos.Y, size.X, size.Y, obj.Rotation, 34, dt, false)
 	end
@@ -2396,7 +2588,21 @@ function Editor:tickGuides()
 
 	if self.drag and self.drag.active then
 		local origin = self.overlay.AbsolutePosition
-		for _, guide in ipairs(self.guideList) do
+		local space = self.target
+		for _, source in ipairs(self.guideList) do
+			local guide = source
+			if space and self:isWorldObject(space) then
+				local a, b
+				if source.axis == "x" then
+					a = self:toScreen(space, Vector2.new(source.pos, source.lo))
+					b = self:toScreen(space, Vector2.new(source.pos, source.hi))
+					guide = { axis = "x", pos = a.X, lo = a.Y, hi = b.Y }
+				else
+					a = self:toScreen(space, Vector2.new(source.lo, source.pos))
+					b = self:toScreen(space, Vector2.new(source.hi, source.pos))
+					guide = { axis = "y", pos = a.Y, lo = a.X, hi = b.X }
+				end
+			end
 			used += 1
 
 			local frame = self.guideFrames[used]

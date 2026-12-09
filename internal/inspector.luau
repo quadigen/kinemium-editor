@@ -42,22 +42,34 @@ local instanceProperties = {
 	SoundGroup = true,
 }
 
+-- 2D holders (Model2D, Constraint2D) reference Part2D/Attachment2D, not
+-- the 3D BasePart/Attachment classes.
+local function is2DHolder(object)
+	return object ~= nil and (object:IsA("Model2D") or object:IsA("Constraint2D"))
+end
+
+local function partFilter(i, object)
+	if is2DHolder(object) then
+		return i:IsA("Part2D")
+	end
+	return i:IsA("BasePart")
+end
+
+local function attachmentFilter(i, object)
+	if is2DHolder(object) then
+		return i:IsA("Attachment2D")
+	end
+	return i:IsA("Attachment")
+end
+
 local instanceFilters = {
 	PrimaryPart = function(i, object)
-		return i:IsA("BasePart") and i:IsDescendantOf(object)
+		return partFilter(i, object) and i:IsDescendantOf(object)
 	end,
-	Part0 = function(i)
-		return i:IsA("BasePart")
-	end,
-	Part1 = function(i)
-		return i:IsA("BasePart")
-	end,
-	Attachment0 = function(i)
-		return i:IsA("Attachment")
-	end,
-	Attachment1 = function(i)
-		return i:IsA("Attachment")
-	end,
+	Part0 = partFilter,
+	Part1 = partFilter,
+	Attachment0 = attachmentFilter,
+	Attachment1 = attachmentFilter,
 }
 
 local function resolveDatatype(object, name, value)

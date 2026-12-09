@@ -358,11 +358,31 @@ field.FocusLost:Connect(function()
 	end
 end)
 
+-- 2D view transform, assigned with the 2D camera code below.
+local worldToScreen2D, screenToWorld2D, getZoom2D, isPanning2D
+
+local function sceneIs2D()
+	return workspace.Dimension == Enum.Dimension.D2
+end
+
 local uiEditor = UIEditor.new({
 	overlay = viewportOverlay,
 	canPick = true,
-	clearOnEmpty = renderer.Dimension == "2D",
-	contextOnEmpty = renderer.Dimension == "2D",
+	clearOnEmpty = sceneIs2D,
+	contextOnEmpty = sceneIs2D,
+	editWorld2D = sceneIs2D,
+	worldToScreen = function(point)
+		return worldToScreen2D(point)
+	end,
+	screenToWorld = function(point)
+		return screenToWorld2D(point)
+	end,
+	worldZoom = function()
+		return getZoom2D()
+	end,
+	isPanning = function()
+		return isPanning2D()
+	end,
 	getTool = function()
 		return activeTool
 	end,
@@ -1101,12 +1121,38 @@ local grid2D = UI.create("Frame", {
 }, viewportRoot)
 local grid2DLines = {}
 local camera2D
+-- Screen offset (viewport-local) of the world origin, and the zoom factor:
+-- screen = origin + world * zoom2D + pan2D.
 local pan2D = Vector2.new(0, 0)
-local dragPoint2D
-local lastGrid2DPan, lastGrid2DSize
+local zoom2D = 1
+local MIN_ZOOM_2D, MAX_ZOOM_2D = 0.05, 20
+local panDrag2D -- { button, last }
+local lastGrid2DPan, lastGrid2DSize, lastGrid2DZoom
 
 local function is2DViewportOpen()
 	return workspace.Dimension == Enum.Dimension.D2 and rootOverlay.Enabled and not scriptRoot.Visible
+end
+
+function worldToScreen2D(point: Vector2): Vector2
+	local origin = getRenderBounds()
+	return origin + point * zoom2D + pan2D
+end
+
+function screenToWorld2D(point: Vector2): Vector2
+	local origin = getRenderBounds()
+	return (point - origin - pan2D) / zoom2D
+end
+
+function getZoom2D(): number
+	return zoom2D
+end
+
+local function spaceHeld2D()
+	return UserInputService:IsKeyDown(Enum.KeyCode.Space) and UserInputService:GetFocusedTextBox() == nil
+end
+
+function isPanning2D(): boolean
+	return is2DViewportOpen() and (panDrag2D ~= nil or spaceHeld2D())
 end
 
 local function updateCamera2D()
@@ -1119,9 +1165,13 @@ local function updateCamera2D()
 	end
 	if UI.isAlive(camera2D) then
 		if enabled then
-			local position = UDim2.new(0.5, -pan2D.X, 0.5, -pan2D.Y)
+			-- The camera's Position is the world point at the viewport's center.
+			local position = UDim2.new(0.5 / zoom2D, -pan2D.X / zoom2D, 0.5 / zoom2D, -pan2D.Y / zoom2D)
 			if camera2D.Position ~= position then
 				camera2D.Position = position
+			end
+			if camera2D.Zoom ~= zoom2D then
+				camera2D.Zoom = zoom2D
 			end
 		end
 		if camera2D.Enabled ~= enabled then
@@ -1129,42 +1179,73 @@ local function updateCamera2D()
 		end
 	end
 	if not enabled then
-		dragPoint2D = nil
+		panDrag2D = nil
 	end
 end
 
-UserInputService.InputBegan:Connect(function(input)
-	if
-		input.UserInputType ~= Enum.UserInputType.MouseButton3
-		or not is2DViewportOpen()
-		or not viewportSettings.viewportCameraControls
-	then
-		return
+local function pointIn2DViewport(point: Vector2): boolean
+	if not is2DViewportOpen() or not viewportSettings.viewportCameraControls then
+		return false
 	end
 	local origin, size = getRenderBounds()
+	local localPoint = point - origin
+	return localPoint.X >= 0 and localPoint.X < size.X and localPoint.Y >= 0 and localPoint.Y < size.Y
+end
+
+-- Pan with the middle mouse button, or Space + left drag. Zoom with the wheel.
+UserInputService.InputBegan:Connect(function(input)
+	local button = input.UserInputType
+	local panButton = button == Enum.UserInputType.MouseButton3
+		or (button == Enum.UserInputType.MouseButton1 and spaceHeld2D())
+	if not panButton then
+		return
+	end
 	local mouse = Vector2.new(input.Position.X, input.Position.Y)
-	local localPoint = mouse - origin
-	if localPoint.X >= 0 and localPoint.X < size.X and localPoint.Y >= 0 and localPoint.Y < size.Y then
-		dragPoint2D = mouse
+	if pointIn2DViewport(mouse) then
+		panDrag2D = { button = button, last = mouse }
+	end
+end)
+
+RunService.RenderStepped:Connect(function()
+	local drag = panDrag2D
+	if not drag then
+		return
+	end
+	if not is2DViewportOpen() or not UserInputService:IsMouseButtonPressed(drag.button) then
+		panDrag2D = nil
+		return
+	end
+	local mouse = UserInputService:GetMouseLocation()
+	if mouse ~= drag.last then
+		pan2D += mouse - drag.last
+		drag.last = mouse
+		updateCamera2D()
 	end
 end)
 
 UserInputService.InputChanged:Connect(function(input)
-	if not dragPoint2D or input.UserInputType ~= Enum.UserInputType.MouseMovement then
+	if input.UserInputType ~= Enum.UserInputType.MouseWheel or input.Position.Z == 0 then
 		return
 	end
-	if not is2DViewportOpen() or not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton3) then
-		dragPoint2D = nil
+	local mouse = UserInputService:GetMouseLocation()
+	if not pointIn2DViewport(mouse) or uiEditor:IsDragging() then
 		return
 	end
-	local mouse = Vector2.new(input.Position.X, input.Position.Y)
-	pan2D += mouse - dragPoint2D
-	dragPoint2D = mouse
+	local origin = getRenderBounds()
+	local localPoint = mouse - origin
+	local world = (localPoint - pan2D) / zoom2D
+	local nextZoom = math.clamp(zoom2D * 1.15 ^ input.Position.Z, MIN_ZOOM_2D, MAX_ZOOM_2D)
+	if math.abs(nextZoom - 1) < 0.03 then
+		nextZoom = 1
+	end
+	zoom2D = nextZoom
+	pan2D = localPoint - world * zoom2D
+	updateCamera2D()
 end)
 
 UserInputService.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton3 then
-		dragPoint2D = nil
+	if panDrag2D and input.UserInputType == panDrag2D.button then
+		panDrag2D = nil
 	end
 end)
 
@@ -1178,13 +1259,18 @@ local function updateGrid2D()
 	end
 	local offset = origin - viewportRoot.AbsolutePosition
 	grid2D.Position = UDim2.fromOffset(offset.X, offset.Y)
-	if pan2D == lastGrid2DPan and size == lastGrid2DSize then
+	if pan2D == lastGrid2DPan and size == lastGrid2DSize and zoom2D == lastGrid2DZoom then
 		return
 	end
-	lastGrid2DPan, lastGrid2DSize = pan2D, size
+	lastGrid2DPan, lastGrid2DSize, lastGrid2DZoom = pan2D, size, zoom2D
 	grid2D.Size = UDim2.fromOffset(size.X, size.Y)
 
-	local spacing = 32
+	-- 32 world pixels per cell, coarsened when zoomed out so lines stay apart.
+	local cell = 32
+	while cell * zoom2D < 8 do
+		cell *= 4
+	end
+	local spacing = cell * zoom2D
 	local used = 0
 	local function drawLines(vertical, pan, extent, length)
 		local first = math.ceil(-pan / spacing)

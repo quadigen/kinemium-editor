@@ -521,7 +521,40 @@ local function getMouseRay(point: Vector2?): Ray?
 	return camera:ViewportPointToRay(pos.X, pos.Y)
 end
 
+local PICK_RADIUS_2D = 2
+
+-- 2D scenes have no 3D geometry to raycast: convert the pointer to 2D world
+-- space through the active Camera2D and query the 2D physics world.
+local function pickPart2D(point: Vector2?): Instance?
+	local pos = viewport.ScreenToViewportPoint(point or UserInputService:GetMouseLocation())
+	if not pos then
+		return nil
+	end
+	local ok, hit = pcall(function()
+		local physics = game:GetService("Workspace2D")
+		local camera = physics.CurrentCamera
+		local world = if camera and camera.Enabled then camera:ScreenToWorldPoint(pos) else pos
+		local zoom = if camera and camera.Enabled then math.max(camera.Zoom, 0.01) else 1
+		local params = OverlapParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = { editor_ui.editorSceneFolder() }
+		local parts = physics:GetPartBoundsInRadius(world, PICK_RADIUS_2D / zoom, params)
+		return parts[1]
+	end)
+	return if ok then hit else nil
+end
+
+local function is2DScene(): boolean
+	local ok, d2 = pcall(function()
+		return workspace.Dimension == Enum.Dimension.D2
+	end)
+	return ok and d2
+end
+
 local function pickPart(forReference: boolean?, point: Vector2?): (Instance?, RaycastResult?)
+	if forReference and is2DScene() then
+		return pickPart2D(point), nil
+	end
 	local ray = getMouseRay(point)
 	if not ray then
 		return nil, nil
@@ -1153,6 +1186,12 @@ RunService.RenderStepped:Connect(function(dt)
 		return
 	end
 
+	-- The GUI editor owns hover and selection in 2D scenes.
+	if is2DScene() then
+		setHover(nil)
+		return
+	end
+
 	if
 		UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
 		or not canUseViewport(point)
@@ -1222,6 +1261,18 @@ UserInputService.InputBegan:Connect(function(input, processed)
 			return
 		end
 		if not canUseViewport(point) then
+			return
+		end
+		-- In 2D scenes the GUI editor selects and drags Part2D and GUI
+		-- objects. A 3D raycast here would always miss and clear the
+		-- selection, cancelling the GUI editor's drag.
+		if is2DScene() then
+			return
+		end
+		-- Over a 3D scene, clicks on screen GUI belong to the GUI editor too;
+		-- selecting the part behind the GUI would cancel its drag.
+		local guiEditor = viewport.GetUIEditor and viewport.GetUIEditor()
+		if guiEditor and (guiEditor:IsDragging() or guiEditor:SelectionContains(point)) then
 			return
 		end
 		if gizmoCapturesMouse(point) then

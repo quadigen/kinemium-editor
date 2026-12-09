@@ -3273,6 +3273,8 @@ function CodeEditor:update(delta)
 		return
 	end
 
+	self:followCursorMoves()
+
 	local popupVisible = self.Popup.Visible
 	local hintVisible = self.Hint.Visible
 
@@ -4408,6 +4410,37 @@ function CodeEditor:collectCandidates(chain)
 	end
 
 	return candidates
+end
+
+-- Monaco closes the suggest list when the cursor moves without typing (a
+-- click, arrow keys) and re-checks parameter hints, so a hint never outlives
+-- the call it belongs to.
+function CodeEditor:followCursorMoves()
+	local box = self.TextBox
+	local cursor = box.CursorPosition
+	if cursor == self.watchedCursor then
+		return
+	end
+	self.watchedCursor = cursor
+	if not self.Hint.Visible and not self.Popup.Visible then
+		self.watchedText = nil
+		return
+	end
+	local text = box.Text
+	local typed = text ~= self.watchedText
+	self.watchedText = text
+	if typed or self.applyingSuggestion then
+		-- Typing refreshes the list itself; re-check the hint so it closes
+		-- once the call's closing bracket is typed.
+		if self.Hint.Visible then
+			self:renderArgumentHint()
+		end
+		return
+	end
+	if self.Popup.Visible then
+		self:hideSuggestionList()
+	end
+	self:renderArgumentHint()
 end
 
 function CodeEditor:dismissSuggestions()
