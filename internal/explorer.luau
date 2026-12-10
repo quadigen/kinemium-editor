@@ -24,7 +24,7 @@ local colors = UI.colors
 local tokens = UI.tokens
 local gui = UI.widgetOverlay()
 local panel, tabContent, _, windowControls =
-	UI.window("Explorer", theme.ExplorerCoordinates.Position, theme.ExplorerCoordinates.Size, "Explorer", {
+	UI.window("Explorer", UI.paneCoordinates("ExplorerCoordinates").Position, UI.paneCoordinates("ExplorerCoordinates").Size, "Explorer", {
 		managedLayout = true,
 		backdrop = true,
 		minSize = Vector2.new(24, 24),
@@ -368,7 +368,7 @@ local dropdown, label, ctrl = UI.dropdown(content, "", UDim2.fromOffset(-100, -1
 		if newInstancePoint then
 			return UDim2.fromOffset(newInstancePoint.X, newInstancePoint.Y)
 		end
-		local coordinates = theme.ExplorerCoordinates
+		local coordinates = UI.paneCoordinates("ExplorerCoordinates")
 		return UDim2.new(
 			coordinates.Position.X.Scale,
 			coordinates.Position.X.Offset - 196,
@@ -1226,7 +1226,7 @@ local function duplicateInstance(instance)
 		invalidateTree()
 	end
 end
-local function deleteInstances(list)
+local function deleteInstances(list, skipConfirm)
 	local targets = {}
 	for _, instance in ipairs(list) do
 		if not isProtected(instance) then
@@ -1250,7 +1250,7 @@ local function deleteInstances(list)
 		UI.history.recordParents("Delete " .. #changes .. " object(s)", changes, invalidateTree)
 		anchor = nil
 	end
-	if Preferences.get("confirmDelete") then
+	if Preferences.get("confirmDeleteObjects") and not skipConfirm then
 		UI.confirm("Delete objects?", `Delete {#targets} selected object(s)?`, remove)
 	else
 		remove()
@@ -2203,7 +2203,7 @@ end)
 renderer.Pool.new("2d", function()
 	local dragging = docker.Update(panel, "Explorer")
 	if not dragging then
-		local coordinates = StudioThemeService.SelectedTheme.ExplorerCoordinates
+		local coordinates = UI.paneCoordinates("ExplorerCoordinates")
 		UI.applyWindowLayout(panel, coordinates.Position, coordinates.Size)
 	end
 
@@ -2280,8 +2280,42 @@ renderer.Pool.new("2d", function()
 	end
 	updateViewport(false)
 end)
+local function copySelection()
+	if PlaytestTree.role then
+		PlaytestTree.copy(PlaytestTree.selected)
+		clipboard = nil
+		return
+	end
+	local roots = selectionRoots()
+	if #roots == 0 then
+		return
+	end
+	PlaytestTree.clearClipboard()
+	clipboard = roots
+end
+
 return {
 	filesController = filesController,
+	Copy = copySelection,
+	Cut = function()
+		if PlaytestTree.role then
+			return
+		end
+		local roots = selectionRoots()
+		if #roots == 0 then
+			return
+		end
+		PlaytestTree.clearClipboard()
+		clipboard = roots
+		deleteInstances(roots, true)
+	end,
+	Paste = function()
+		local target = selectedObject()
+		pasteInto(target and target.Parent or workspace)
+	end,
+	PasteInto = function()
+		pasteInto(selectedObject() or workspace)
+	end,
 	Refresh = function()
 		invalidateTree()
 		if filesController and filesController.Refresh then

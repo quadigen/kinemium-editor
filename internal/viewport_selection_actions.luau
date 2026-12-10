@@ -446,7 +446,7 @@ local function deleteSelected(instances)
 	local function remove()
 		runTransaction("Delete " .. #instances .. " object(s)", perform, restore)
 	end
-	if Preferences.get("confirmDelete") then
+	if Preferences.get("confirmDeleteObjects") then
 		UI.confirm("Delete objects?", "Delete " .. #instances .. " selected object(s)?", remove)
 	else
 		remove()

@@ -2834,12 +2834,12 @@ function CodeEditor.new(parent)
 		C("subtext")
 	)
 	self.StatusMessage =
-		UI.label(statusBar, "", UDim2.fromOffset(190, 3), UDim2.new(1, -450, 0, 14), fontSize("caption"), C("accent"))
+		UI.label(statusBar, "", UDim2.fromOffset(190, 3), UDim2.new(1, -580, 0, 14), fontSize("caption"), C("accent"))
 	self.StatusInfo = UI.label(
 		statusBar,
 		"No problems",
-		UDim2.new(1, -250, 0, 3),
-		UDim2.fromOffset(240, 14),
+		UDim2.new(1, -380, 0, 3),
+		UDim2.fromOffset(370, 14),
 		fontSize("caption"),
 		C("subtext")
 	)
@@ -2848,7 +2848,9 @@ function CodeEditor.new(parent)
 	self:bindTheme(self.StatusPosition, "TextColor3", "subtext")
 	self:bindTheme(self.StatusMessage, "TextColor3", "accent")
 	self:bindTheme(self.StatusInfo, "TextColor3", function()
-		return self.diagnosticActive and C("error") or C("subtext")
+		return self.diagnosticActive and C("error")
+			or (self:isLuauDocument() and self.typeCheckUnavailable and C("warning"))
+			or C("subtext")
 	end)
 
 	local suggestionLayer = UI.create("ScreenGui", {
@@ -4104,12 +4106,18 @@ function CodeEditor:updateStatus()
 		info = ("%s · Ln %d   %d lines"):format(diagnostic.Kind or "Syntax error", diagnostic.Line, self.statusLines)
 	else
 		self.diagnosticActive = false
-		info = self:isLuauDocument() and ("No problems   %d lines"):format(self.statusLines)
-			or ("%s   %d lines"):format(self.activeDocument.language.name, self.statusLines)
+		if self:isLuauDocument() and self.typeCheckUnavailable then
+			info = ("Syntax only · type checking unavailable   %d lines"):format(self.statusLines)
+		else
+			info = self:isLuauDocument() and ("No problems   %d lines"):format(self.statusLines)
+				or ("%s   %d lines"):format(self.activeDocument.language.name, self.statusLines)
+		end
 	end
 
 	self.StatusInfo.Text = info
-	self.StatusInfo.TextColor3 = self.diagnosticActive and C("error") or C("subtext")
+	self.StatusInfo.TextColor3 = self.diagnosticActive and C("error")
+		or (self:isLuauDocument() and self.typeCheckUnavailable and C("warning"))
+		or C("subtext")
 end
 
 -- Intellisense (editor side) ------------------------------------------------------
@@ -6304,7 +6312,16 @@ function CodeEditor:refreshDiagnostics()
 		local ok, results = pcall(function()
 			return LuauService:TypeCheck(source, typeCheckResolver(document, source))
 		end)
-		if not ok or type(results) ~= "table" then
+		self.typeCheckUnavailable = not ok or type(results) ~= "table"
+		if self.typeCheckUnavailable then
+			local shared = UI.shared()
+			if not shared.typeCheckWarned then
+				shared.typeCheckWarned = true
+				warn(
+					"Type checking is unavailable, so scripts are only checked for syntax errors: "
+						.. (ok and "the engine API definitions failed to load" or tostring(results))
+				)
+			end
 			local syntaxOk, syntax = pcall(function()
 				return LuauService:Diagnose(source)
 			end)
@@ -6355,6 +6372,7 @@ function CodeEditor:refreshDiagnostics()
 		self.TextBox:SetDiagnostics(diagnostics)
 
 		self:hideDiagnosticPopup()
+		self:updateStatus()
 	end)
 end
 

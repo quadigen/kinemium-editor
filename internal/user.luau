@@ -479,8 +479,14 @@ local function buildCategories()
 						{
 							kind = "switch",
 							key = "confirmDelete",
-							title = "Confirm Before Deleting",
-							description = "Ask before deleting project objects or files.",
+							title = "Confirm Before Deleting Files",
+							description = "Ask before deleting files or projects from disk. These can't be undone.",
+						},
+						{
+							kind = "switch",
+							key = "confirmDeleteObjects",
+							title = "Confirm Before Deleting Objects",
+							description = "Ask before deleting objects in the scene. Deleting objects can always be undone with Ctrl+Z.",
 						},
 						{
 							kind = "switch",
@@ -1534,7 +1540,7 @@ return function(parent, createProfileButton)
 
 	profileButton, _, image = UI.iconButton(
 		parent,
-		"builtin://icons/Play.svg",
+		"builtin://icons/Player.svg",
 		UDim2.new(1, -5, 0, 5),
 		UDim2.fromOffset(25, 25),
 		function()

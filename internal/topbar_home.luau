@@ -10,13 +10,109 @@ local animator = require("@internal/animator")
 local tokens = UI.tokens
 local Preferences = require("@internal/preferences")
 
-local function selectedPart()
-	local selected = Selection:Get()
-	local object = selected and selected[1]
-	if object and (object:IsA("Part") or object:IsA("MeshPart") or object:IsA("Model")) then
-		return object
+local function selectedBaseParts()
+	local parts, seen = {}, {}
+	local function add(object)
+		if object:IsA("BasePart") and not seen[object] then
+			seen[object] = true
+			table.insert(parts, object)
+		end
 	end
-	return nil
+	for _, object in ipairs(Selection:Get() or {}) do
+		add(object)
+		if object:IsA("Model") or object:IsA("Folder") then
+			for _, descendant in ipairs(object:GetDescendants()) do
+				add(descendant)
+			end
+		end
+	end
+	return parts
+end
+
+local function toggleAnchor()
+	local parts = selectedBaseParts()
+	if #parts == 0 then
+		UI.toast("Anchor", { type = "info", title = "Nothing to anchor", message = "Select a part or a model first." })
+		return
+	end
+	local anchor = false
+	for _, part in ipairs(parts) do
+		if not part.Anchored then
+			anchor = true
+			break
+		end
+	end
+	local before = {}
+	for index, part in ipairs(parts) do
+		before[index] = part.Anchored
+		part.Anchored = anchor
+	end
+	UI.history.record((anchor and "Anchor " or "Unanchor ") .. #parts .. " part(s)", function()
+		for index, part in ipairs(parts) do
+			part.Anchored = before[index]
+		end
+	end, function()
+		for _, part in ipairs(parts) do
+			part.Anchored = anchor
+		end
+	end)
+end
+
+local function alreadyWelded(a, b)
+	for _, holder in ipairs({ a, b }) do
+		for _, child in ipairs(holder:GetChildren()) do
+			if child:IsA("WeldConstraint") then
+				local p0, p1 = child.Part0, child.Part1
+				if (p0 == a and p1 == b) or (p0 == b and p1 == a) then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function weldSelection()
+	local parts = selectedBaseParts()
+	if #parts < 2 then
+		UI.toast("Weld", {
+			type = "info",
+			title = "Select more parts",
+			message = "Select two or more parts, or a model, to weld them together.",
+		})
+		return
+	end
+	local root = parts[1]
+	local selected = Selection:Get()
+	if #selected == 1 and selected[1]:IsA("Model") then
+		local ok, primary = pcall(function()
+			return selected[1].PrimaryPart
+		end)
+		if ok and primary and table.find(parts, primary) then
+			root = primary
+		end
+	end
+	local changes = {}
+	for _, part in ipairs(parts) do
+		if part ~= root and not alreadyWelded(root, part) then
+			local weld = Instance.new("WeldConstraint")
+			weld.Name = "Weld"
+			weld.Part0 = root
+			weld.Part1 = part
+			weld.Parent = part
+			table.insert(changes, { object = weld, before = nil, after = part })
+		end
+	end
+	if #changes == 0 then
+		UI.toast("Weld", { type = "info", title = "Already welded", message = "These parts are already welded together." })
+		return
+	end
+	UI.history.recordParents("Weld " .. #changes + 1 .. " parts", changes)
+	UI.toast("Weld", {
+		type = "success",
+		title = "Welded",
+		message = ("Welded %d part(s) to %s."):format(#changes, root.Name),
+	})
 end
 
 return {
@@ -40,7 +136,7 @@ return {
 			name = "Paste",
 			icon = "clipboard.svg",
 			callback = function()
-				viewport.ActivateTool("size")
+				require("@internal/explorer").Paste()
 			end,
 		},
 		{
@@ -49,9 +145,9 @@ return {
 			width = 80,
 			create = function(parent, colors, position, size)
 				UI.buttonList(parent, position, size, {
-					{ name = "Cut", icon = "cut.svg", callback = function() end },
-					{ name = "Copy", icon = "copy.svg", callback = function() end },
-					{ name = "Paste Into", icon = "paste_clipboard.svg", callback = function() end },
+					{ name = "Cut", icon = "cut.svg", callback = function() require("@internal/explorer").Cut() end },
+					{ name = "Copy", icon = "copy.svg", callback = function() require("@internal/explorer").Copy() end },
+					{ name = "Paste Into", icon = "paste_clipboard.svg", callback = function() require("@internal/explorer").PasteInto() end },
 				}, { scale = 0.8 })
 			end,
 		},
@@ -232,7 +328,7 @@ return {
 			end,
 		},
 		{
-			name = [[Material Editor]],
+			name = [[Material Maker]],
 			width = 80,
 			icon = "Terrain.svg",
 			callback = function()
@@ -264,25 +360,8 @@ return {
 			width = 80,
 			create = function(parent, colors, position, size)
 				UI.buttonList(parent, position, size, {
-					{
-						name = "Toggle Anchor",
-						icon = "cut.svg",
-						callback = function()
-							local selected = selectedPart()
-							if selected then
-								if selected:IsA("Model") then
-									for _, part in pairs(selected:GetDescendants()) do
-										if part:IsA("BasePart") then
-											part.Anchored = not part.Anchored
-										end
-									end
-								else
-									selected.Anchored = not selected.Anchored
-								end
-							end
-						end,
-					},
-					{ name = "Weld", icon = "copy.svg", callback = function() end },
+					{ name = "Toggle Anchor", icon = "anchor.svg", callback = toggleAnchor },
+					{ name = "Weld", icon = "link.svg", callback = weldSelection },
 				}, { scale = 0.8 })
 			end,
 		},

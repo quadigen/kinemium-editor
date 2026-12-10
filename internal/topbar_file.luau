@@ -33,7 +33,14 @@ local menu = {
 	buttons = {
 		{
 			name = "Project Settings",
-			route = "new_project",
+			callback = function()
+				local ok, settings = pcall(require, "@internal/game_settings")
+				if not ok then
+					warn("Could not open Project Settings: " .. tostring(settings))
+					return
+				end
+				settings.openWindow()
+			end,
 		},
 		{
 			name = "Report Bug",

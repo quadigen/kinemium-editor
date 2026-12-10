@@ -490,6 +490,7 @@ local function createWindow()
 	panel.AnchorPoint = Vector2.new(0.5, 0.5)
 	panel.Parent = UI.widgetOverlay()
 	window = panel
+	UI.keepBelowRibbon(panel)
 
 	local searchHeight = UI.metrics.inputHeight
 	search = UI.input(

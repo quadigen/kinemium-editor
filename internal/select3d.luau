@@ -523,8 +523,6 @@ end
 
 local PICK_RADIUS_2D = 2
 
--- 2D scenes have no 3D geometry to raycast: convert the pointer to 2D world
--- space through the active Camera2D and query the 2D physics world.
 local function pickPart2D(point: Vector2?): Instance?
 	local pos = viewport.ScreenToViewportPoint(point or UserInputService:GetMouseLocation())
 	if not pos then
@@ -1186,7 +1184,6 @@ RunService.RenderStepped:Connect(function(dt)
 		return
 	end
 
-	-- The GUI editor owns hover and selection in 2D scenes.
 	if is2DScene() then
 		setHover(nil)
 		return
@@ -1263,14 +1260,9 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		if not canUseViewport(point) then
 			return
 		end
-		-- In 2D scenes the GUI editor selects and drags Part2D and GUI
-		-- objects. A 3D raycast here would always miss and clear the
-		-- selection, cancelling the GUI editor's drag.
 		if is2DScene() then
 			return
 		end
-		-- Over a 3D scene, clicks on screen GUI belong to the GUI editor too;
-		-- selecting the part behind the GUI would cancel its drag.
 		local guiEditor = viewport.GetUIEditor and viewport.GetUIEditor()
 		if guiEditor and (guiEditor:IsDragging() or guiEditor:SelectionContains(point)) then
 			return

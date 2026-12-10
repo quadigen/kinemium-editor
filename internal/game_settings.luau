@@ -784,6 +784,7 @@ function GameSettings.openWindow()
 	panel.Parent = UI.widgetOverlay()
 	panel.Visible = true
 	activeWindow = panel
+	UI.keepBelowRibbon(panel)
 
 	local projectOk, project = pcall(function()
 		return Project:GetActiveProject()

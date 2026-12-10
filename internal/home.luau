@@ -841,6 +841,10 @@ if type(ProjectPath) == "string" and ProjectPath ~= "" then
 		return
 	end
 
-	print("Active project found, opening it:", project.Name, project.Path)
+	if Preferences.get("verboseLogging") then
+		print("Opening project", project.Name, "from", project.Path)
+	else
+		print("Opening project", project.Name)
+	end
 	project_active.showProject(project)
 end

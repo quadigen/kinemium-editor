@@ -25,6 +25,7 @@ local panel, content = UI.window(
 	"Animation Editor",
 	{ closable = true, closeIcon = "builtin://global-icons/x.svg" }
 )
+UI.keepBelowRibbon(panel)
 panel.AnchorPoint = Vector2.new(0.5, 0.5)
 panel.Parent = UI.widgetOverlay()
 panel.Visible = false

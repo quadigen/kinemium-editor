@@ -55,6 +55,7 @@ local pageKeep = {}
 
 local rebuildFlyout
 local setExpanded
+local lastTabClick
 
 local function safeAction(callback)
 	return function()
@@ -181,28 +182,6 @@ local function copyUDim2(value)
 	return UDim2.new(value.X.Scale, value.X.Offset, value.Y.Scale, value.Y.Offset)
 end
 
-local function applyUpperPaneLayout(name, extraHeight)
-	local coordinates = theme[name]
-
-	if not coordinates then
-		return
-	end
-
-	coordinates.Position = UDim2.new(
-		coordinates.Position.X.Scale,
-		coordinates.Position.X.Offset,
-		coordinates.Position.Y.Scale,
-		coordinates.Position.Y.Offset + extraHeight
-	)
-
-	coordinates.Size = UDim2.new(
-		coordinates.Size.X.Scale,
-		coordinates.Size.X.Offset,
-		coordinates.Size.Y.Scale,
-		coordinates.Size.Y.Offset - extraHeight
-	)
-end
-
 local function layoutExtraHeight()
 	if not expanded or not Preferences.get("showToolbar") then
 		return 0
@@ -212,13 +191,7 @@ local function layoutExtraHeight()
 end
 
 local function applyWorkspaceLayout()
-	local extraHeight = layoutExtraHeight()
-
-	applyUpperPaneLayout("ExplorerCoordinates", extraHeight)
-
-	applyUpperPaneLayout("ViewportCoordinates", extraHeight)
-
-	applyUpperPaneLayout("CodeEditorCoordinates", extraHeight)
+	UI.upperPaneInset = layoutExtraHeight()
 end
 
 local function fireRoute(route)
@@ -688,9 +661,15 @@ _, toolbarTabs = UI.tabs(nil, nil, nil, {
 		end
 	end,
 
-	onTabClicked = function(_, wasSelected)
-		if wasSelected then
+	onTabClicked = function(tabName, wasSelected)
+		local now = os.clock()
+		local doubleClick = lastTabClick ~= nil and lastTabClick.name == tabName and now - lastTabClick.time < 0.4
+		lastTabClick = { name = tabName, time = now }
+		if doubleClick then
+			lastTabClick = nil
 			setExpanded(not expanded)
+		elseif wasSelected and not expanded then
+			setExpanded(true)
 		end
 	end,
 })
@@ -799,8 +778,12 @@ applyTheme()
 applyBackground()
 
 local backgroundConnection = UI.onThemeChanged(applyBackground)
+local flyoutThemeConnection = UI.onThemeChanged(function()
+	rebuildFlyout()
+end)
 topbar.Destroying:Connect(function()
 	backgroundConnection:Disconnect()
+	flyoutThemeConnection:Disconnect()
 end)
 
 renderer.Pool.new("2d", function()

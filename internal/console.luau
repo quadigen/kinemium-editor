@@ -5,6 +5,7 @@ local Terminal = require("@internal/terminal")
 local ScriptContext = game:GetService("ScriptContext")
 local LogService = game:GetService("LogService")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 
 local colors = UI.tokens.color
 local tokens = UI.tokens
@@ -225,11 +226,25 @@ local function createConsole()
 
 	local command = UI.input(
 		content,
-		"Run a command…",
+		"Run a command…  (Shift+Enter for a new line)",
 		UDim2.new(0, PAD, 1, -(COMMANDBAR_HEIGHT - 3)),
 		UDim2.new(1, -PAD * 2, 0, UI.metrics.inputHeight),
-		{ textSize = tokens.type.small, maxLength = 1000, focusColor = colors.accent }
+		{ textSize = tokens.type.small, maxLength = 20000, focusColor = colors.accent }
 	)
+	command.MultiLine = true
+	command.TextXAlignment = Enum.TextXAlignment.Left
+	command.TextYAlignment = Enum.TextYAlignment.Top
+
+	local MAX_COMMAND_LINES = 8
+	local commandLineHeight = math.ceil(tokens.type.small * 1.4)
+
+	local function resizeCommandBar()
+		local _, newlines = string.gsub(command.Text, "\n", "")
+		local extra = math.min(newlines, MAX_COMMAND_LINES - 1) * commandLineHeight
+		command.Size = UDim2.new(1, -PAD * 2, 0, UI.metrics.inputHeight + extra)
+		command.Position = UDim2.new(0, PAD, 1, -(COMMANDBAR_HEIGHT - 3) - extra)
+		scroll.Size = UDim2.new(1, -inset * 2, 1, -(TOOLBAR_HEIGHT + COMMANDBAR_HEIGHT + 6 + extra))
+	end
 
 	local months = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 
@@ -819,6 +834,89 @@ local function createConsole()
 		if enterPressed then
 			submitCommand()
 		end
+	end)
+
+	local function shiftHeld()
+		return UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+	end
+
+	local lastCommandText = command.Text
+	local settingCommandText = false
+
+	local function setCommandText(text)
+		settingCommandText = true
+		command.Text = text
+		settingCommandText = false
+		lastCommandText = text
+		resizeCommandBar()
+		pcall(function()
+			command.CursorPosition = #text + 1
+		end)
+	end
+
+	command:GetPropertyChangedSignal("Text"):Connect(function()
+		if settingCommandText then
+			return
+		end
+		local text = command.Text
+		local previous = lastCommandText
+		lastCommandText = text
+		if #text == #previous + 1 and not shiftHeld() then
+			local index = 1
+			while index <= #previous and string.byte(text, index) == string.byte(previous, index) do
+				index += 1
+			end
+			if string.sub(text, index, index) == "\n" and string.sub(text, index + 1) == string.sub(previous, index) then
+				setCommandText(previous)
+				submitCommand()
+				return
+			end
+		end
+		resizeCommandBar()
+	end)
+
+	local function cursorLine()
+		local ok, cursor = pcall(function()
+			return command.CursorPosition
+		end)
+		local text = command.Text
+		if not ok or type(cursor) ~= "number" or cursor < 1 then
+			return 1, 1
+		end
+		local _, before = string.gsub(string.sub(text, 1, cursor - 1), "\n", "")
+		local _, total = string.gsub(text, "\n", "")
+		return before + 1, total + 1
+	end
+
+	local historyInput = UserInputService.InputBegan:Connect(function(input)
+		if input.UserInputType ~= Enum.UserInputType.Keyboard or #commandHistory == 0 then
+			return
+		end
+		local key = input.KeyCode
+		if key ~= Enum.KeyCode.Up and key ~= Enum.KeyCode.Down then
+			return
+		end
+		local focused = false
+		pcall(function()
+			focused = command:IsFocused()
+		end)
+		if not focused then
+			return
+		end
+		local line, lines = cursorLine()
+		if lines > 1 and command.Text ~= commandHistory[historyIndex] then
+			return
+		end
+		if key == Enum.KeyCode.Up and line == 1 then
+			historyIndex = math.max(1, historyIndex - 1)
+			setCommandText(commandHistory[historyIndex] or "")
+		elseif key == Enum.KeyCode.Down and line == lines then
+			historyIndex = math.min(#commandHistory + 1, historyIndex + 1)
+			setCommandText(commandHistory[historyIndex] or "")
+		end
+	end)
+	panel.Destroying:Connect(function()
+		historyInput:Disconnect()
 	end)
 
 	local elapsed = 0

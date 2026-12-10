@@ -62,6 +62,7 @@ local panel, content = UI.window(
 	"Script Dependency Explorer",
 	{ closable = true, closeIcon = "builtin://global-icons/x.svg" }
 )
+UI.keepBelowRibbon(panel)
 panel.AnchorPoint = Vector2.new(0.5, 0.5)
 local overlay = UI.widgetOverlay()
 panel.Parent = overlay

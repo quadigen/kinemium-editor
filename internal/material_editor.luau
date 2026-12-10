@@ -95,21 +95,46 @@ boundsFrame.InputSink = false
 boundsFrame.Size = UDim2.fromScale(1, 1)
 boundsFrame.Parent = overlay
 
+local function topInset(bounds)
+	local coordinates = UI.paneCoordinates("ViewportCoordinates")
+	if coordinates == nil then
+		return 0
+	end
+	local top = coordinates.Position.Y.Scale * bounds.Y + coordinates.Position.Y.Offset
+	return math.clamp(top, 0, math.max(0, bounds.Y - 64))
+end
+
 local function fitWindow()
 	local bounds = boundsFrame.AbsoluteSize
 	if bounds.X <= 0 or bounds.Y <= 0 then return end
+	local top = topInset(bounds)
 	local size = panel.Size
 	local width = math.min(size.X.Scale * bounds.X + size.X.Offset, math.max(1, bounds.X - 16))
-	local height = math.min(size.Y.Scale * bounds.Y + size.Y.Offset, math.max(1, bounds.Y - 16))
-	panel.Size = UDim2.fromOffset(width, height)
+	local height = math.min(size.Y.Scale * bounds.Y + size.Y.Offset, math.max(1, bounds.Y - top - 8))
 	local position = panel.Position
-	panel.Position = UDim2.fromOffset(
+	local nextSize = UDim2.fromOffset(width, height)
+	local nextPosition = UDim2.fromOffset(
 		math.clamp(position.X.Offset, 0, math.max(0, bounds.X - width)),
-		math.clamp(position.Y.Offset, 0, math.max(0, bounds.Y - height))
+		math.clamp(position.Y.Offset, top, math.max(top, bounds.Y - height))
 	)
+	if panel.Size ~= nextSize then
+		panel.Size = nextSize
+	end
+	if panel.Position ~= nextPosition then
+		panel.Position = nextPosition
+	end
 end
 boundsFrame:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitWindow)
 fitWindow()
+local lastInset = UI.upperPaneInset
+RunService.Heartbeat:Connect(function()
+	if UI.upperPaneInset ~= lastInset then
+		lastInset = UI.upperPaneInset
+		if panel.Visible then
+			fitWindow()
+		end
+	end
+end)
 
 local function makeScroller(parent, position, size)
 	local scrolling = Instance.new("ScrollingFrame")
@@ -666,6 +691,7 @@ end)
 return {
 	Enable = function()
 		panel.Visible = true
+		fitWindow()
 		applyPreview()
 	end,
 

@@ -1,4 +1,5 @@
 local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
 local Preferences = require("@internal/preferences")
 local Editor = game:GetService("Studio")
 local ThemeService = game:GetService("StudioThemeService")
@@ -98,6 +99,53 @@ return function(ctx)
 			state.saved[mode] = saved or false
 		end
 		return state.saved[mode]
+	end
+
+	local upperPanes = { ExplorerCoordinates = true, ViewportCoordinates = true, CodeEditorCoordinates = true }
+	UI.upperPaneInset = 0
+
+	function UI.paneCoordinates(name)
+		local coordinates = ThemeService.SelectedTheme[name]
+		local inset = upperPanes[name] and UI.upperPaneInset or 0
+		if coordinates == nil or inset == 0 then
+			return coordinates
+		end
+		return {
+			Position = coordinates.Position + UDim2.fromOffset(0, inset),
+			Size = coordinates.Size - UDim2.fromOffset(0, inset),
+		}
+	end
+
+	function UI.keepBelowRibbon(panel)
+		local function fit()
+			if not panel.Visible or panel:GetAttribute("Dragging") then
+				return
+			end
+			local root = UI.root()
+			local coordinates = UI.paneCoordinates("ViewportCoordinates")
+			if root == nil or coordinates == nil then
+				return
+			end
+			local rootSize = root.AbsoluteSize
+			if rootSize.Y <= 0 then
+				return
+			end
+			local top = coordinates.Position.Y.Scale * rootSize.Y + coordinates.Position.Y.Offset
+			local panelTop = panel.AbsolutePosition.Y - root.AbsolutePosition.Y
+			if panelTop >= top - 0.5 then
+				return
+			end
+			local available = rootSize.Y - top - 8
+			if panel.AbsoluteSize.Y > available and available > 64 then
+				panel.Size = UDim2.new(panel.Size.X.Scale, panel.Size.X.Offset, 0, available)
+				return
+			end
+			panel.Position = panel.Position + UDim2.fromOffset(0, math.ceil(top - panelTop))
+		end
+		local connection = RunService.Heartbeat:Connect(fit)
+		panel.Destroying:Connect(function()
+			connection:Disconnect()
+		end)
 	end
 
 	function UI.applyWindowLayout(panel, position, size, mode)

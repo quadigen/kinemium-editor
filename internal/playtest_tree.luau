@@ -83,7 +83,7 @@ function Tree.cycle()
 end
 function Tree.caption()
 	if not Tree.role then
-		return "StudioThemeService"
+		return "Editor"
 	end
 	return service.IsSingleplayer and "Singleplayer" or Tree.role
 end

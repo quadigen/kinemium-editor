@@ -224,12 +224,9 @@ function Editor.new(options)
 	self.snapStep = options.snapStep or 4
 	self.rotateSnap = options.rotateSnap or 15
 	self.canPick = options.canPick ~= false
-	-- clearOnEmpty, contextOnEmpty and editWorld2D may be booleans or functions.
 	self.clearOnEmptyOption = options.clearOnEmpty
 	self.contextMenu = options.contextMenu ~= false
 	self.contextOnEmptyOption = options.contextOnEmpty
-	-- 2D world objects (Part2D, Sprite2D, ...) are drawn through the 2D camera;
-	-- these map between world space and window coordinates.
 	self.editWorld2D = options.editWorld2D
 	self.worldToScreen = options.worldToScreen
 	self.screenToWorld = options.screenToWorld
@@ -513,14 +510,6 @@ function Editor.new(options)
 	return self
 end
 
--- ---- 2D world objects ------------------------------------------------------
---
--- GUI objects live in window coordinates. Part2D and the other WorldObject2D
--- classes parented under Workspace live in world coordinates: their
--- AbsolutePosition/AbsoluteSize are world pixels, drawn through the editor's
--- Camera2D. Each object's drag math runs in its own space; only drawing and
--- pointer input are converted.
-
 function Editor:worldEnabled()
 	return self.worldToScreen ~= nil and self.screenToWorld ~= nil and optionValue(self.editWorld2D)
 end
@@ -543,7 +532,6 @@ function Editor:isEditable(obj)
 	return self:screenGuiOf(obj) ~= nil
 end
 
--- Window pixels per unit of the object's own space.
 function Editor:spaceScale(obj)
 	if obj and self:isWorldObject(obj) then
 		return self.worldZoom()
@@ -565,7 +553,6 @@ function Editor:toSpace(obj, point)
 	return point
 end
 
--- Top-left corner and size of the object's unrotated box, in window pixels.
 function Editor:screenRect(obj)
 	local position, size = obj.AbsolutePosition, obj.AbsoluteSize
 	if self:isWorldObject(obj) then
@@ -587,7 +574,6 @@ end
 function Editor:parentInfo(obj)
 	local parent = obj.Parent
 
-	-- World objects outside a 2D parent resolve Scale against the 2D viewport.
 	if self:isWorldObject(obj) and not (parent and parent:IsA("GuiBase2d")) then
 		local ok, size = pcall(function()
 			return game:GetService("Workspace2D").ViewportSize
@@ -819,8 +805,6 @@ function Editor:findAt(point, includeLocked)
 		end
 	end
 
-	-- Screen GUI draws over the 2D world, so world objects only win when no
-	-- GUI object is under the pointer.
 	if best == nil and self:worldEnabled() then
 		best = self:findWorldAt(point, includeLocked)
 	end
@@ -1098,7 +1082,6 @@ function Editor:beginDrag(mode, handle)
 					obj = other,
 					position = other.Position,
 					parentSize = otherParentSize,
-					-- Converts the target's movement into this object's space.
 					ratio = targetScale / math.max(self:spaceScale(other), 1e-6),
 				})
 			end
@@ -1132,7 +1115,6 @@ function Editor:beginDrag(mode, handle)
 	}
 end
 
--- Whether the window point is inside the selected object's box.
 function Editor:SelectionContains(point)
 	local obj = self.target
 	if not self.enabled or not obj or not self:isEditable(obj) or not self.box.Visible then
@@ -1634,7 +1616,6 @@ function Editor:Group()
 		end
 	end
 
-	-- World objects group into a Model2D, which keeps their positions.
 	if self:isWorldObject(members[1]) then
 		local model = Instance.new("Model2D")
 		self:transact("Group", function(ctx)

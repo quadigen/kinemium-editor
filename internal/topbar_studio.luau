@@ -22,6 +22,7 @@ local MarketplaceWindow, _, _, Marketplace_windowControls =
 MarketplaceWindow.AnchorPoint = Vector2.new(0.5, 0.5)
 MarketplaceWindow.Visible = false
 MarketplaceWindow.Parent = UI.widgetOverlay()
+UI.keepBelowRibbon(MarketplaceWindow)
 
 local CreditsWindow, _, _, Credits_windowControls = UI.window("Credits", position, size, "Credits", {
 	tabs = {
@@ -33,6 +34,7 @@ local CreditsWindow, _, _, Credits_windowControls = UI.window("Credits", positio
 CreditsWindow.AnchorPoint = Vector2.new(0.5, 0.5)
 CreditsWindow.Visible = false
 CreditsWindow.Parent = UI.widgetOverlay()
+UI.keepBelowRibbon(CreditsWindow)
 
 local SettingsWindow, _, _, Settings_windowControls =
 	UI.window("Settings", position, UDim2.new(0.5, 0, 0.9, 0), "Settings", {
@@ -45,6 +47,7 @@ local SettingsWindow, _, _, Settings_windowControls =
 SettingsWindow.AnchorPoint = Vector2.new(0.5, 0.5)
 SettingsWindow.Visible = false
 SettingsWindow.Parent = UI.widgetOverlay()
+UI.keepBelowRibbon(SettingsWindow)
 
 local ensureMarketplace =
 	plugin_marketplace(Marketplace_windowControls.pages.Marketplace, Marketplace_windowControls, gui)

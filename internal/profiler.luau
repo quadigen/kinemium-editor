@@ -367,6 +367,7 @@ local panel, content = UI.window(
 	"Profiler",
 	{ closable = true, closeIcon = "builtin://global-icons/x.svg" }
 )
+UI.keepBelowRibbon(panel)
 panel.Parent = gui
 panel.Visible = false
 -- Keep UI.window's opaque content and matching active title tab intact.

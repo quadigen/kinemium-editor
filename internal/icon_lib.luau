@@ -144,6 +144,7 @@ local panel, content =
 panel.Visible = false
 panel.ClipsDescendants = true
 panel.Parent = gui
+UI.keepBelowRibbon(panel)
 
 
 

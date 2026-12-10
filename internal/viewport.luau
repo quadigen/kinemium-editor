@@ -29,7 +29,7 @@ local tokens = UI.tokens
 local iconRoot = "builtin://icons/"
 
 local panel, content, header, controls =
-	UI.window("Viewport", theme.ViewportCoordinates.Position, theme.ViewportCoordinates.Size, "Viewport", {
+	UI.window("Viewport", UI.paneCoordinates("ViewportCoordinates").Position, UI.paneCoordinates("ViewportCoordinates").Size, "Viewport", {
 		managedLayout = true,
 		panelTransparency = 1,
 		contentTransparencyWithoutImage = 1,
@@ -358,7 +358,6 @@ field.FocusLost:Connect(function()
 	end
 end)
 
--- 2D view transform, assigned with the 2D camera code below.
 local worldToScreen2D, screenToWorld2D, getZoom2D, isPanning2D
 
 local function sceneIs2D()
@@ -984,7 +983,7 @@ renderer.Pool.new("2d", function()
 
 	theme = StudioThemeService.SelectedTheme
 
-	local coordinates = theme.ViewportCoordinates
+	local coordinates = UI.paneCoordinates("ViewportCoordinates")
 	UI.applyWindowLayout(panel, coordinates.Position, coordinates.Size)
 
 	local viewportPosition = getViewportPosition()
@@ -1121,12 +1120,10 @@ local grid2D = UI.create("Frame", {
 }, viewportRoot)
 local grid2DLines = {}
 local camera2D
--- Screen offset (viewport-local) of the world origin, and the zoom factor:
--- screen = origin + world * zoom2D + pan2D.
 local pan2D = Vector2.new(0, 0)
 local zoom2D = 1
 local MIN_ZOOM_2D, MAX_ZOOM_2D = 0.05, 20
-local panDrag2D -- { button, last }
+local panDrag2D
 local lastGrid2DPan, lastGrid2DSize, lastGrid2DZoom
 
 local function is2DViewportOpen()
@@ -1165,7 +1162,6 @@ local function updateCamera2D()
 	end
 	if UI.isAlive(camera2D) then
 		if enabled then
-			-- The camera's Position is the world point at the viewport's center.
 			local position = UDim2.new(0.5 / zoom2D, -pan2D.X / zoom2D, 0.5 / zoom2D, -pan2D.Y / zoom2D)
 			if camera2D.Position ~= position then
 				camera2D.Position = position
@@ -1192,7 +1188,6 @@ local function pointIn2DViewport(point: Vector2): boolean
 	return localPoint.X >= 0 and localPoint.X < size.X and localPoint.Y >= 0 and localPoint.Y < size.Y
 end
 
--- Pan with the middle mouse button, or Space + left drag. Zoom with the wheel.
 UserInputService.InputBegan:Connect(function(input)
 	local button = input.UserInputType
 	local panButton = button == Enum.UserInputType.MouseButton3
@@ -1265,7 +1260,6 @@ local function updateGrid2D()
 	lastGrid2DPan, lastGrid2DSize, lastGrid2DZoom = pan2D, size, zoom2D
 	grid2D.Size = UDim2.fromOffset(size.X, size.Y)
 
-	-- 32 world pixels per cell, coarsened when zoomed out so lines stay apart.
 	local cell = 32
 	while cell * zoom2D < 8 do
 		cell *= 4

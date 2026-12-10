@@ -105,6 +105,7 @@ local panel, content, _, windowControls =
 panel.AnchorPoint = Vector2.new(0.5, 0.5)
 panel.Visible = false
 panel.Parent = gui
+UI.keepBelowRibbon(panel)
 
 local scroll = Instance.new("ScrollingFrame")
 scroll.Name = "Targets"

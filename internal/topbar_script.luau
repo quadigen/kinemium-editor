@@ -7,10 +7,18 @@ local profiler = require("@internal/profiler")
 local debugger = require("@internal/debugger")
 local dep_explorer = require("@internal/dependency_explorer")
 local console = require("@internal/console")
+local new_script = require("@internal/new_script")
 
 return {
 	name = "Script",
 	buttons = {
+		{
+			name = "New Script",
+			icon = "Script.svg",
+			callback = function()
+				new_script.open()
+			end,
+		},
 		{
 			name = "Terminal",
 			icon = "Script.svg",

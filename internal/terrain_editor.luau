@@ -84,6 +84,7 @@ local panel, content = UI.window("Terrain", UDim2.fromOffset(120, 120), UDim2.fr
 	panelTransparency = 0.5,
 	contentTransparencyWithoutImage = 1,
 })
+UI.keepBelowRibbon(panel)
 panel.Visible = false
 panel.ClipsDescendants = true
 panel.Parent = UI.widgetOverlay()

@@ -698,6 +698,7 @@ local panel, content = UI.window(
 	"SceneAnalysis",
 	{ closable = true, closeIcon = "builtin://global-icons/x.svg" }
 )
+UI.keepBelowRibbon(panel)
 panel.Parent = gui
 panel.Visible = false
 content.ClipsDescendants = true

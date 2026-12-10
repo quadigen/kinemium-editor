@@ -577,6 +577,33 @@ function UI.track(object)
 	return object
 end
 
+local WHITE = Color3.new(1, 1, 1)
+
+local function isBuiltinIcon(image)
+	return type(image) == "string"
+		and (string.find(image, "^builtin://") ~= nil or string.find(image, "^data:image/svg") ~= nil)
+end
+
+function UI.isLightTheme()
+	local canvas = UI.tokens.color.canvas
+	if typeof(canvas) ~= "Color3" then
+		return false
+	end
+	return 0.2126 * canvas.R + 0.7152 * canvas.G + 0.0722 * canvas.B > 0.5
+end
+
+function UI.tintIcon(object)
+	if
+		(object:IsA("ImageLabel") or object:IsA("ImageButton"))
+		and object.ImageColor3 == WHITE
+		and isBuiltinIcon(object.Image)
+		and UI.isLightTheme()
+	then
+		object.ImageColor3 = UI.tokens.color.text
+	end
+	return object
+end
+
 function UI.create(className, properties, parent)
 	local object = Instance.new(className)
 
@@ -593,6 +620,10 @@ function UI.create(className, properties, parent)
 	end
 
 	assign(object, properties)
+
+	if object:IsA("ImageLabel") or object:IsA("ImageButton") then
+		UI.tintIcon(object)
+	end
 
 	if parent then
 		object.Parent = parent

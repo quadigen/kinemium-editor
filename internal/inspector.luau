@@ -42,8 +42,6 @@ local instanceProperties = {
 	SoundGroup = true,
 }
 
--- 2D holders (Model2D, Constraint2D) reference Part2D/Attachment2D, not
--- the 3D BasePart/Attachment classes.
 local function is2DHolder(object)
 	return object ~= nil and (object:IsA("Model2D") or object:IsA("Constraint2D"))
 end

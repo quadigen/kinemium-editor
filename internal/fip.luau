@@ -563,9 +563,10 @@ local panel, content = UI.window(
 	"FindInPlace",
 	UDim2.fromOffset(120, 120),
 	UDim2.fromOffset(380, 540),
-	"Find in Place",
+	"Find in Project",
 	{ closable = true }
 )
+UI.keepBelowRibbon(panel)
 
 local overlay = UI.widgetOverlay()
 panel.Parent = overlay

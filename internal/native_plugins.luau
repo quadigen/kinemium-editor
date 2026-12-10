@@ -672,6 +672,7 @@ function NativePlugins.openWindow()
 	panel.Visible = true
 	panel.Parent = overlay
 	window = panel
+	UI.keepBelowRibbon(panel)
 	windowRefresh = NativePlugins.mount(content)
 
 	local elapsed = 0

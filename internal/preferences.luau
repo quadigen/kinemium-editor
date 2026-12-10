@@ -58,6 +58,7 @@ local defaults = {
 	viewportCameraControls = true,
 	showRecentProjects = true,
 	confirmDelete = true,
+	confirmDeleteObjects = false,
 	showFileExtensions = true,
 	reopenLastProject = false,
 	playtestMode = "Local Server",

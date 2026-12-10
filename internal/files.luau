@@ -2615,7 +2615,7 @@ return function(content, windowControls)
 			menuSide = "left",
 			itemBgTransparency = 1,
 			menuPosition = function()
-				local coordinates = theme.ExplorerCoordinates
+				local coordinates = UI.paneCoordinates("ExplorerCoordinates")
 
 				return UDim2.new(
 					coordinates.Position.X.Scale,
