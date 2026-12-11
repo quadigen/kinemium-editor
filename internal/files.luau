@@ -518,9 +518,15 @@ return function(content, windowControls)
 	end
 
 	local function createList(parent, position, size)
+		local group = UI.group(parent, position, size, {
+			color = tokens.color.panel,
+			radius = tokens.radius.md,
+		})
+		UI.stroke(group, tokens.color.border, 1, 0)
+
 		local l = UI.create("ScrollingFrame", {
-			Position = position,
-			Size = size,
+			Position = UDim2.fromOffset(2, 2),
+			Size = UDim2.new(1, -4, 1, -4),
 
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
@@ -549,7 +555,7 @@ return function(content, windowControls)
 
 			Active = true,
 			InputSink = true,
-		}, parent)
+		}, group)
 
 		UI.corner(l, tokens.radius.md)
 

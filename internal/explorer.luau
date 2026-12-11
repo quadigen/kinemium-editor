@@ -163,9 +163,14 @@ local searchField =
 local expanded = {}
 local filter = ""
 local requestModelRefresh
+local treeGroup = UI.group(content, UDim2.fromOffset(inset, 36), UDim2.new(1, -inset * 2, 1, -42), {
+	color = tokens.color.panel,
+	radius = tokens.radius.md,
+})
+UI.stroke(treeGroup, tokens.color.border, 1, 0)
 local list = UI.create("ScrollingFrame", {
-	Position = UDim2.fromOffset(inset, 36),
-	Size = UDim2.new(1, -inset * 2, 1, -42),
+	Position = UDim2.fromOffset(2, 2),
+	Size = UDim2.new(1, -4, 1, -4),
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
 	CanvasPosition = Vector2.new(0, 0),
@@ -185,7 +190,7 @@ local list = UI.create("ScrollingFrame", {
 	ClipsDescendants = true,
 	Active = true,
 	InputSink = true,
-}, content)
+}, treeGroup)
 UI.corner(list, tokens.radius.md)
 local function selectedObject()
 	if PlaytestTree.role then
@@ -918,7 +923,10 @@ local function updateViewport(force)
 		slot.instance = instance
 		slot.childCount = childCount
 		row.Position = UDim2.fromOffset(1, 1 + (index - 1) * rowHeight)
-		row.BackgroundColor3 = index % 2 == 0 and tokens.color.rowEven or tokens.color.rowOdd
+		local rowColor = index % 2 == 0 and tokens.color.rowEven or tokens.color.rowOdd
+		slot.button.color = rowColor
+		slot.button.defaultColor = rowColor
+		row.BackgroundColor3 = rowColor
 		row.BackgroundTransparency = selected and 0 or 0.12
 		UI.setButtonState(slot.button, selected and "selected" or nil)
 		slot.corner.CornerRadius = UDim.new(0, selected and tokens.radius.sm or 0)
