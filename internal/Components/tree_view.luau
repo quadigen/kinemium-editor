@@ -34,7 +34,7 @@ local Path2D = require("@internal/path2d")
 		recycle                     default true; false rebuilds row instances on
 		                            every SetRows (for rows that host attachments)
 		rowHeight, indent, overscan, name
-		lines = { thickness, transparency, branchTransparency }
+		lines = { thickness, color, transparency }  (default 1px, muted, opaque)
 
 	Each mounted row has an entry: row, button, corner, arrow, arrowHitbox,
 	icon, label, lines, node, key, record, index, depth, y, h,
@@ -57,16 +57,18 @@ return function(ctx)
 		)
 	end
 
-	-- Guide lines drawn into one row. `origin` is the x of a depth-0 expander's
-	-- centre; each level shifts by `indent`.
-	local function createLines(row, rowHeight, origin, indent, style)
-		local thickness = style.thickness or 2
-		local lineTransparency = style.transparency or 0
-		local branchTransparency = style.branchTransparency or 0.5
+	-- Guide lines drawn into one row. Lines run through the centre of each
+	-- level's expander column and stop short of the expander or icon they lead
+	-- to, so they never cross an image.
+	local function createLines(row, rowHeight, layout, style)
+		local thickness = style.thickness or 1
+		local transparency = style.transparency or 0
+		-- Odd widths sit on pixel centres so 1px lines stay crisp.
+		local snap = thickness % 2 == 1 and 0.5 or 0
 		local lines = { paths = {}, thickness = thickness }
 		local used = 0
 
-		local function nextPath(transparency)
+		local function nextPath()
 			used += 1
 			local path = lines.paths[used]
 			if path == nil then
@@ -76,47 +78,56 @@ return function(ctx)
 			end
 			path.Visible = true
 			path.Thickness = thickness
-			path.Color3 = UI.tokens.color.subtext
+			path.Color3 = style.color or UI.tokens.color.muted
 			path.Transparency = transparency
 			return path
 		end
 
+		local function columnX(level)
+			return math.floor(layout.arrowX + layout.arrowSize / 2) + level * layout.indent + snap
+		end
+
 		local function vertical(x, top, bottom)
-			local length = bottom - top
-			nextPath(lineTransparency):SetControlPoints({
-				controlPoint(x, top, 0, 0, 0, length / 3),
-				controlPoint(x, bottom, 0, -length / 3, 0, 0),
+			nextPath():SetControlPoints({
+				controlPoint(x, top),
+				controlPoint(x, bottom),
 			})
 		end
 
-		-- The rounded L from the parent's guide into this row's expander.
-		local function branch(x, middle)
-			local radius = math.min(6, middle * 0.6)
-			local tail = indent - radius
-			nextPath(branchTransparency):SetControlPoints({
-				controlPoint(x, 0, 0, 0, 0, middle - radius),
-				controlPoint(x + radius, middle, -radius, 0, tail / 3, 0),
-				controlPoint(x + indent, middle, -tail / 3, 0, 0, 0),
+		-- Rounded corner from the parent's column into this row, ending at `endX`.
+		local function branch(x, top, middle, endX)
+			local radius = math.max(0, math.min(4, endX - x - 1, middle - top))
+			local k = radius * 0.55
+			nextPath():SetControlPoints({
+				controlPoint(x, top),
+				controlPoint(x, middle - radius, 0, 0, 0, k),
+				controlPoint(x + radius, middle, -k, 0, 0, 0),
+				controlPoint(endX, middle),
 			})
 		end
 
-		function lines:Update(depth, guides, isLast, open)
+		function lines:Update(depth, guides, isLast, open, hasExpander)
 			used = 0
-			local middle = math.floor(rowHeight / 2)
+			local middle = math.floor(rowHeight / 2) + snap
 			if depth > 0 then
-				local parentX = origin + (depth - 1) * indent
-				branch(parentX, middle)
-				if not isLast then
-					vertical(parentX, middle, rowHeight)
+				local x = columnX(depth - 1)
+				local contentX = layout.arrowX + depth * layout.indent
+				local endX = hasExpander and contentX - layout.gap or contentX + layout.iconOffset - layout.gap
+				if isLast then
+					branch(x, 0, middle, endX)
+				else
+					vertical(x, 0, rowHeight)
+					branch(x, middle - 4, middle, endX)
 				end
 			end
 			for level = 0, depth - 2 do
 				if guides and guides[level + 1] then
-					vertical(origin + level * indent, 0, rowHeight)
+					vertical(columnX(level), 0, rowHeight)
 				end
 			end
 			if open then
-				vertical(origin + depth * indent, middle, rowHeight)
+				-- Starts below the expander image, not behind it.
+				vertical(columnX(depth), layout.arrowY + layout.arrowSize, rowHeight)
 			end
 			for index = used + 1, #lines.paths do
 				lines.paths[index].Visible = false
@@ -223,7 +234,14 @@ return function(ctx)
 				baseTransparency = ROW_TRANSPARENCY,
 				dropTarget = false,
 			}
-			entry.lines = createLines(row, rowHeight, arrowX + arrowSize / 2, indent, lineStyle)
+			entry.lines = createLines(row, rowHeight, {
+				arrowX = arrowX,
+				arrowY = 4,
+				arrowSize = arrowSize,
+				indent = indent,
+				iconOffset = 16,
+				gap = 2,
+			}, lineStyle)
 			entry.arrow = UI.image(
 				row,
 				"builtin://icons/ArrowRight.svg",
@@ -318,7 +336,7 @@ return function(ctx)
 			if record.childrenShown ~= nil then
 				childrenShown = open and record.childrenShown
 			end
-			entry.lines:Update(depth, record.guides, record.isLast == true, childrenShown)
+			entry.lines:Update(depth, record.guides, record.isLast == true, childrenShown, childCount > 0)
 
 			local rowColor = rowIndex % 2 == 0 and tokens.color.rowEven or tokens.color.rowOdd
 			entry.button.color = rowColor
