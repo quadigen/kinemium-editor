@@ -219,9 +219,37 @@ return function(page, windowControls, gui)
 		return true
 	end
 
-	local function validate(props)
-		if props.Name == "" then
+	local function validateName(name)
+		if name == "" then
 			return "Please enter a project name."
+		end
+
+		if name == "." or name == ".." then
+			return 'The project name cannot be "." or "..".'
+		end
+
+		if string.find(name, '[/\\:%*%?"<>|]') then
+			return 'The project name cannot contain / \\ : * ? " < > or |.'
+		end
+
+		if not string.find(name, "[^ \t]") then
+			return "The project name cannot be only spaces."
+		end
+
+		local last = string.sub(name, -1)
+
+		if last == " " or last == "." then
+			return "The project name cannot end with a space or a dot."
+		end
+
+		return nil
+	end
+
+	local function validate(props)
+		local nameError = validateName(props.Name)
+
+		if nameError then
+			return nameError
 		end
 
 		if props.FolderPath == "" then
@@ -640,7 +668,7 @@ return function(page, windowControls, gui)
 		showGameOptions = true,
 
 		onSubmit = function(props)
-			local success = Project:CreateProject(
+			local success, reason = Project:CreateProject(
 				props.Name,
 				props.FolderPath,
 				props.Description,
@@ -650,7 +678,7 @@ return function(page, windowControls, gui)
 			)
 
 			if not success then
-				return false, "The project could not be created. Check the folder path."
+				return false, reason or "The project could not be created."
 			end
 
 			local created = Project:GetActiveProject()
@@ -962,8 +990,28 @@ return function(page, windowControls, gui)
 	)
 	UI.tooltip(openButton, "Open the selected project", { placement = "below" })
 
+	local function nextProjectName()
+		local taken = {}
+
+		for _, project in Project:GetProjects() or {} do
+			if project.Name then
+				taken[string.lower(project.Name)] = true
+			end
+		end
+
+		local name = "New Project"
+		local index = 2
+
+		while taken[string.lower(name)] do
+			name = `New Project {index}`
+			index += 1
+		end
+
+		return name
+	end
+
 	local function openCreateProject()
-		createController:SetProjectProperties(nil)
+		createController:SetProjectProperties({ Name = nextProjectName() })
 		createController:Open()
 	end
 
