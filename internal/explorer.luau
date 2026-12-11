@@ -163,15 +163,11 @@ local searchField =
 local expanded = {}
 local filter = ""
 local requestModelRefresh
-local treeGroup = UI.group(content, UDim2.fromOffset(inset, 36), UDim2.new(1, -inset * 2, 1, -42), {
-	color = tokens.color.panel,
-	radius = tokens.radius.md,
-})
-UI.stroke(treeGroup, tokens.color.border, 1, 0)
 local list = UI.create("ScrollingFrame", {
-	Position = UDim2.fromOffset(2, 2),
-	Size = UDim2.new(1, -4, 1, -4),
-	BackgroundTransparency = 1,
+	Position = UDim2.fromOffset(inset, 36),
+	Size = UDim2.new(1, -inset * 2, 1, -42),
+	BackgroundColor3 = tokens.color.panel,
+	BackgroundTransparency = 0,
 	BorderSizePixel = 0,
 	CanvasPosition = Vector2.new(0, 0),
 	CanvasSize = UDim2.new(1, 0, 0, 0),
@@ -190,7 +186,7 @@ local list = UI.create("ScrollingFrame", {
 	ClipsDescendants = true,
 	Active = true,
 	InputSink = true,
-}, treeGroup)
+}, content)
 UI.corner(list, tokens.radius.md)
 local function selectedObject()
 	if PlaytestTree.role then
