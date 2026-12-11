@@ -3,6 +3,7 @@ if (IsServer or IsClient) or IsPlaytest then
 end
 
 local UI = require("@internal/editor_ui")
+local Path2D = require("@internal/path2d")
 local viewport = require("@internal/viewport")
 
 local Preferences = require("@internal/preferences")
@@ -495,6 +496,54 @@ return function(content, windowControls)
 
 	local animateNext = false
 	local animating = false
+	local pendingTreeRevealPath = nil
+	local pendingTreeRevealPane = nil
+	local treeRevealStates = {}
+	local treeRevealTask = UI.animations.newTask(function(dt)
+		local active = false
+		for index = #treeRevealStates, 1, -1 do
+			local state = treeRevealStates[index]
+			if not UI.isAlive(state.row) then
+				table.remove(treeRevealStates, index)
+				continue
+			end
+
+			state.elapsed += dt
+			local progress = math.clamp((state.elapsed - state.delay) / 0.15, 0, 1)
+			local eased = 1 - (1 - progress) ^ 3
+			state.row.Position = UDim2.fromOffset(state.x, state.y - (1 - eased) * 7)
+			state.row.BackgroundTransparency = 1 - (1 - state.rowTransparency) * eased
+			state.label.TextTransparency = 1 - (1 - state.labelTransparency) * eased
+			state.icon.ImageTransparency = 1 - (1 - state.iconTransparency) * eased
+			if state.arrow then
+				state.arrow.ImageTransparency = 1 - (1 - state.arrowTransparency) * eased
+			end
+			for _, connector in ipairs(state.connectors) do
+				pcall(function()
+					connector.path.Thickness = connector.thickness * eased
+				end)
+			end
+
+			if progress >= 1 then
+				state.row.Position = UDim2.fromOffset(state.x, state.y)
+				state.row.BackgroundTransparency = state.rowTransparency
+				state.label.TextTransparency = state.labelTransparency
+				state.icon.ImageTransparency = state.iconTransparency
+				if state.arrow then
+					state.arrow.ImageTransparency = state.arrowTransparency
+				end
+				for _, connector in ipairs(state.connectors) do
+					pcall(function()
+						connector.path.Thickness = connector.thickness
+					end)
+				end
+				table.remove(treeRevealStates, index)
+			else
+				active = true
+			end
+		end
+		return active
+	end)
 	local thumbnailCount = 0
 
 	local drag = nil
@@ -1066,6 +1115,8 @@ return function(content, windowControls)
 		end)
 	end
 
+	local toggleDirectoryExpanded
+
 	local function attachActivate(row, entry, pane)
 		row.Activated:Connect(function(_, clickCount)
 			if clickCount ~= 2 then
@@ -1089,13 +1140,186 @@ return function(content, windowControls)
 				return
 			end
 
-			expanded[entry.Path] = not expanded[entry.Path] or nil
-
-			lastHash = ""
+			if not expanded[entry.Path] then
+				toggleDirectoryExpanded(entry.Path, "single")
+			end
+			rebuild()
 		end)
 	end
 
-	local function addRowToPane(pane, entry, depth, y)
+	local function setDirectoryExpanded(path, open, pane)
+		expanded[path] = open and true or nil
+		if open then
+			pendingTreeRevealPath = path
+			pendingTreeRevealPane = pane
+		elseif pendingTreeRevealPath == path then
+			pendingTreeRevealPath = nil
+			pendingTreeRevealPane = nil
+		end
+		lastHash = ""
+	end
+
+	toggleDirectoryExpanded = function(path, pane)
+		setDirectoryExpanded(path, not expanded[path], pane)
+	end
+
+	local CONNECTOR_THICKNESS = 2
+
+	local function treeControlPoint(x, y, leftX, leftY, rightX, rightY)
+		return Path2D.ControlPoint.new(
+			UDim2.fromOffset(x, y),
+			UDim2.fromOffset(leftX or 0, leftY or 0),
+			UDim2.fromOffset(rightX or 0, rightY or 0)
+		)
+	end
+
+	local function configureVerticalPath(path, x, top, bottom)
+		local length = bottom - top
+		path.Visible = true
+		path.Thickness = CONNECTOR_THICKNESS
+		path.Color3 = tokens.color.subtext
+		path:SetControlPoints({
+			treeControlPoint(x, top, 0, 0, 0, length / 3),
+			treeControlPoint(x, bottom, 0, -length / 3, 0, 0),
+		})
+	end
+
+	local function configureBranchPath(path, x, middle)
+		local radius = math.min(6, middle * 0.6)
+		local tail = 16 - radius
+		path.Visible = true
+		path.Thickness = CONNECTOR_THICKNESS
+		path.Color3 = tokens.color.subtext
+		path:SetControlPoints({
+			treeControlPoint(x, 0, 0, 0, 0, middle - radius),
+			treeControlPoint(x + radius, middle, -radius, 0, tail / 3, 0),
+			treeControlPoint(x + 16, middle, -tail / 3, 0, 0, 0),
+		})
+	end
+
+	local function drawTreeConnectors(row, depth, ancestors, isLastSibling, hasVisibleChildren)
+		local rowHeight = UI.metrics.treeRow
+		local middle = math.floor(rowHeight / 2)
+		local connectors = {}
+		local function newPath()
+			local path = Path2D.new(row)
+			path.Thickness = CONNECTOR_THICKNESS
+			path.Color3 = tokens.color.subtext
+			path.ZIndex = row.ZIndex
+			table.insert(connectors, path)
+			return path
+		end
+
+		if depth > 0 then
+			local parentX = 13 + (depth - 1) * 16
+			configureBranchPath(newPath(), parentX, middle)
+			if not isLastSibling then
+				configureVerticalPath(newPath(), parentX, middle, rowHeight)
+			end
+		end
+
+		for level = 0, depth - 2 do
+			if ancestors and ancestors[level + 1] then
+				configureVerticalPath(newPath(), 13 + level * 16, 0, rowHeight)
+			end
+		end
+
+		if hasVisibleChildren then
+			configureVerticalPath(newPath(), 13 + depth * 16, middle, rowHeight)
+		end
+		return connectors
+	end
+
+	local function animateTreeReveal(path, pane)
+		if UI.shared().reduceMotion then
+			return
+		end
+		local rows = pane == "left" and leftVisibleRows or visibleRows
+		local registry = pane == "left" and leftRowRegistry or rowRegistry
+		local parentIndex
+		for index, entry in ipairs(rows) do
+			if entry.Path == path then
+				parentIndex = index
+				break
+			end
+		end
+		local parent = parentIndex and registry[path]
+		local listForPane = pane == "left" and leftList or list
+		if parentIndex == nil or parent == nil or listForPane == nil then
+			return
+		end
+
+		local viewportTop = listForPane.CanvasPosition.Y - UI.metrics.treeRow
+		local viewportBottom = listForPane.CanvasPosition.Y + listForPane.AbsoluteSize.Y + UI.metrics.treeRow
+
+		for index = #treeRevealStates, 1, -1 do
+			local state = treeRevealStates[index]
+			if UI.isAlive(state.row) then
+				state.row.Position = UDim2.fromOffset(state.x, state.y)
+				state.row.BackgroundTransparency = state.rowTransparency
+				state.label.TextTransparency = state.labelTransparency
+				state.icon.ImageTransparency = state.iconTransparency
+				if state.arrow then
+					state.arrow.ImageTransparency = state.arrowTransparency
+				end
+				for _, connector in ipairs(state.connectors) do
+					pcall(function()
+						connector.path.Thickness = connector.thickness
+					end)
+				end
+			end
+			table.remove(treeRevealStates, index)
+		end
+		treeRevealTask:Stop()
+
+		local started = 0
+		for index = parentIndex + 1, #rows do
+			local childInfo = registry[rows[index].Path]
+			if childInfo == nil or childInfo.depth <= parent.depth then
+				break
+			end
+			if childInfo.y + UI.metrics.treeRow < viewportTop or childInfo.y > viewportBottom then
+				continue
+			end
+			started += 1
+			local row = childInfo.row
+			local state = {
+				row = row,
+				label = childInfo.label,
+				icon = childInfo.icon,
+				arrow = childInfo.arrow,
+				connectors = {},
+				x = row.Position.X.Offset,
+				y = childInfo.y,
+				rowTransparency = childInfo.baseTransparency,
+				labelTransparency = childInfo.label.TextTransparency,
+				iconTransparency = childInfo.icon.ImageTransparency,
+				arrowTransparency = childInfo.arrow and childInfo.arrow.ImageTransparency or 0,
+				elapsed = 0,
+				delay = math.min(started - 1, 8) * 0.009,
+			}
+			for _, path in ipairs(childInfo.connectors or {}) do
+				table.insert(state.connectors, {
+					path = path,
+					thickness = path.Thickness,
+				})
+				path.Thickness = 0
+			end
+			row.Position = UDim2.fromOffset(state.x, state.y - 7)
+			row.BackgroundTransparency = 1
+			state.label.TextTransparency = 1
+			state.icon.ImageTransparency = 1
+			if state.arrow then
+				state.arrow.ImageTransparency = 1
+			end
+			table.insert(treeRevealStates, state)
+		end
+		if #treeRevealStates > 0 then
+			treeRevealTask:Wake()
+		end
+	end
+
+	local function addRowToPane(pane, entry, depth, y, ancestors, isLastSibling, hasVisibleChildren)
 		local isSelected
 
 		if pane == "left" then
@@ -1132,17 +1356,17 @@ return function(content, windowControls)
 			if entryIsDirectory(entry) then
 				if pane == "left" then
 					if (wideFolder or rootPath) == entry.Path then
-						expanded[entry.Path] = not expanded[entry.Path] or nil
+						toggleDirectoryExpanded(entry.Path, "left")
 					else
-						expanded[entry.Path] = true
-
+						if not expanded[entry.Path] then
+							setDirectoryExpanded(entry.Path, true, "left")
+						end
 						navigateTo(entry.Path)
 					end
 				else
-					expanded[entry.Path] = not expanded[entry.Path] or nil
+					toggleDirectoryExpanded(entry.Path, "single")
 				end
-
-				lastHash = ""
+				rebuild()
 			end
 		end, {
 			color = isSelected and colors.selection or rowColor,
@@ -1156,6 +1380,7 @@ return function(content, windowControls)
 			selected = isSelected,
 		})
 
+		local connectors = drawTreeConnectors(row, depth, ancestors, isLastSibling, hasVisibleChildren)
 		attachRowInput(row, entry, pane)
 
 		row.BackgroundTransparency = isSelected and 0 or 0.12
@@ -1171,6 +1396,7 @@ return function(content, windowControls)
 
 			baseTransparency = row.BackgroundTransparency,
 			baseColor = row.BackgroundColor3,
+			connectors = connectors,
 			dropTarget = false,
 			pane = pane,
 		}
@@ -1178,9 +1404,9 @@ return function(content, windowControls)
 		visibleRowsVar[#visibleRowsVar + 1] = entry
 
 		local indent = 7 + depth * 16
-
+		local arrow
 		if entryIsDirectory(entry) then
-			UI.image(
+			arrow = UI.image(
 				row,
 				"builtin://icons/" .. (expanded[entry.Path] and "ArrowDown.svg" or "ArrowRight.svg"),
 				UDim2.fromOffset(indent, 4),
@@ -1205,44 +1431,69 @@ return function(content, windowControls)
 		)
 
 		rowRegistryVar[entry.Path].label = label
+		rowRegistryVar[entry.Path].icon = icon
+		rowRegistryVar[entry.Path].arrow = arrow
+		label.ZIndex = row.ZIndex + 1
+		icon.ZIndex = row.ZIndex + 1
+		if arrow then
+			arrow.ZIndex = row.ZIndex + 1
+		end
 
 		return y + UI.metrics.treeRow
 	end
 
-	local function walkSingle(directory, depth, y)
+	local function walkSingle(directory, depth, y, ancestors)
 		local entries = readEntries(directory)
 
 		if entries == nil then
 			return y
 		end
 
+		local visible = {}
 		for _, entry in ipairs(entries) do
 			if subtreeMatches(entry) then
-				y = addRowToPane("single", entry, depth, y)
+				table.insert(visible, entry)
+			end
+		end
 
-				if entryIsDirectory(entry) and (expanded[entry.Path] or filter ~= "") then
-					y = walkSingle(entry.Path, depth + 1, y)
-				end
+		for index, entry in ipairs(visible) do
+			local isLastSibling = index == #visible
+			local hasVisibleChildren = entryIsDirectory(entry) and (expanded[entry.Path] or filter ~= "")
+			y = addRowToPane("single", entry, depth, y, ancestors, isLastSibling, hasVisibleChildren)
+
+			if hasVisibleChildren then
+				local childAncestors = table.clone(ancestors or {})
+				childAncestors[depth + 1] = not isLastSibling
+				y = walkSingle(entry.Path, depth + 1, y, childAncestors)
 			end
 		end
 
 		return y
 	end
 
-	local function walkLeft(directory, depth, y)
+	local function walkLeft(directory, depth, y, ancestors)
 		local entries = readEntries(directory)
 
 		if entries == nil then
 			return y
 		end
 
+		local directories = {}
 		for _, entry in ipairs(entries) do
 			if entryIsDirectory(entry) then
-				y = addRowToPane("left", entry, depth, y)
+				table.insert(directories, entry)
+			end
+		end
 
-				if expanded[entry.Path] then
-					y = walkLeft(entry.Path, depth + 1, y)
-				end
+		for index, entry in ipairs(directories) do
+			local isLastSibling = index == #directories
+			local hasVisibleChildren = expanded[entry.Path] == true
+			y = addRowToPane("left", entry, depth, y, ancestors, isLastSibling, hasVisibleChildren)
+
+			if hasVisibleChildren then
+				local childAncestors = table.clone(ancestors or {})
+				childAncestors[depth + 1] = not isLastSibling
+				y = walkLeft(entry.Path, depth + 1, y, childAncestors)
 			end
 		end
 
@@ -1256,10 +1507,10 @@ return function(content, windowControls)
 			Type = "Directory",
 		}
 
-		local y = addRowToPane("left", rootEntry, 0, 1)
+		local y = addRowToPane("left", rootEntry, 0, 1, {}, true, expanded[rootPath] == true)
 
 		if expanded[rootPath] then
-			y = walkLeft(rootPath, 1, y)
+			y = walkLeft(rootPath, 1, y, {})
 		end
 
 		return y
@@ -1545,7 +1796,7 @@ return function(content, windowControls)
 			local finalY = 0
 
 			if rootPath ~= nil then
-				finalY = walkSingle(rootPath, 0, 1)
+				finalY = walkSingle(rootPath, 0, 1, {})
 			end
 
 			list.CanvasSize = UDim2.new(1, 0, 0, finalY + 4)
@@ -1563,6 +1814,14 @@ return function(content, windowControls)
 			emptyLabel.Text = "No active project"
 		elseif isEmpty then
 			emptyLabel.Text = filter ~= "" and "No matching files" or "This folder is empty"
+		end
+
+		if pendingTreeRevealPath ~= nil then
+			local path = pendingTreeRevealPath
+			local pane = pendingTreeRevealPane
+			pendingTreeRevealPath = nil
+			pendingTreeRevealPane = nil
+			animateTreeReveal(path, pane)
 		end
 
 		animating = false
@@ -1904,12 +2163,9 @@ return function(content, windowControls)
 		if isDirectoryPath(path) then
 			if wideMode then
 				expanded[wideFolder or rootPath] = true
-
 				navigateTo(path)
 			else
-				expanded[path] = not expanded[path] or nil
-
-				lastHash = ""
+				toggleDirectoryExpanded(path, "single")
 			end
 
 			rebuild()
@@ -3078,9 +3334,8 @@ return function(content, windowControls)
 
 		if input.KeyCode == Enum.KeyCode.Right then
 			if selectedPath ~= nil and not expanded[selectedPath] and isDirectoryPath(selectedPath) then
-				expanded[selectedPath] = true
-
-				lastHash = ""
+				setDirectoryExpanded(selectedPath, true, "single")
+				rebuild()
 			end
 
 			return
@@ -3089,9 +3344,8 @@ return function(content, windowControls)
 		if input.KeyCode == Enum.KeyCode.Left then
 			if selectedPath ~= nil then
 				if expanded[selectedPath] then
-					expanded[selectedPath] = nil
-
-					lastHash = ""
+					setDirectoryExpanded(selectedPath, false, "single")
+					rebuild()
 				else
 					local parent = parentOf(selectedPath)
 
@@ -3161,6 +3415,7 @@ return function(content, windowControls)
 	end)
 	content.Destroying:Connect(function()
 		keyboardConnection:Disconnect()
+		treeRevealTask:Destroy()
 		closeQuickOpen(false)
 	end)
 

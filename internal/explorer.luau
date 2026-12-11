@@ -3,6 +3,7 @@ if (IsServer or IsClient) or IsPlaytest then
 	return nil
 end
 local UI = require("@internal/editor_ui")
+local Path2D = require("@internal/path2d")
 local util = require("@internal/util")
 local picker = require("@internal/picker")
 local viewport = require("@internal/viewport")
@@ -463,6 +464,8 @@ end
 local indexedNodes = {}
 local visibleDepths = {}
 local visibleChildCounts = {}
+local visibleGuidePaths = {}
+local visibleLastSiblings = {}
 local visibleIndex = {}
 local modelJob = nil
 local modelDirty = true
@@ -547,6 +550,7 @@ local lastViewportCount = -1
 local drag = nil
 local selectedSet = {}
 local pendingReveal = nil
+local pendingTreeReveal = nil
 local dragLayer = nil
 local clipboard = nil
 local renaming = nil
@@ -742,6 +746,7 @@ local function createRowSlot()
 	slot.row = row
 	slot.button = button
 	slot.corner = UI.corner(row, 0)
+	slot.connectorPaths = {}
 	slot.arrow = UI.image(row, "builtin://icons/ArrowRight.svg", UDim2.fromOffset(7, 4), UDim2.fromOffset(12, 12))
 	-- Full-height disclosure hit target; selection stays on the row itself.
 	slot.arrowHitbox = UI.create("TextButton", {
@@ -752,16 +757,22 @@ local function createRowSlot()
 		Size = UDim2.fromOffset(28, UI.metrics.treeRow),
 		Position = UDim2.fromOffset(1, 0),
 	}, row)
+	slot.arrow.ZIndex = row.ZIndex + 1
+	slot.arrowHitbox.ZIndex = row.ZIndex + 2
 	slot.arrowHitbox.Activated:Connect(function()
 		local instance = slot.instance
 		if instance == nil or slot.childCount == 0 then
 			return
 		end
-		expanded[instance] = not expanded[instance]
+		local opening = not expanded[instance]
+		expanded[instance] = opening or nil
+		pendingTreeReveal = opening and instance or nil
 		invalidateTree(true)
 	end)
 	slot.icon = UI.image(row, "builtin://icons/Folder.svg", UDim2.fromOffset(23, 3), UDim2.fromOffset(14, 14))
 	slot.label = UI.label(row, "", UDim2.fromOffset(38, 2), UDim2.new(1, -41, 0, 17), tokens.type.small, colors.text)
+	slot.icon.ZIndex = row.ZIndex + 1
+	slot.label.ZIndex = row.ZIndex + 1
 	slot.entry = {
 		row = row,
 		button = button,
@@ -771,6 +782,9 @@ local function createRowSlot()
 		y = 0,
 		baseTransparency = 0.12,
 		dropTarget = false,
+		slot = slot,
+		icon = slot.icon,
+		arrow = slot.arrow,
 	}
 	slot.arrow.Visible = false
 	slot.arrowHitbox.Visible = false
@@ -877,6 +891,84 @@ local function createRowSlot()
 	return slot
 end
 
+local CONNECTOR_THICKNESS = 2
+
+local function treeControlPoint(x, y, leftX, leftY, rightX, rightY)
+	return Path2D.ControlPoint.new(
+		UDim2.fromOffset(x, y),
+		UDim2.fromOffset(leftX or 0, leftY or 0),
+		UDim2.fromOffset(rightX or 0, rightY or 0)
+	)
+end
+
+local function configureVerticalPath(path, x, top, bottom)
+	local length = bottom - top
+	path.Visible = true
+	path.Thickness = CONNECTOR_THICKNESS
+	path.Color3 = tokens.color.subtext
+	path:SetControlPoints({
+		treeControlPoint(x, top, 0, 0, 0, length / 3),
+		treeControlPoint(x, bottom, 0, -length / 3, 0, 0),
+	})
+end
+
+local function configureBranchPath(path, x, middle)
+	local radius = math.min(6, middle * 0.6)
+	local tail = 16 - radius
+	path.Visible = true
+	path.Thickness = CONNECTOR_THICKNESS
+	path.Color3 = tokens.color.subtext
+	path:SetControlPoints({
+		treeControlPoint(x, 0, 0, 0, 0, middle - radius),
+		treeControlPoint(x + radius, middle, -radius, 0, tail / 3, 0),
+		treeControlPoint(x + 16, middle, -tail / 3, 0, 0, 0),
+	})
+end
+
+local function connectorPath(slot, index)
+	local path = slot.connectorPaths[index]
+	if path == nil then
+		path = Path2D.new(slot.row)
+		path.Thickness = CONNECTOR_THICKNESS
+		path.Color3 = tokens.color.subtext
+		path.ZIndex = slot.row.ZIndex
+		slot.connectorPaths[index] = path
+	end
+	return path
+end
+
+local function updateTreeConnectors(slot, depth, guides, isLastSibling, hasVisibleChildren)
+	local rowHeight = UI.metrics.treeRow
+	local middle = math.floor(rowHeight / 2)
+	local used = 0
+	local function nextPath()
+		used += 1
+		return connectorPath(slot, used)
+	end
+
+	if depth > 0 then
+		local parentX = 13 + (depth - 1) * 16
+		configureBranchPath(nextPath(), parentX, middle)
+		if not isLastSibling then
+			configureVerticalPath(nextPath(), parentX, middle, rowHeight)
+		end
+	end
+
+	for level = 0, depth - 2 do
+		if guides and guides[level + 1] then
+			configureVerticalPath(nextPath(), 13 + level * 16, 0, rowHeight)
+		end
+	end
+
+	if hasVisibleChildren then
+		configureVerticalPath(nextPath(), 13 + depth * 16, middle, rowHeight)
+	end
+
+	for index = used + 1, #slot.connectorPaths do
+		slot.connectorPaths[index].Visible = false
+	end
+end
+
 local function updateViewport(force)
 	if UI.isAlive(renaming) then
 		return
@@ -922,6 +1014,13 @@ local function updateViewport(force)
 		slot.instance = instance
 		slot.childCount = childCount
 		row.Position = UDim2.fromOffset(1, 1 + (index - 1) * rowHeight)
+		updateTreeConnectors(
+			slot,
+			depth,
+			visibleGuidePaths[index],
+			visibleLastSiblings[index] == true,
+			childCount > 0 and (expanded[instance] or filter ~= "")
+		)
 		local rowColor = index % 2 == 0 and tokens.color.rowEven or tokens.color.rowOdd
 		slot.button.color = rowColor
 		slot.button.defaultColor = rowColor
@@ -938,7 +1037,10 @@ local function updateViewport(force)
 		slot.arrow.Position = UDim2.fromOffset(indent, 4)
 		slot.arrowHitbox.Position = UDim2.fromOffset(indent - 6, 0)
 		slot.icon.Image = iconPathFor(instance)
+		slot.icon.ImageTransparency = 0
 		slot.icon.Position = UDim2.fromOffset(indent + 16, 3)
+		slot.arrow.ImageTransparency = 0
+		slot.label.TextTransparency = 0
 		slot.label.Text = instance.Name
 		slot.label.Position = UDim2.fromOffset(indent + 31, 2)
 		slot.label.Size = UDim2.new(1, -(indent + 34), 0, 17)
@@ -955,6 +1057,141 @@ local function updateViewport(force)
 		local slot = rowPool[i]
 		slot.instance = nil
 		slot.row.Visible = false
+	end
+end
+
+local revealStates = {}
+local revealTask = UI.animations.newTask(function(dt)
+	local active = false
+	for index = #revealStates, 1, -1 do
+		local state = revealStates[index]
+		if not UI.isAlive(state.row) or state.slot.instance ~= state.instance then
+			table.remove(revealStates, index)
+			continue
+		end
+
+		state.elapsed += dt
+		local progress = math.clamp((state.elapsed - state.delay) / 0.15, 0, 1)
+		local eased = 1 - (1 - progress) ^ 3
+		state.row.Position = UDim2.fromOffset(state.x, state.y - (1 - eased) * 7)
+		state.row.BackgroundTransparency = 1 - (1 - state.rowTransparency) * eased
+		state.label.TextTransparency = 1 - (1 - state.labelTransparency) * eased
+		state.icon.ImageTransparency = 1 - (1 - state.iconTransparency) * eased
+		if state.arrow then
+			state.arrow.ImageTransparency = 1 - (1 - state.arrowTransparency) * eased
+		end
+		for _, connector in ipairs(state.connectors) do
+			pcall(function()
+				connector.path.Thickness = connector.thickness * eased
+			end)
+		end
+
+		if progress >= 1 then
+			state.row.Position = UDim2.fromOffset(state.x, state.y)
+			state.row.BackgroundTransparency = state.rowTransparency
+			state.label.TextTransparency = state.labelTransparency
+			state.icon.ImageTransparency = state.iconTransparency
+			if state.arrow then
+				state.arrow.ImageTransparency = state.arrowTransparency
+			end
+			for _, connector in ipairs(state.connectors) do
+				pcall(function()
+					connector.path.Thickness = connector.thickness
+				end)
+			end
+			table.remove(revealStates, index)
+		else
+			active = true
+		end
+	end
+	return active
+end)
+panel.Destroying:Connect(function()
+	revealTask:Destroy()
+end)
+
+local function animateExpandedChildren(instance)
+	if UI.shared().reduceMotion then
+		return
+	end
+	local parentIndex = visibleIndex[instance]
+	if parentIndex == nil then
+		return
+	end
+	local parentDepth = visibleDepths[parentIndex]
+	local rowHeight = UI.metrics.treeRow
+	local firstVisible = math.max(1, math.floor(list.CanvasPosition.Y / rowHeight) + 1 - VIEW_OVERSCAN)
+	local lastVisible = math.min(
+		#visibleRows,
+		math.floor((list.CanvasPosition.Y + list.AbsoluteSize.Y) / rowHeight) + VIEW_OVERSCAN + 1
+	)
+	for index = #revealStates, 1, -1 do
+		local state = revealStates[index]
+		if UI.isAlive(state.row) and state.slot.instance == state.instance then
+			state.row.Position = UDim2.fromOffset(state.x, state.y)
+			state.row.BackgroundTransparency = state.rowTransparency
+			state.label.TextTransparency = state.labelTransparency
+			state.icon.ImageTransparency = state.iconTransparency
+			if state.arrow then
+				state.arrow.ImageTransparency = state.arrowTransparency
+			end
+			for _, connector in ipairs(state.connectors) do
+				pcall(function()
+					connector.path.Thickness = connector.thickness
+				end)
+			end
+		end
+		table.remove(revealStates, index)
+	end
+	revealTask:Stop()
+
+	local started = 0
+	for index = math.max(parentIndex + 1, firstVisible), lastVisible do
+		local depth = visibleDepths[index]
+		if depth <= parentDepth then
+			break
+		end
+		local child = visibleRows[index]
+		local entry = rowRegistry[child]
+		local slot = entry and entry.slot
+		if entry and slot and slot.instance == child and UI.isAlive(entry.row) then
+			started += 1
+			local state = {
+				slot = slot,
+				instance = child,
+				row = entry.row,
+				label = entry.label,
+				icon = entry.icon,
+				arrow = entry.arrow,
+				connectors = {},
+				x = entry.row.Position.X.Offset,
+				y = entry.y,
+				rowTransparency = entry.baseTransparency,
+				labelTransparency = entry.label.TextTransparency,
+				iconTransparency = entry.icon.ImageTransparency,
+				arrowTransparency = entry.arrow.ImageTransparency,
+				elapsed = 0,
+				delay = math.min(started - 1, 8) * 0.009,
+			}
+			for _, path in ipairs(slot.connectorPaths) do
+				if path.Visible then
+					table.insert(state.connectors, {
+						path = path,
+						thickness = path.Thickness,
+					})
+					path.Thickness = 0
+				end
+			end
+			entry.row.Position = UDim2.fromOffset(state.x, state.y - 7)
+			entry.row.BackgroundTransparency = 1
+			entry.label.TextTransparency = 1
+			entry.icon.ImageTransparency = 1
+			entry.arrow.ImageTransparency = 1
+			table.insert(revealStates, state)
+		end
+	end
+	if #revealStates > 0 then
+		revealTask:Wake()
 	end
 end
 
@@ -986,6 +1223,7 @@ local function advanceModelBuild(deadline)
 		else
 			local instance = frame.children[frame.next]
 			frame.next += 1
+			local isLastSibling = frame.next > #frame.children
 			-- Index visible branches only; a search traverses the entire tree.
 			local traverse = filter ~= "" or expanded[instance] == true
 			local children = traverse and sortedChildren(instance) or nil
@@ -995,6 +1233,7 @@ local function advanceModelBuild(deadline)
 				parent = frame.parent,
 				depth = frame.depth,
 				childCount = childCount,
+				isLastSibling = isLastSibling,
 				name = instance.Name,
 				lowerName = string.lower(instance.Name),
 			}
@@ -1032,6 +1271,9 @@ local function startLayoutBuild()
 		rows = {},
 		depths = {},
 		counts = {},
+		guides = {},
+		lastSiblings = {},
+		guidePath = {},
 		indices = {},
 	}
 end
@@ -1074,6 +1316,8 @@ local function advanceLayoutBuild(deadline)
 					visibleRows = job.rows
 					visibleDepths = job.depths
 					visibleChildCounts = job.counts
+					visibleGuidePaths = job.guides
+					visibleLastSiblings = job.lastSiblings
 					visibleIndex = job.indices
 					local canvasHeight = #visibleRows * UI.metrics.treeRow + 5
 					list.CanvasSize = UDim2.new(1, 0, 0, canvasHeight)
@@ -1094,16 +1338,31 @@ local function advanceLayoutBuild(deadline)
 					end
 					list.CanvasPosition = Vector2.new(0, math.max(0, canvasY))
 					updateViewport(true)
+					if pendingTreeReveal ~= nil then
+						local revealed = pendingTreeReveal
+						pendingTreeReveal = nil
+						animateExpandedChildren(revealed)
+					end
 				end
 				layoutJob = nil
 				return
 			end
 			local entry = nodes[job.i]
+			for level = entry.depth + 1, #job.guidePath do
+				job.guidePath[level] = nil
+			end
+			local guides = {}
+			for level = 1, entry.depth do
+				guides[level] = job.guidePath[level] == true
+			end
+			job.guidePath[entry.depth + 1] = not entry.isLastSibling
 			if job.query == "" or job.keep[entry.instance] then
 				local rowNumber = #job.rows + 1
 				job.rows[rowNumber] = entry.instance
 				job.depths[rowNumber] = entry.depth
 				job.counts[rowNumber] = entry.childCount
+				job.guides[rowNumber] = guides
+				job.lastSiblings[rowNumber] = entry.isLastSibling
 				job.indices[entry.instance] = rowNumber
 				if job.query == "" and not expanded[entry.instance] then
 					job.i = entry.last + 1
@@ -2056,6 +2315,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	if input.KeyCode == Enum.KeyCode.Right then
 		if selected ~= nil and not expanded[selected] and #sortedChildren(selected) > 0 then
 			expanded[selected] = true
+			pendingTreeReveal = selected
 			invalidateTree(true)
 		end
 		return
@@ -2064,6 +2324,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 		if selected ~= nil then
 			if expanded[selected] then
 				expanded[selected] = nil
+				pendingTreeReveal = nil
 				invalidateTree(true)
 			elseif selected.Parent ~= nil and selected.Parent ~= game then
 				local parentIndex = rowIndexOf(selected.Parent)
@@ -2223,6 +2484,7 @@ renderer.Pool.new("2d", function()
 		local sourceChanged = role ~= remoteRole
 		if sourceChanged then
 			table.clear(expanded)
+			pendingTreeReveal = nil
 			table.clear(selectedSet)
 			anchor = nil
 			cancelRename()
