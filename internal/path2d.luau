@@ -186,6 +186,7 @@ local function render(state)
 			stroke.Size = UDim2.fromOffset(delta.Magnitude + math.min(state.Thickness, 2), state.Thickness)
 			stroke.Rotation = math.deg(math.atan2(delta.Y, delta.X))
 			stroke.BackgroundColor3 = state.Color3
+			stroke.BackgroundTransparency = state.Transparency
 			stroke.ZIndex = state.ZIndex
 			stroke.Visible = true
 		end
@@ -330,7 +331,7 @@ end
 
 local propertyTypes = {
 	Name = "string", Closed = "boolean", Thickness = "number",
-	Color3 = "Color3", Visible = "boolean", ZIndex = "number",
+	Color3 = "Color3", Transparency = "number", Visible = "boolean", ZIndex = "number",
 }
 
 local metatable = {
@@ -361,6 +362,7 @@ local metatable = {
 		assert(propertyTypes[key], key .. " is not a writable Path2D property")
 		assert(typeof(value) == propertyTypes[key], "Invalid value for Path2D." .. key)
 		if key == "Thickness" then value = math.clamp(value, 0, 100) end
+		if key == "Transparency" then value = math.clamp(value, 0, 1) end
 		if state[key] == value then return end
 		state[key] = value
 		if key == "Name" then
@@ -396,6 +398,7 @@ function Path2D.new(parent)
 		Closed = false,
 		Thickness = 1,
 		Color3 = Color3.new(1, 1, 1),
+		Transparency = 0,
 		Visible = true,
 		ZIndex = 1,
 	} }, metatable)

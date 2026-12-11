@@ -2123,6 +2123,7 @@ local componentModules = {
 	require("./Components/group"),
 	require("./Components/tab"),
 	require("./Components/tree"),
+	require("./Components/tree_view"),
 	require("./Components/window"),
 	require("./Components/input"),
 	require("./Components/dropdown"),
