@@ -23,8 +23,12 @@ local DiscordRPC = game:GetService("DiscordRPC")
 local colors = UI.colors
 local tokens = UI.tokens
 local gui = UI.widgetOverlay()
-local panel, tabContent, _, windowControls =
-	UI.window("Explorer", UI.paneCoordinates("ExplorerCoordinates").Position, UI.paneCoordinates("ExplorerCoordinates").Size, "Explorer", {
+local panel, tabContent, _, windowControls = UI.window(
+	"Explorer",
+	UI.paneCoordinates("ExplorerCoordinates").Position,
+	UI.paneCoordinates("ExplorerCoordinates").Size,
+	"Explorer",
+	{
 		managedLayout = true,
 		backdrop = true,
 		minSize = Vector2.new(24, 24),
@@ -33,7 +37,8 @@ local panel, tabContent, _, windowControls =
 			"Files",
 		},
 		selectedTab = "Explorer",
-	})
+	}
+)
 panel.Parent = gui
 panel:GetPropertyChangedSignal("Visible"):Connect(function()
 	StudioThemeService:SetDockWindowVisible("Explorer", panel.Visible)
@@ -187,7 +192,8 @@ local list = UI.create("ScrollingFrame", {
 	Active = true,
 	InputSink = true,
 }, content)
-UI.corner(list, tokens.radius.md)
+UI.corner(list, 10)
+
 local function selectedObject()
 	if PlaytestTree.role then
 		return PlaytestTree.selected
@@ -395,9 +401,6 @@ dropdown.Activated:Connect(function()
 		ctrl.SearchBox:CaptureFocus()
 	end
 end)
--- Keep the scene and script-facing containers visible. Engine internals and
--- utility services stay accessible through the "All" toggle, not Explorer's
--- default tree. Filtering is presentation-only; no services are removed.
 local serviceOrder = {
 	Workspace = 1,
 	Players = 2,

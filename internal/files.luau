@@ -552,7 +552,7 @@ return function(content, windowControls)
 			InputSink = true,
 		}, parent)
 
-		UI.corner(l, tokens.radius.md)
+		UI.corner(l, 10)
 
 		return l
 	end
@@ -2543,24 +2543,16 @@ return function(content, windowControls)
 					},
 				})
 			end
-			table.insert(
-				items,
-				3,
-				{
-					label = "Resolve to Service",
-					icon = "builtin://icons/ReplicatedStorage.svg",
-					children = serviceItems,
-				}
-			)
-			table.insert(
-				items,
-				4,
-				{
-					label = "Manage Sync Mappings",
-					value = "sync_mappings",
-					icon = "builtin://global-icons/settings.png",
-				}
-			)
+			table.insert(items, 3, {
+				label = "Resolve to Service",
+				icon = "builtin://icons/ReplicatedStorage.svg",
+				children = serviceItems,
+			})
+			table.insert(items, 4, {
+				label = "Manage Sync Mappings",
+				value = "sync_mappings",
+				icon = "builtin://global-icons/settings.png",
+			})
 		end
 
 		contextCustom = {}
