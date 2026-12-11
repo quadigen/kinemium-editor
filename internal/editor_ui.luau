@@ -2167,6 +2167,7 @@ local components = {
 		return false
 	end,
 }
+UI.animations = components.animations
 
 for _, install in ipairs(componentModules) do
 	install(components)
