@@ -23,6 +23,18 @@ return {
 			route = "toggle_output",
 		},
 		{
+			name = "Scenes",
+			icon = "Workspace.svg",
+			callback = function()
+				local ok, scenes = pcall(require, "@internal/scenes")
+				if not ok or scenes == nil then
+					warn("Could not open Scenes: " .. tostring(scenes))
+					return
+				end
+				scenes.Toggle()
+			end,
+		},
+		{
 			name = "Scene Analysis",
 			icon = "ProfilerService.svg",
 			callback = function()

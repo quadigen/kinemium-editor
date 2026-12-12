@@ -429,7 +429,7 @@ local pages = {
 				type = "text",
 				default = "",
 				placeholder = "path/to/icon.ico",
-				tooltip = "Optional .ico path, absolute or relative to your project. Requires the Windows editor.",
+				tooltip = "Optional .ico path, absolute or relative to your project. Embedded into the executable (requires the Windows editor); the project icon from Game Settings is used by default.",
 			},
 			{ key = "compression", label = "Compression", type = "dropdown", options = COMPRESS, default = "Fast" },
 			{
@@ -472,7 +472,7 @@ local pages = {
 				type = "text",
 				default = "",
 				placeholder = "path/to/icon.png",
-				unavailable = "Linux executable templates do not provide a desktop icon.",
+				tooltip = "Optional .png path. Linux executables have no embedded icon, so the PNG is copied next to the executable. The project icon from Game Settings is used by default.",
 			},
 			{ key = "compression", label = "Compression", type = "dropdown", options = COMPRESS, default = "Fast" },
 			{
@@ -534,8 +534,8 @@ local pages = {
 				label = "Icon",
 				type = "text",
 				default = "",
-				placeholder = "path/to/icon.icns",
-				unavailable = "Requires a macOS app bundle.",
+				placeholder = "path/to/icon.png",
+				tooltip = "Optional .png path. Bare macOS executables have no embedded icon, so the PNG is copied next to the executable. The project icon from Game Settings is used by default.",
 			},
 			{ key = "compression", label = "Compression", type = "dropdown", options = COMPRESS, default = "Fast" },
 			{
@@ -627,7 +627,7 @@ local pages = {
 				type = "text",
 				default = "",
 				placeholder = "path/to/icon.png",
-				unavailable = "Exports use the Kinemium app icon for now.",
+				tooltip = "Optional .png path used as the app launcher icon. The project icon from Game Settings is used by default.",
 			},
 			{
 				key = "sign",
@@ -661,6 +661,14 @@ local pages = {
 				default = "Game",
 				validate = fileName("Folder name"),
 				tooltip = "The export is a folder with index.html. Upload it to any web host; it must be served over HTTP.",
+			},
+			{
+				key = "icon",
+				label = "Icon",
+				type = "text",
+				default = "",
+				placeholder = "path/to/icon.png",
+				tooltip = "Optional .png/.ico path used as the page favicon. The project icon from Game Settings is used by default.",
 			},
 			{
 				key = "memory",
@@ -1052,7 +1060,7 @@ local function exportPlatform(name, config, project, buildFolder, gameFile, nati
 			clean = config.general.clean,
 			compression = not CLIENT_ONLY[name] and config.compression or nil,
 			nativeExtensions = nativeExtensions,
-			icon = name == "Windows" and icon ~= "" and projectPath(project, icon) or "",
+			icon = icon ~= "" and projectPath(project, icon) or "",
 			androidPackage = name == "Android" and trim(config.package) or nil,
 		}
 	)
@@ -1343,9 +1351,13 @@ local function syncGameSettings()
 		{ "Windows", "output", outputBase .. ".exe" },
 		{ "Windows", "icon", settings.Icon },
 		{ "Linux", "output", outputBase .. ".x86_64" },
+		{ "Linux", "icon", settings.Icon },
 		{ "MacOS", "output", outputBase },
+		{ "MacOS", "icon", settings.Icon },
 		{ "Android", "output", outputBase .. ".apk" },
+		{ "Android", "icon", settings.Icon },
 		{ "Web", "output", outputBase },
+		{ "Web", "icon", settings.Icon },
 	}
 	-- Each game needs its own Android ID; suggest one from the game's name
 	-- until the developer picks one.

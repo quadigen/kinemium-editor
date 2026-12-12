@@ -417,14 +417,44 @@ local function renderGeneral(parent, project)
 
 	local draft = {
 		Name = tostring(settings.Name or project.Name or "Untitled Game"),
-		Description = tostring(settings.Description or ""),
 		Version = tostring(settings.Version or "1.0.0"),
 		Icon = tostring(settings.Icon or ""),
-		Creator = tostring(settings.Creator or ""),
-		Genre = tostring(settings.Genre or "All"),
-		Website = tostring(settings.Website or ""),
-		Tags = tostring(settings.Tags or ""),
+		VSync = settings.VSync ~= false,
+		MaxFPS = tonumber(settings.MaxFPS) or 0,
+		Backend = tostring(settings.Backend or "Vulkan"),
+		Potato = settings.Potato == true,
+		StartScene = "main",
 	}
+	local function maxFPSLabel(value)
+		if value == 0 then
+			return "Unlimited"
+		end
+		return tostring(value) .. " FPS"
+	end
+	draft.VSyncLabel = draft.VSync and "On" or "Off"
+	draft.PotatoLabel = draft.Potato and "On" or "Off"
+	draft.MaxFPSLabel = maxFPSLabel(draft.MaxFPS)
+	local appliedStartScene = "main"
+	local sceneItems = { { value = "main", label = "Main" } }
+	local scenesOk, sceneService = pcall(function()
+		return game:GetService("SceneService")
+	end)
+	if scenesOk and sceneService then
+		local listed, scenes = pcall(function()
+			return sceneService:GetScenes()
+		end)
+		if listed and type(scenes) == "table" then
+			for _, scene in ipairs(scenes) do
+				if not scene.Main then
+					table.insert(sceneItems, { value = scene.Name, label = scene.Name })
+				end
+				if scene.Start then
+					draft.StartScene = scene.Name
+					appliedStartScene = scene.Name
+				end
+			end
+		end
+	end
 	local rowSize = UDim2.new(1, -16, 0, 32)
 	local rowOptions = { labelWidth = 142, transparent = true }
 	local iconPathLabel
@@ -463,18 +493,6 @@ local function renderGeneral(parent, project)
 			)
 			y += 38
 
-			local _, descriptionInput = UI.property(
-				identityCard,
-				"Description",
-				UDim2.fromOffset(8, y),
-				rowSize,
-				draft.Description,
-				function(value)
-					draft.Description = value
-				end,
-				rowOptions
-			)
-			y += 38
 
 			local _, versionInput = UI.property(
 				identityCard,
@@ -490,24 +508,6 @@ local function renderGeneral(parent, project)
 			pcall(UI.tooltip, versionInput.label, "Use major.minor.patch, for example 1.2.0.", { placement = "above" })
 			y += 38
 
-			local _, creatorInput = UI.property(
-				identityCard,
-				"Creator",
-				UDim2.fromOffset(8, y),
-				rowSize,
-				draft.Creator,
-				function(value)
-					draft.Creator = value
-				end,
-				rowOptions
-			)
-			pcall(
-				UI.tooltip,
-				creatorInput.label,
-				"The creator or studio name shown in this game's metadata.",
-				{ placement = "above" }
-			)
-			y += 38
 
 			local genreItems = {
 				{ value = "All", label = "All" },
@@ -525,32 +525,27 @@ local function renderGeneral(parent, project)
 				{ value = "SkatePark", label = "Skate Park" },
 				{ value = "Tutorial", label = "Tutorial" },
 			}
-			local _, genreInput = UI.property(
-				identityCard,
-				"Genre",
-				UDim2.fromOffset(8, y),
-				rowSize,
-				draft.Genre,
-				function(value)
-					draft.Genre = value
-				end,
-				{
+
+
+
+			local function dropdownRow(label, items, initial, onChangedValue)
+				return UI.property(identityCard, label, UDim2.fromOffset(8, y), rowSize, initial, onChangedValue, {
 					labelWidth = rowOptions.labelWidth,
 					transparent = true,
 					custom = function(holder, propertyController)
 						local innerHeight = UI.metrics.propertyRow - 2
-						local dropdownButton, _dropdownLabel, dropdownController
+						local dropdownButton, dropdownController
 						local dropdownOptions = {
-							items = genreItems,
+							items = items,
 							menuWidth = 210,
 							showSearch = false,
 							format = function(value)
-								for _, item in ipairs(genreItems) do
+								for _, item in ipairs(items) do
 									if item.value == value then
 										return item.label
 									end
 								end
-								return tostring(value or "All")
+								return tostring(value or "")
 							end,
 							menuPosition = function()
 								local position, size = dropdownButton.AbsolutePosition, dropdownButton.AbsoluteSize
@@ -562,7 +557,7 @@ local function renderGeneral(parent, project)
 						}
 						dropdownButton, _dropdownLabel, dropdownController = UI.dropdown(
 							holder,
-							draft.Genre,
+							initial,
 							UDim2.new(0, 0, 0.5, -math.floor(innerHeight / 2)),
 							UDim2.new(1, 0, 0, innerHeight),
 							"builtin://global-icons/chevron-down.svg",
@@ -580,61 +575,121 @@ local function renderGeneral(parent, project)
 							end,
 						}
 					end,
-				}
-			)
-			pcall(
-				UI.tooltip,
-				genreInput.label,
-				"A descriptive genre label for the game. It does not change runtime behavior.",
-				{ placement = "above" }
-			)
+				})
+			end
+
+			local _, vsyncInput = dropdownRow("VSync", {
+				{ value = "On", label = "On" },
+				{ value = "Off", label = "Off" },
+			}, draft.VSyncLabel, function(value)
+				draft.VSyncLabel = value
+			end)
 			y += 38
 
-			local _, websiteInput = UI.property(
-				identityCard,
-				"Website",
-				UDim2.fromOffset(8, y),
-				rowSize,
-				draft.Website,
-				function(value)
-					draft.Website = value
-				end,
-				{ labelWidth = rowOptions.labelWidth, transparent = true, placeholder = "https://example.com" }
-			)
-			pcall(
-				UI.tooltip,
-				websiteInput.label,
-				"Optional HTTPS link associated with the game.",
-				{ placement = "above" }
-			)
+			local maxFPSItems = {
+				{ value = "30 FPS", label = "30 FPS" },
+				{ value = "60 FPS", label = "60 FPS" },
+				{ value = "120 FPS", label = "120 FPS" },
+				{ value = "240 FPS", label = "240 FPS" },
+				{ value = "Unlimited", label = "Unlimited" },
+			}
+			local hasMaxFPSItem = false
+			for _, item in ipairs(maxFPSItems) do
+				if item.value == draft.MaxFPSLabel then
+					hasMaxFPSItem = true
+				end
+			end
+			if not hasMaxFPSItem then
+				table.insert(maxFPSItems, { value = draft.MaxFPSLabel, label = draft.MaxFPSLabel })
+			end
+			local _, maxFPSInput = dropdownRow("Max Frame Rate", maxFPSItems, draft.MaxFPSLabel, function(value)
+				draft.MaxFPSLabel = value
+			end)
 			y += 38
 
-			local _, tagsInput = UI.property(
+			local _, backendInput = dropdownRow("Renderer Backend", {
+				{ value = "Vulkan", label = "Vulkan" },
+				{ value = "OpenGL", label = "OpenGL" },
+			}, draft.Backend, function(value)
+				draft.Backend = value
+			end)
+			y += 38
+
+			local _, potatoInput = dropdownRow("Potato Mode", {
+				{ value = "Off", label = "Off" },
+				{ value = "On", label = "On" },
+			}, draft.PotatoLabel, function(value)
+				draft.PotatoLabel = value
+			end)
+			y += 38
+
+			local _, startSceneInput = UI.property(
 				identityCard,
-				"Tags",
+				"Start Scene",
 				UDim2.fromOffset(8, y),
 				rowSize,
-				draft.Tags,
+				draft.StartScene,
 				function(value)
-					draft.Tags = value
+					draft.StartScene = value
 				end,
 				{
 					labelWidth = rowOptions.labelWidth,
 					transparent = true,
-					placeholder = "platformer, puzzle, multiplayer",
+					custom = function(holder, propertyController)
+						local innerHeight = UI.metrics.propertyRow - 2
+						local dropdownButton, _dropdownLabel, dropdownController
+						dropdownButton, _dropdownLabel, dropdownController = UI.dropdown(
+							holder,
+							draft.StartScene,
+							UDim2.new(0, 0, 0.5, -math.floor(innerHeight / 2)),
+							UDim2.new(1, 0, 0, innerHeight),
+							"builtin://global-icons/chevron-down.svg",
+							{
+								items = sceneItems,
+								menuWidth = 210,
+								showSearch = #sceneItems > 8,
+								format = function(value)
+									for _, item in ipairs(sceneItems) do
+										if item.value == value then
+											return item.label
+										end
+									end
+									return tostring(value or "main")
+								end,
+								menuPosition = function()
+									local position, size = dropdownButton.AbsolutePosition, dropdownButton.AbsoluteSize
+									return UDim2.fromOffset(position.X, position.Y + size.Y + 2)
+								end,
+								onChanged = function(value)
+									propertyController:Fire(value)
+								end,
+							}
+						)
+						return {
+							GetValue = function()
+								return dropdownController:GetValue()
+							end,
+							SetValue = function(_, value, silent)
+								dropdownController:SetValue(value, silent)
+							end,
+							Destroy = function()
+								dropdownController:Destroy()
+							end,
+						}
+					end,
 				}
 			)
 			pcall(
 				UI.tooltip,
-				tagsInput.label,
-				"Comma-separated discovery keywords, up to 512 characters.",
+				startSceneInput.label,
+				"The scene exported games start in. Playtests start in the scene open in the editor.",
 				{ placement = "above" }
 			)
 			y += 38
 
 			local _, iconInput = UI.property(
 				identityCard,
-				"Windows Icon",
+				"Icon",
 				UDim2.fromOffset(8, y),
 				UDim2.new(1, -166, 0, 32),
 				draft.Icon,
@@ -655,8 +710,8 @@ local function renderGeneral(parent, project)
 					if type(selectedPath) ~= "string" or selectedPath == "" then
 						return
 					end
-					if not string.match(string.lower(selectedPath), "%.ico$") then
-						notify("warning", "Unsupported icon", "Choose a Windows .ico file.")
+					if not string.match(string.lower(selectedPath), "%.ico$") and not string.match(string.lower(selectedPath), "%.png$") then
+						notify("warning", "Unsupported icon", "Choose a .ico or .png file.")
 						return
 					end
 					if not UI.isAlive(iconInput.frame) then
@@ -720,7 +775,7 @@ local function renderGeneral(parent, project)
 			pcall(
 				UI.tooltip,
 				iconInput.label,
-				"A .ico file copied into the project's assets folder. Used for Windows executable exports.",
+				"An .ico or .png file copied into the project's assets folder. Used as the app icon on every platform: embedded in Windows executables (.ico) and Android/web exports (.png).",
 				{ placement = "above" }
 			)
 			y += 44
@@ -737,26 +792,54 @@ local function renderGeneral(parent, project)
 
 			UI.button(identityCard, "Save Game Settings", UDim2.fromOffset(8, y), UDim2.fromOffset(164, 30), function()
 				local name = tostring(nameInput:GetValue() or "")
-				local description = tostring(descriptionInput:GetValue() or "")
 				local version = tostring(versionInput:GetValue() or "")
-				local creator = tostring(creatorInput:GetValue() or "")
-				local genre = tostring(genreInput:GetValue() or "All")
-				local website = tostring(websiteInput:GetValue() or "")
-				local tags = tostring(tagsInput:GetValue() or "")
 				local icon = tostring(iconInput:GetValue() or "")
+				local startScene = tostring(startSceneInput:GetValue() or "main")
+				if scenesOk and sceneService and startScene ~= appliedStartScene then
+					local startSaved, startError = pcall(function()
+						sceneService:SetStartScene(startScene)
+					end)
+					if not startSaved then
+						notify("error", "Could not set the start scene", tostring(startError))
+						return
+					end
+					appliedStartScene = startScene
+					draft.StartScene = startScene
+				end
+				local vsyncLabel = tostring(vsyncInput:GetValue() or draft.VSyncLabel)
+				local vsync = vsyncLabel ~= "Off"
+				local maxFPSLabelValue = tostring(maxFPSInput:GetValue() or draft.MaxFPSLabel)
+				local maxFPS = 0
+				if maxFPSLabelValue ~= "Unlimited" then
+					maxFPS = tonumber(string.match(maxFPSLabelValue, "%d+")) or 0
+				end
+				local backend = tostring(backendInput:GetValue() or draft.Backend)
+				local potatoLabel = tostring(potatoInput:GetValue() or draft.PotatoLabel)
+				local potato = potatoLabel ~= "Off"
 				local saved, result = pcall(function()
-					return Project:SetGameSettings(name, description, version, icon, creator, genre, website, tags)
+					return Project:SetGameSettings(
+						name,
+						version,
+						icon,
+						vsync,
+						maxFPS,
+						backend,
+						potato
+					)
 				end)
 				if not saved or result ~= true then
 					notify(
 						"error",
 						"Could not save game settings",
-						"Check the name, version, description, creator, genre, website, tags and icon path."
+						"Check the name, version and icon path."
 					)
 					return
 				end
-				draft.Name, draft.Description, draft.Version, draft.Icon = name, description, version, icon
-				draft.Creator, draft.Genre, draft.Website, draft.Tags = creator, genre, website, tags
+				draft.Name, draft.Version, draft.Icon = name, version, icon
+				draft.VSync, draft.MaxFPS = vsync, maxFPS
+				draft.VSyncLabel, draft.MaxFPSLabel = vsyncLabel, maxFPSLabelValue
+				draft.Backend = backend
+				draft.Potato, draft.PotatoLabel = potato, potatoLabel
 				iconPathLabel.Text = "Icon path: " .. (icon ~= "" and icon or "No custom icon selected")
 				notify("success", "Game settings saved", "These details are stored in this project.")
 			end, { textSize = tokens.type.small, color = colors.accent })
