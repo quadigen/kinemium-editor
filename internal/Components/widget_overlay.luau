@@ -3,7 +3,7 @@ return function(ctx)
 	local shared = ctx.shared
 
 	function UI.widgetOverlay()
-		if shared.widgetOverlay then
+		if shared.widgetOverlay and UI.isAlive(shared.widgetOverlay) then
 			return shared.widgetOverlay
 		end
 

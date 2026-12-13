@@ -9,7 +9,7 @@ return function(ctx)
 	end
 
 	function UI.root()
-		if shared.root then
+		if shared.root and UI.isAlive(shared.root) then
 			return shared.root
 		end
 

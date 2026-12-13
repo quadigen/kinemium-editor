@@ -605,7 +605,7 @@ local function overUI()
 
 	local active = UI.shared().activeDropdown
 
-	if active and active.menu and UI.pointInside(active.menu, point) then
+	if active and active.menu and UI.isAlive(active.menu) and UI.pointInside(active.menu, point) then
 		return true
 	end
 
@@ -625,7 +625,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		return
 	end
 
-	if processed or picker.isActive() or not panel.Visible or overUI() then
+	if processed or not UI.isAlive(panel) or picker.isActive() or not panel.Visible or overUI() then
 		return
 	end
 
@@ -670,7 +670,7 @@ local function rotateBrush(degrees)
 end
 
 UserInputService.InputBegan:Connect(function(input, processed)
-	if processed or picker.isActive() or not panel.Visible or UserInputService:GetFocusedTextBox() then
+	if processed or not UI.isAlive(panel) or picker.isActive() or not panel.Visible or UserInputService:GetFocusedTextBox() then
 		return
 	end
 
@@ -691,7 +691,11 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	end
 end)
 
-RunService.RenderStepped:Connect(function()
+local terrainStepped = RunService.RenderStepped:Connect(function()
+	if not UI.isAlive(panel) then
+		return
+	end
+
 	local visible = panel.Visible and not picker.isActive()
 
 	if not visible then
@@ -739,19 +743,35 @@ RunService.RenderStepped:Connect(function()
 	end
 end)
 
+panel.Destroying:Connect(function()
+	terrainStepped:Disconnect()
+end)
+
 painting = false
 
 return {
 	Enable = function()
+		if not UI.isAlive(panel) then
+			return
+		end
+
 		panel.Visible = true
 	end,
 
 	Disable = function()
+		if not UI.isAlive(panel) then
+			return
+		end
+
 		panel.Visible = false
 		painting = false
 	end,
 
 	Toggle = function()
+		if not UI.isAlive(panel) then
+			return
+		end
+
 		panel.Visible = not panel.Visible
 		if not panel.Visible then
 			painting = false
@@ -759,12 +779,16 @@ return {
 	end,
 
 	Refresh = function()
+		if not UI.isAlive(panel) then
+			return
+		end
+
 		UI.refreshWindow("Terrain")
 		refreshRows()
 		refreshPreviewStyle()
 	end,
 
 	IsVisible = function()
-		return panel.Visible
+		return UI.isAlive(panel) and panel.Visible
 	end,
 }

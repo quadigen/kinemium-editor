@@ -8,11 +8,9 @@ local ThemeService = game:GetService("StudioThemeService")
 local UserInputService = game:GetService("UserInputService")
 
 local radius = UI.tokens.radius.sm
+local colors = UI.tokens.color
 
-local DOCK_BLUE = Color3.new(0.058824, 0.552941, 0.862745)
-local DOCK_BLUE_HOVER = Color3.new(0.2, 0.68, 0.95)
-local DOCK_BLUE_PRESSED = Color3.new(0.04, 0.42, 0.7)
-local WHITE = Color3.new(1, 1, 1)
+local SCRIM_TEXT = Color3.new(1, 1, 1)
 
 local BUTTON_SIZE = 50
 
@@ -64,11 +62,11 @@ local dim = UI.frame(container, UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1), C
 dim.BackgroundTransparency = 0.6
 dim.ZIndex = 1
 
-local preview = UI.frame(container, UDim2.fromOffset(0, 0), UDim2.fromScale(1 / 3, 1 / 3), DOCK_BLUE, radius)
+local preview = UI.frame(container, UDim2.fromOffset(0, 0), UDim2.fromScale(1 / 3, 1 / 3), colors.accentSoft, radius)
 preview.BackgroundTransparency = 0.75
 preview.Visible = false
 preview.ZIndex = 2
-UI.stroke(preview, DOCK_BLUE, 2)
+UI.stroke(preview, colors.accent, 2)
 
 local function showPreview(col: number, row: number)
 	preview.Position = UDim2.fromScale(col / 3, row / 3)
@@ -142,7 +140,7 @@ local function buildMiniGrid(parent: GuiObject, activeCol: number, activeRow: nu
 	local cell, gap = 8, 2
 	local total = cell * 3 + gap * 2
 
-	local holder = UI.frame(parent, UDim2.fromScale(0.5, 0.5), UDim2.fromOffset(total, total), WHITE, 0)
+	local holder = UI.frame(parent, UDim2.fromScale(0.5, 0.5), UDim2.fromOffset(total, total), colors.panelRaised, 0)
 	holder.AnchorPoint = Vector2.new(0.5, 0.5)
 	holder.BackgroundTransparency = 1
 	holder.ZIndex = 4
@@ -154,7 +152,7 @@ local function buildMiniGrid(parent: GuiObject, activeCol: number, activeRow: nu
 				holder,
 				UDim2.fromOffset(col * (cell + gap), row * (cell + gap)),
 				UDim2.fromOffset(cell, cell),
-				WHITE,
+				active and colors.accent or colors.text,
 				2
 			)
 			square.BackgroundTransparency = active and 0 or 0.72
@@ -173,9 +171,9 @@ for _, anchor in ANCHORS do
 			dockTo(anchor.name, false)
 		end,
 		{
-			color = DOCK_BLUE,
-			hoverColor = DOCK_BLUE_HOVER,
-			pressedColor = DOCK_BLUE_PRESSED,
+			color = colors.accentSoft,
+			hoverColor = colors.hover,
+			pressedColor = colors.pressed,
 			bgTransparency = 0.5,
 			border = false,
 			radius = radius,
@@ -183,7 +181,7 @@ for _, anchor in ANCHORS do
 	)
 	button.AnchorPoint = Vector2.new(0.5, 0.5)
 	button.ZIndex = 3
-	UI.stroke(button, WHITE, 2)
+	UI.stroke(button, colors.borderStrong, 2)
 
 	buildMiniGrid(button, anchor.col, anchor.row)
 
@@ -207,10 +205,10 @@ local function makeBarButton(text: string, top: boolean, anchorName: string)
 			dockTo(anchorName, true)
 		end,
 		{
-			color = DOCK_BLUE,
-			hoverColor = DOCK_BLUE_HOVER,
-			pressedColor = DOCK_BLUE_PRESSED,
-			textColor = WHITE,
+			color = colors.accentSoft,
+			hoverColor = colors.hover,
+			pressedColor = colors.pressed,
+			textColor = colors.text,
 			bgTransparency = 0.5,
 			border = false,
 			radius = radius,
@@ -218,7 +216,7 @@ local function makeBarButton(text: string, top: boolean, anchorName: string)
 	)
 	button.AnchorPoint = Vector2.new(0.5, top and 0 or 1)
 	button.ZIndex = 3
-	UI.stroke(button, WHITE, 2)
+	UI.stroke(button, colors.borderStrong, 2)
 
 	local function onHover()
 		showBarPreview(top)
@@ -233,7 +231,7 @@ end
 makeBarButton("Full-width top bar", true, "TopCenter")
 makeBarButton("Full-width bottom bar", false, "BottomCenter")
 
-local title = UI.label(container, "", UDim2.new(0.5, 0, 0, 56), UDim2.fromOffset(420, 20), UI.tokens.type.body, WHITE)
+local title = UI.label(container, "", UDim2.new(0.5, 0, 0, 56), UDim2.fromOffset(420, 20), UI.tokens.type.body, SCRIM_TEXT)
 title.AnchorPoint = Vector2.new(0.5, 0)
 title.TextXAlignment = Enum.TextXAlignment.Center
 title.ZIndex = 3
@@ -326,6 +324,10 @@ end
 local wasDragging = {}
 
 function Dock.Update(panel: GuiObject, windowName: string): boolean
+	if not UI.isAlive(panel) then
+		return false
+	end
+
 	local dragging = panel:GetAttribute("Dragging") == true
 	local was = wasDragging[panel] == true
 

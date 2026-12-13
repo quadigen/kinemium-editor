@@ -20,7 +20,7 @@ local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local ReflectionService = game:GetService("ReflectionService")
 local DiscordRPC = game:GetService("DiscordRPC")
-local colors = UI.colors
+local colors = UI.tokens.color
 local tokens = UI.tokens
 local gui = UI.widgetOverlay()
 local panel, tabContent, _, windowControls = UI.window(
@@ -61,8 +61,15 @@ local movingTab
 local keyboardTab
 local dragThreshold = 8
 local function tabActive(name)
+	if not UI.isAlive(gui) then
+		return false
+	end
+
 	local window = floating[name]
-	return gui.Enabled and (window and window.Visible or panel.Visible and windowControls.getSelectedTab() == name)
+	local windowVisible = window ~= nil and UI.isAlive(window) and window.Visible or false
+	local panelVisible = UI.isAlive(panel) and panel.Visible and windowControls.getSelectedTab() == name
+
+	return gui.Enabled and (windowVisible or panelVisible)
 end
 local function explorerTabActive()
 	return tabActive("Explorer") and (keyboardTab or windowControls.getSelectedTab()) == "Explorer"
@@ -126,7 +133,7 @@ for name, tab in pairs(windowControls.tabs) do
 	end)
 end
 UserInputService.InputBegan:Connect(function(input)
-	if not gui.Enabled or input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+	if not UI.isAlive(gui) or not gui.Enabled or input.UserInputType ~= Enum.UserInputType.MouseButton1 then
 		return
 	end
 	local point = UserInputService:GetMouseLocation()
@@ -148,7 +155,7 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 	local pending, moving = pendingTab, movingTab
 	pendingTab, movingTab = nil, nil
-	if not gui.Enabled or not panel.Visible then
+	if not UI.isAlive(gui) or not gui.Enabled or not UI.isAlive(panel) or not panel.Visible then
 		return
 	end
 	local point = UserInputService:GetMouseLocation()
@@ -192,7 +199,7 @@ local list = UI.create("ScrollingFrame", {
 	Active = true,
 	InputSink = true,
 }, content)
-UI.corner(list, 10)
+UI.corner(list, 5)
 
 local function selectedObject()
 	if PlaytestTree.role then
@@ -1606,6 +1613,10 @@ closeContextMenu = function()
 end
 local DRAG_THRESHOLD = 4
 local function mouseInList()
+	if not UI.isAlive(list) then
+		return false
+	end
+
 	local mouse = UserInputService:GetMouseLocation()
 	local position = list.AbsolutePosition
 	local size = list.AbsoluteSize
@@ -2065,6 +2076,10 @@ docker.HiddenSignal:Connect(function()
 	IsDockingMode = false
 end)
 renderer.Pool.new("2d", function()
+	if not UI.isAlive(panel) or not UI.isAlive(gui) then
+		return
+	end
+
 	local dragging = docker.Update(panel, "Explorer")
 	if not dragging then
 		local coordinates = UI.paneCoordinates("ExplorerCoordinates")

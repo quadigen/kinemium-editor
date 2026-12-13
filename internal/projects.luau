@@ -113,11 +113,13 @@ return function(page, windowControls, gui)
 		Sync.start(project, true)
 		exporter.UseEditorOverlay()
 		Explorer.filesController.Refresh()
-		gui.Enabled = false
+		if UI.isAlive(gui) then
+			gui.Enabled = false
+		end
 		UI.root().Enabled = true
 		UI.widgetOverlay().Enabled = true
 		UI.RootOverlay().Enabled = true
-		if shared.ScriptLayer then
+		if shared.ScriptLayer and UI.isAlive(shared.ScriptLayer) then
 			shared.ScriptLayer.Enabled = true
 		end
 	end
@@ -127,11 +129,13 @@ return function(page, windowControls, gui)
 		if refreshList then
 			refreshList()
 		end
-		gui.Enabled = true
+		if UI.isAlive(gui) then
+			gui.Enabled = true
+		end
 		UI.root().Enabled = false
 		UI.widgetOverlay().Enabled = false
 		UI.RootOverlay().Enabled = false
-		if shared.ScriptLayer then
+		if shared.ScriptLayer and UI.isAlive(shared.ScriptLayer) then
 			shared.ScriptLayer.Enabled = false
 		end
 	end
@@ -1122,8 +1126,8 @@ return function(page, windowControls, gui)
 		iconFrame.ClipsDescendants = true
 		iconFrame.Parent = card
 
-		local iconCorner = Instance.new("UICorner")
-		iconCorner.CornerRadius = UDim.new(0, 8)
+		local iconCorner = Instance.new("UISquircle")
+		iconCorner.Radius = UDim.new(0, 8)
 		iconCorner.Parent = iconFrame
 
 		local icon = UI.image(iconFrame, project.Icon, UDim2.new(0, 0, 0, 0), UDim2.new(1, 0, 1, 0))

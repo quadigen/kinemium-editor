@@ -14,7 +14,7 @@ local docker = require("@internal/docker")
 local picker = require("@internal/picker")
 local objectPreview = require("@internal/inspector_preview")
 
-local colors = UI.colors
+local colors = UI.tokens.color
 local tokens = UI.tokens
 local inspectorColorPopup
 local inspectorSequencePopup
@@ -1672,11 +1672,22 @@ registerAdapter("__tag", {
 			textEditable = false,
 		})
 
-		UI.button(row, "X", UDim2.new(1, -22, 0, 2), UDim2.fromOffset(18, 18), function()
-			pcall(function()
-				CollectionService:RemoveTag(object, property.value)
-			end)
-		end, smallButtonOptions())
+		local removeTagOptions = smallButtonOptions()
+		removeTagOptions.accessibleLabel = "Remove tag"
+		removeTagOptions.iconSize = 12
+		local removeTagButton = UI.iconButton(
+			row,
+			"builtin://global-icons/x.svg",
+			UDim2.new(1, -22, 0, 2),
+			UDim2.fromOffset(18, 18),
+			function()
+				pcall(function()
+					CollectionService:RemoveTag(object, property.value)
+				end)
+			end,
+			removeTagOptions
+		)
+		UI.tooltip(removeTagButton, "Remove tag")
 
 		return nil
 	end,
@@ -2051,7 +2062,7 @@ registerAdapter("Instance", {
 		local picking = false
 
 		local field = valueField(row, property.mixed and "" or instanceName(property.value), {
-			size = UDim2.new(0.55, -12 - 75, 0, 18),
+			size = UDim2.new(0.55, -12 - 108, 0, 18),
 			textEditable = false,
 		})
 
@@ -2062,14 +2073,15 @@ registerAdapter("Instance", {
 			end
 		end
 
-		UI.button(row, "Go", UDim2.new(1, -83, 0, 2), UDim2.fromOffset(27, 18), function()
+		local goButton = UI.button(row, "Go", UDim2.new(1, -108, 0, 2), UDim2.fromOffset(34, 18), function()
 			local target = propertyValue(object, property.name)
 			if target and UI.isAlive(target) and target.Parent then
 				Selection:Set({ target })
 			end
 		end, smallButtonOptions())
+		UI.tooltip(goButton, "Select in Explorer")
 
-		UI.button(row, "Pick", UDim2.new(1, -52, 0, 2), UDim2.fromOffset(28, 18), function()
+		local pickButton = UI.button(row, "Pick", UDim2.new(1, -68, 0, 2), UDim2.fromOffset(38, 18), function()
 			if picker.isActive(field) then
 				picker.cancel()
 				return
@@ -2110,19 +2122,24 @@ registerAdapter("Instance", {
 			radius = tokens.radius.xs,
 			border = false,
 		})
+		UI.tooltip(pickButton, "Pick from viewport")
 
-		UI.button(row, "X", UDim2.new(1, -22, 0, 2), UDim2.fromOffset(18, 18), function()
-			picker.cancel()
-			setProperty(object, property.name, nil)
-			restore()
-		end, {
-			color = tokens.color.input,
-			hoverColor = tokens.color.hover,
-			textSize = tokens.type.caption,
-			textColor = tokens.color.subtext,
-			radius = tokens.radius.xs,
-			border = false,
-		})
+		local clearPickedOptions = smallButtonOptions()
+		clearPickedOptions.accessibleLabel = "Clear picked object"
+		clearPickedOptions.iconSize = 12
+		local clearPickedButton = UI.iconButton(
+			row,
+			"builtin://global-icons/x.svg",
+			UDim2.new(1, -24, 0, 2),
+			UDim2.fromOffset(20, 18),
+			function()
+				picker.cancel()
+				setProperty(object, property.name, nil)
+				restore()
+			end,
+			clearPickedOptions
+		)
+		UI.tooltip(clearPickedButton, "Clear picked object")
 
 		return {
 			refresh = function(newValue, current)
@@ -3003,27 +3020,49 @@ local function createPropertyRow(bubble, object, property, index)
 	)
 
 	if property.attribute then
-		UI.button(row, "X", UDim2.new(0.45, -22, 0, 3), UDim2.fromOffset(16, 16), function()
-			setProperty(object, property.name, nil)
-		end, smallButtonOptions())
+		local removeAttributeOptions = smallButtonOptions()
+		removeAttributeOptions.accessibleLabel = "Remove attribute"
+		removeAttributeOptions.iconSize = 11
+		local removeAttributeButton = UI.iconButton(
+			row,
+			"builtin://global-icons/x.svg",
+			UDim2.new(0.45, -22, 0, 2),
+			UDim2.fromOffset(18, 18),
+			function()
+				setProperty(object, property.name, nil)
+			end,
+			removeAttributeOptions
+		)
+		UI.tooltip(removeAttributeButton, "Remove attribute")
 	end
 
 	if property.uniform and property.removable then
-		UI.button(row, "X", UDim2.new(0.45, -22, 0, 3), UDim2.fromOffset(16, 16), function()
-			local previous = object:GetUniform(property.label)
-			local ok, removed = pcall(function()
-				return object:RemoveUniform(property.label)
-			end)
-			if not ok then
-				warn("Failed to remove uniform: " .. tostring(removed))
-			elseif removed and not UI.history.isReplaying() then
-				UI.history.record("Remove uniform " .. property.label, function()
-					object:SetUniform(property.label, previous)
-				end, function()
-					object:RemoveUniform(property.label)
+		local removeUniformOptions = smallButtonOptions()
+		removeUniformOptions.accessibleLabel = "Remove uniform"
+		removeUniformOptions.iconSize = 11
+		local removeUniformButton = UI.iconButton(
+			row,
+			"builtin://global-icons/x.svg",
+			UDim2.new(0.45, -22, 0, 2),
+			UDim2.fromOffset(18, 18),
+			function()
+				local previous = object:GetUniform(property.label)
+				local ok, removed = pcall(function()
+					return object:RemoveUniform(property.label)
 				end)
-			end
-		end, smallButtonOptions())
+				if not ok then
+					warn("Failed to remove uniform: " .. tostring(removed))
+				elseif removed and not UI.history.isReplaying() then
+					UI.history.record("Remove uniform " .. property.label, function()
+						object:SetUniform(property.label, previous)
+					end, function()
+						object:RemoveUniform(property.label)
+					end)
+				end
+			end,
+			removeUniformOptions
+		)
+		UI.tooltip(removeUniformButton, "Remove uniform")
 	end
 
 	UI.separator(
@@ -3349,6 +3388,10 @@ end
 local lastRuntimeRole
 local lastSelectedCount
 renderer.Pool.new("2d", function()
+	if not UI.isAlive(panel) then
+		return
+	end
+
 	local dragging = docker.Update(panel, "Inspector")
 
 	if not dragging then

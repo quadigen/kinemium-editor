@@ -1,4 +1,3 @@
-local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 return function(ctx)
@@ -141,7 +140,6 @@ return function(ctx)
 		local focusSpeed = options.focusSpeed or 16
 		local focusTarget = 0
 		local focusAlpha = 0
-		local focusHeartbeat = nil
 		local baseColor = stroke.Color
 		local baseTransparency = stroke.Transparency
 
@@ -157,11 +155,22 @@ return function(ctx)
 			stroke.Transparency = baseTransparency + (targetTransparency - baseTransparency) * focusAlpha
 		end
 
-		local function stopFocusAnimation()
-			if focusHeartbeat then
-				focusHeartbeat:Disconnect()
-				focusHeartbeat = nil
+		local focusTask = ctx.animations.newTask(function(dt)
+			focusAlpha = tooltipSmoothTowards(focusAlpha, focusTarget, focusSpeed, dt)
+
+			local finished = math.abs(focusAlpha - focusTarget) < 0.005
+
+			if finished then
+				focusAlpha = focusTarget
 			end
+
+			applyFocus()
+
+			return not finished
+		end)
+
+		local function stopFocusAnimation()
+			focusTask:Stop()
 		end
 
 		local function setFocus(target, snap)
@@ -177,25 +186,7 @@ return function(ctx)
 				return
 			end
 
-			if focusHeartbeat then
-				return
-			end
-
-			focusHeartbeat = RunService.Heartbeat:Connect(function(dt)
-				focusAlpha = tooltipSmoothTowards(focusAlpha, focusTarget, focusSpeed, dt)
-
-				local finished = math.abs(focusAlpha - focusTarget) < 0.005
-
-				if finished then
-					focusAlpha = focusTarget
-				end
-
-				applyFocus()
-
-				if finished then
-					stopFocusAnimation()
-				end
-			end)
+			focusTask:Wake()
 		end
 
 		local function handleFocus()
@@ -223,6 +214,7 @@ return function(ctx)
 			shared.focusInputs[field] = nil
 
 			stopFocusAnimation()
+			focusTask:Destroy()
 		end)
 
 		return field, field, stroke

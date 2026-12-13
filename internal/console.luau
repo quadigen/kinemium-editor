@@ -72,10 +72,7 @@ local function createConsole()
 	local rebuild
 	local renderViewport
 
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "Console"
-	gui.Parent = game.StarterGui
-	UI.trackRoot(gui)
+	local gui = UI.widgetOverlay()
 
 	local panel, _, _, controls =
 		UI.window(WINDOW_NAME, UDim2.new(0.5, 0, 0.5, 0), UDim2.new(0.4, 0, 0.7, 0), "Console", {
@@ -543,14 +540,13 @@ local function createConsole()
 			Visible = false,
 			ClipsDescendants = true,
 		}, scroll)
-		local arrow = UI.label(
+		local arrow = UI.image(
 			row,
-			"",
-			UDim2.fromOffset(5, 1),
-			UDim2.fromOffset(14, ROW_HEIGHT - 2),
-			tokens.type.small,
-			colors.subtext
+			"builtin://icons/ArrowRight.svg",
+			UDim2.fromOffset(6, math.floor((ROW_HEIGHT - 12) / 2)),
+			UDim2.fromOffset(12, 12)
 		)
+		arrow.ImageColor3 = colors.subtext
 		local icon = UI.image(row, KIND_ICONS.Log, UDim2.fromOffset(22, 3), UDim2.fromOffset(14, 14))
 		local timestamp = UI.label(
 			row,
@@ -619,10 +615,17 @@ local function createConsole()
 
 		local indent = math.min(depth * 16, 240)
 		local isEntry = node.type == "entry"
-		local expandText = node.type == "more" and "+" or (node.canExpand and (node.expanded and "▾" or "▸") or "")
-		slot.arrow.Text = expandText
-		slot.arrow.Position = UDim2.fromOffset(6 + indent, 1)
-		slot.arrow.Visible = expandText ~= ""
+		local arrowImage = nil
+		if node.type == "more" then
+			arrowImage = "builtin://global-icons/plus.svg"
+		elseif node.canExpand then
+			arrowImage = node.expanded and "builtin://icons/ArrowDown.svg" or "builtin://icons/ArrowRight.svg"
+		end
+		slot.arrow.Visible = arrowImage ~= nil
+		if arrowImage then
+			slot.arrow.Image = arrowImage
+			slot.arrow.Position = UDim2.fromOffset(6 + indent, math.floor((record.height - 12) / 2))
+		end
 		slot.icon.Visible = isEntry
 		slot.timestamp.Visible = isEntry
 		if isEntry then
@@ -634,7 +637,7 @@ local function createConsole()
 		slot.message.Position = UDim2.fromOffset(x, 2)
 		slot.message.Size = UDim2.new(1, -x - 8, 0, record.height - 4)
 		slot.message.TextColor3 = isEntry and node.color or (node.type == "more" and colors.accent or colors.text)
-		slot.message.Text = node.text .. (isEntry and node.repeats > 1 and ("  (×" .. node.repeats .. ")") or "")
+		slot.message.Text = node.text .. (isEntry and node.repeats > 1 and ("  (" .. node.repeats .. " repeats)") or "")
 		if UI.setAccessibleName then UI.setAccessibleName(slot.row, slot.message.Text) end
 		slot.message.TextWrapped = node.type == "chunk"
 		if node.type == "chunk" then

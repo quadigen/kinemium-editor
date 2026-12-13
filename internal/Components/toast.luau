@@ -1,5 +1,3 @@
-local RunService = game:GetService("RunService")
-
 return function(ctx)
 	local UI = ctx.UI
 	local shared = ctx.shared
@@ -366,7 +364,7 @@ return function(ctx)
 			reason = nil,
 		}
 
-		local heartbeatConnection = nil
+		local animTask
 		local timeoutToken = 0
 		local wakeAnimation
 		local applyVisualState
@@ -595,9 +593,8 @@ return function(ctx)
 			state.destroyed = true
 			timeoutToken += 1
 
-			if heartbeatConnection then
-				heartbeatConnection:Disconnect()
-				heartbeatConnection = nil
+			if animTask then
+				animTask:Destroy()
 			end
 
 			removeToast()
@@ -636,9 +633,8 @@ return function(ctx)
 
 			state.destroyed = true
 			timeoutToken += 1
-			if heartbeatConnection then
-				heartbeatConnection:Disconnect()
-				heartbeatConnection = nil
+			if animTask then
+				animTask:Destroy()
 			end
 
 			removeToast()
@@ -678,11 +674,7 @@ return function(ctx)
 
 		local function stepAnimation(dt)
 			if state.destroyed then
-				if heartbeatConnection then
-					heartbeatConnection:Disconnect()
-					heartbeatConnection = nil
-				end
-				return
+				return false
 			end
 
 			local targetAlpha = state.closing and 0 or 1
@@ -701,16 +693,17 @@ return function(ctx)
 
 			if state.closing and state.alpha <= 0.001 then
 				finishClose()
-				return
+				return false
 			end
 
 			if state.alpha == targetAlpha and state.y == state.targetY then
-				if heartbeatConnection then
-					heartbeatConnection:Disconnect()
-					heartbeatConnection = nil
-				end
+				return false
 			end
+
+			return true
 		end
+
+		animTask = ctx.animations.newTask(stepAnimation)
 
 		wakeAnimation = function()
 			if state.destroyed then
@@ -727,10 +720,7 @@ return function(ctx)
 				return
 			end
 
-			if heartbeatConnection then
-				return
-			end
-			heartbeatConnection = RunService.Heartbeat:Connect(stepAnimation)
+			animTask:Wake()
 		end
 
 		updateSummary()
@@ -745,9 +735,8 @@ return function(ctx)
 
 			state.destroyed = true
 			timeoutToken += 1
-			if heartbeatConnection then
-				heartbeatConnection:Disconnect()
-				heartbeatConnection = nil
+			if animTask then
+				animTask:Destroy()
 			end
 			removeToast()
 			if themeListener then

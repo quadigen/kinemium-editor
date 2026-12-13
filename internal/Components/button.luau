@@ -44,6 +44,31 @@ return function(ctx)
 					table.insert(candidates, target)
 				end
 			end
+			local activePrompt = shared.activePrompt
+			if activePrompt and activePrompt.open and activePrompt.screenGui then
+				local trapped = {}
+				for _, target in ipairs(candidates) do
+					if target:IsDescendantOf(activePrompt.screenGui) then
+						table.insert(trapped, target)
+					end
+				end
+
+				if #trapped > 0 then
+					candidates = trapped
+				end
+			end
+
+			table.sort(candidates, function(a, b)
+				local pa = a.AbsolutePosition or Vector2.new(0, 0)
+				local pb = b.AbsolutePosition or Vector2.new(0, 0)
+
+				if pa.Y ~= pb.Y then
+					return pa.Y < pb.Y
+				end
+
+				return pa.X < pb.X
+			end)
+
 			if #candidates == 0 then return end
 
 			local selected
@@ -152,6 +177,23 @@ return function(ctx)
 		end
 
 		record.gui.BackgroundColor3 = record.color
+
+		if record.label and UI.isAlive(record.label) then
+			if record.state then
+				record.label.TextColor3 = colors.text
+			else
+				record.label.TextColor3 = record.defaultTextColor or colors.subtext
+			end
+
+			pcall(function()
+				local font = UI.tokens.font
+				record.label.FontFace = Font.new(
+					font.family,
+					record.state and Enum.FontWeight.Bold or font.weight,
+					font.style
+				)
+			end)
+		end
 	end
 
 	function UI.button(parent, text, position, size, callback, options)
@@ -225,6 +267,10 @@ return function(ctx)
 		local record = {
 
 			gui = button,
+
+			label = label,
+
+			defaultTextColor = options.textColor,
 
 			callback = callback or function() end,
 

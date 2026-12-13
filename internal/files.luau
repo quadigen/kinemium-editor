@@ -24,7 +24,7 @@ local theme = StudioThemeService.SelectedTheme
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 
-local colors = UI.colors
+local colors = UI.tokens.color
 local tokens = UI.tokens
 
 local ImageViewer = require("@internal/image_viewer")
@@ -551,7 +551,7 @@ return function(content, windowControls)
 			InputSink = true,
 		}, parent)
 
-		UI.corner(l, 10)
+		UI.corner(l, 5)
 
 		return l
 	end
@@ -1483,6 +1483,10 @@ return function(content, windowControls)
 			return
 		end
 
+		if not UI.isAlive(emptyLabel) or (not wideMode and not UI.isAlive(list)) then
+			return
+		end
+
 		rebuilding = true
 		matchCache = {}
 
@@ -1494,8 +1498,8 @@ return function(content, windowControls)
 		local isEmpty = false
 
 		if wideMode then
-			local oldLeftCanvasPosition = leftList and leftList.CanvasPosition or Vector2.new(0, 0)
-			local oldRightCanvasPosition = rightList and rightList.CanvasPosition or Vector2.new(0, 0)
+			local oldLeftCanvasPosition = leftList and UI.isAlive(leftList) and leftList.CanvasPosition or Vector2.new(0, 0)
+			local oldRightCanvasPosition = rightList and UI.isAlive(rightList) and rightList.CanvasPosition or Vector2.new(0, 0)
 
 			if animating then
 				oldRightCanvasPosition = Vector2.new(0, 0)
@@ -1523,11 +1527,11 @@ return function(content, windowControls)
 				rightFinalY = buildGrid(wideFolder or rootPath)
 			end
 
-			if leftList then
+			if leftList and UI.isAlive(leftList) then
 				leftList.CanvasPosition = oldLeftCanvasPosition
 			end
 
-			if rightList then
+			if rightList and UI.isAlive(rightList) then
 				rightList.CanvasSize = UDim2.new(1, 0, 0, rightFinalY + 4)
 				rightList.CanvasPosition = oldRightCanvasPosition
 			end
@@ -3181,6 +3185,10 @@ return function(content, windowControls)
 	local hashFrame = 0
 
 	renderer.Pool.new("2d", function()
+		if not UI.isAlive(content) then
+			return
+		end
+
 		if not filesTabActive() then
 			return
 		end

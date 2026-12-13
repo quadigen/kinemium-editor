@@ -271,6 +271,22 @@ return function(ctx)
 			wake()
 		end)
 
+		local focusConnection = target.SelectionGained:Connect(function()
+			state.hovered = true
+
+			state.hoverTime = 0
+			state.anchorMouse = Vector2.new(target.AbsolutePosition.X, target.AbsolutePosition.Y + target.AbsoluteSize.Y)
+			state.mouse = state.anchorMouse
+			wake()
+		end)
+
+		local focusLostConnection = target.SelectionLost:Connect(function()
+			state.hovered = false
+
+			state.hoverTime = 0
+			wake()
+		end)
+
 		local moveConnection
 		if options.followCursor then
 			moveConnection = target.MouseMoved:Connect(function(x, y)
@@ -380,6 +396,10 @@ return function(ctx)
 			enterConnection:Disconnect()
 
 			leaveConnection:Disconnect()
+
+			if focusConnection then focusConnection:Disconnect() end
+
+			if focusLostConnection then focusLostConnection:Disconnect() end
 
 			if moveConnection then moveConnection:Disconnect() end
 

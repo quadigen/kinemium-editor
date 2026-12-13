@@ -1,6 +1,5 @@
 return function(ctx)
 	local UI = ctx.UI
-	local RunService = game:GetService("RunService")
 
 	local DEFAULT_CHEVRON = "builtin://global-icons/chevron-down.svg"
 
@@ -29,7 +28,6 @@ return function(ctx)
 		local bodyHeight = options.bodyHeight or 100
 		local current = expanded and (headerH + bodyHeight) or headerH
 		local lastHeight = -1
-		local connection = nil
 		local destroyed = false
 
 		local frame: Frame =
@@ -150,40 +148,36 @@ return function(ctx)
 			return expanded and (headerH + bodyHeight) or headerH
 		end
 
-		local function stopAnimating()
-			if connection then
-				connection:Disconnect()
-				connection = nil
+		local animTask = ctx.animations.newTask(function(dt)
+			local target = targetHeight()
+
+			if reduceMotion() then
+				current = target
+				apply()
+				return false
 			end
+
+			current = smooth(current, target, animSpeed, dt)
+
+			if math.abs(current - target) < 0.5 then
+				current = target
+			end
+
+			apply()
+
+			return current ~= target
+		end)
+
+		local function stopAnimating()
+			animTask:Stop()
 		end
 
 		local function startAnimating()
-			if connection or destroyed then
+			if destroyed then
 				return
 			end
 
-			connection = RunService.Heartbeat:Connect(function(dt)
-				local target = targetHeight()
-
-				if reduceMotion() then
-					current = target
-					apply()
-					stopAnimating()
-					return
-				end
-
-				current = smooth(current, target, animSpeed, dt)
-
-				if math.abs(current - target) < 0.5 then
-					current = target
-				end
-
-				apply()
-
-				if current == target then
-					stopAnimating()
-				end
-			end)
+			animTask:Wake()
 		end
 
 		function controller:SetExpanded(value, instant)
@@ -272,6 +266,7 @@ return function(ctx)
 		function controller:Destroy()
 			destroyed = true
 			stopAnimating()
+			animTask:Destroy()
 			UI.forgetButtons(frame)
 			frame:Destroy()
 		end
@@ -279,6 +274,7 @@ return function(ctx)
 		frame.Destroying:Connect(function()
 			destroyed = true
 			stopAnimating()
+			animTask:Destroy()
 		end)
 
 		apply()

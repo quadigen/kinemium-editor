@@ -1,4 +1,3 @@
-local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
 
@@ -50,7 +49,8 @@ return function(ctx)
 		local rowSlide = options.rowSlide or 0
 		local hoverNudge = options.hoverNudge or 2
 		local pressDarken = options.pressDarken or 0.08
-		local panelTransparency = options.BackgroundTransparency or 0
+		local panelTransparency = options.BackgroundTransparency
+			or (options.backdrop ~= false and UI.tokens.backdrop.surfaceTransparency or 0)
 
 		local items = options.items
 		local categories = options.categories
@@ -60,7 +60,6 @@ return function(ctx)
 		local dying = {}
 		local connections = {}
 		local focusMenuRows
-		local heartbeat = nil
 		local catcher = nil
 		local open = false
 		local context = nil
@@ -679,11 +678,12 @@ return function(ctx)
 				end
 			end
 
-			if not open and #dying == 0 and heartbeat then
-				heartbeat:Disconnect()
-				heartbeat = nil
-			end
+			return open or #dying > 0
 		end
+
+		local menuTask = ctx.animations.newTask(function(dt)
+			return step(dt)
+		end)
 
 		openLevel = function(level, source, anchor)
 			closeFrom(level)
@@ -770,7 +770,7 @@ return function(ctx)
 				UI.stroke(inner, options.borderColor or colors.borderStrong, 1, options.borderTransparency or 0)
 			)
 
-			if options.backdrop == true then
+			if options.backdrop ~= false then
 				local backdrop = UI.backdrop(inner, {
 					BlurRadius = options.backdropBlur,
 					TintColor3 = options.backdropColor,
@@ -976,9 +976,7 @@ return function(ctx)
 			pcall(function() GuiService.SelectedObject = available[index] end)
 			end))
 
-			if not heartbeat then
-				heartbeat = RunService.Heartbeat:Connect(step)
-			end
+			menuTask:Wake()
 
 			open = true
 			shared.activeContextMenu = controller
@@ -1029,9 +1027,8 @@ return function(ctx)
 
 			connections = {}
 
-			if (instant or not animate) and heartbeat then
-				heartbeat:Disconnect()
-				heartbeat = nil
+			if instant or not animate then
+				menuTask:Stop()
 			end
 
 			if shared.activeContextMenu == controller then
@@ -1111,10 +1108,7 @@ return function(ctx)
 			controller:Close("destroy")
 			flushDying()
 
-			if heartbeat then
-				heartbeat:Disconnect()
-				heartbeat = nil
-			end
+			menuTask:Destroy()
 		end
 
 		return controller

@@ -259,10 +259,23 @@ function picker.row(parent, position, width, options)
 		{ color = tokens.color.input, border = false }
 	)
 
-	UI.button(frame, "X", UDim2.new(1, -22, 0, 1), UDim2.fromOffset(20, UI.metrics.inputHeight - 2), function()
-		picker.cancel()
-		setValue(nil)
-	end, { color = tokens.color.input, border = false })
+	local clearButton = UI.iconButton(
+		frame,
+		"builtin://global-icons/x.svg",
+		UDim2.new(1, -24, 0, 1),
+		UDim2.fromOffset(22, UI.metrics.inputHeight - 2),
+		function()
+			picker.cancel()
+			setValue(nil)
+		end,
+		{
+			color = tokens.color.input,
+			border = false,
+			accessibleLabel = "Clear value",
+			iconSize = 12,
+		}
+	)
+	UI.tooltip(clearButton, "Clear value")
 
 	return frame, function(value)
 		current = value

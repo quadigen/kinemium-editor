@@ -535,7 +535,7 @@ return function(parent, options)
 	end
 
 	local function roundImage(image, radius)
-		UI.create("UICorner", { CornerRadius = UDim.new(0, radius) }, image)
+		UI.corner(image, radius)
 	end
 
 	function controller:Render(plugin, data)

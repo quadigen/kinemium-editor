@@ -21,9 +21,15 @@ end)
 Preferences.observe("showOutput", function(value)
 	panel.window.Visible = value
 end)
-panel.gui:Destroy()
+if panel.gui and panel.gui ~= UI.widgetOverlay() then
+	panel.gui:Destroy()
+end
 
 renderer.Pool.new("2d", function()
+	if not UI.isAlive(panel.window) then
+		return
+	end
+
 	local coordinates = StudioThemeService.SelectedTheme.OutputCoordinates
 	if not docker.Update(panel.window, "Output") then
 		UI.applyWindowLayout(panel.window, coordinates.Position, coordinates.Size)

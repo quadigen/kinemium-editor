@@ -9,6 +9,8 @@ if IsWeb then
 end
 
 local UI = require("@internal/editor_ui")
+local docker = require("@internal/docker")
+local StudioThemeService = game:GetService("StudioThemeService")
 local viewport = require("@internal/viewport")
 local createBoneTool = require("@internal/animator_viewport")
 local UIS = game:GetService("UserInputService")
@@ -20,14 +22,12 @@ local LEFT, HEADER, ROW, TOOL, INSPECT, STATUS, PAD = 190, 25, 24, 34, 96, 24, 1
 local FPS, MAX_TIME = 30, 36000
 local panel, content = UI.window(
 	"Animator",
-	UDim2.fromScale(0.5, 0.76),
+	UDim2.new(0.5, -540, 0.76, -200),
 	UDim2.fromOffset(1080, 400),
 	"Animation Editor",
 	{ closable = true, closeIcon = "builtin://global-icons/x.svg" }
 )
 UI.keepBelowRibbon(panel)
-panel.AnchorPoint = Vector2.new(0.5, 0.5)
-panel.Parent = UI.widgetOverlay()
 panel.Visible = false
 panel.ClipsDescendants = true
 content.ClipsDescendants = true
@@ -1969,6 +1969,15 @@ local lastPlayState, lastLoopState
 connect(RunService.Heartbeat, function(dt)
 	if destroyed or not panel.Visible or pickerOpen then
 		return
+	end
+
+	if not docker.Update(panel, "Animation Editor") then
+		local docked = StudioThemeService.SelectedTheme.DockedWindows["Animation Editor"]
+		if docked then
+			UI.applyWindowLayout(panel, docked.Position, docked.Size)
+		else
+			UI.applyWindowLayout(panel, UDim2.new(0.5, -540, 0.76, -200), UDim2.fromOffset(1080, 400))
+		end
 	end
 	local loop = sequence ~= nil and sequence.Loop == true
 	if playRecord and lastPlayState ~= playing then

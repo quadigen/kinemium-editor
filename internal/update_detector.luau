@@ -327,12 +327,68 @@ local function ShowEngineUpdatePrompt(report)
 	return prompt, controller
 end
 
-local report = UpdateService:IsUpdateAvailable()
+local RunCheck
+local function ShowUpdateCheckFailedPrompt(report)
+	UI.prompt({
+		name = "EngineUpdateCheckFailed",
 
-if report then
-	if report.available then
-		ShowEngineUpdatePrompt(report)
-	elseif report.status == "check_failed" then
-		warn("Kinemium update check failed:", report.error or "Unknown error")
+		title = "Couldn't Check for Updates",
+		description = "Kinemium couldn't reach the update server. Check your connection and try again."
+			.. (report and report.error and "\n\n" .. report.error or ""),
+
+		size = UDim2.fromOffset(480, 260),
+		modal = true,
+		dim = true,
+		dimTransparency = 0.5,
+		renderOnTop = true,
+		draggable = false,
+		closable = true,
+		closeOnBackdrop = true,
+		shadow = true,
+
+		buttonAlignment = "right",
+		buttonLayout = "horizontal",
+		buttonHeight = 36,
+		footerHeight = 62,
+
+		buttons = {
+			{
+				id = "later",
+				text = "Later",
+				role = "secondary",
+				callback = function(controller)
+					controller:Close("later")
+				end,
+			},
+			{
+				id = "retry",
+				text = "Retry",
+				role = "primary",
+				callback = function(controller)
+					controller:Close("retry")
+					RunCheck(true)
+				end,
+			},
+		},
+	})
+end
+
+RunCheck = function(force)
+	local report = UpdateService:IsUpdateAvailable(force == true)
+	if report then
+		if report.available then
+			ShowEngineUpdatePrompt(report)
+		elseif report.status == "check_failed" then
+			warn("Kinemium update check failed:", report.error or "Unknown error")
+			ShowUpdateCheckFailedPrompt(report)
+		end
 	end
 end
+
+-- Defer the check until the first heartbeat: running it synchronously at
+-- module load can create the prompt before the editor UI is ready (so it
+-- never becomes visible) and blocks startup on the network fetch.
+task.spawn(function()
+	RunService.Heartbeat:Wait()
+	RunCheck(false)
+end)

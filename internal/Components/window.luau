@@ -149,6 +149,10 @@ return function(ctx)
 	end
 
 	function UI.applyWindowLayout(panel, position, size, mode)
+		if not UI.isAlive(panel) then
+			return
+		end
+
 		local state = layouts[panel]
 		if state then
 			mode = mode or "docked"
@@ -202,6 +206,34 @@ return function(ctx)
 		return visible
 	end
 
+	local function cascadeRect(position, size, options)
+		if not position or not size or options.cascade == false or options.managedLayout then
+			return nil
+		end
+
+		if position.X.Scale ~= 0 or position.Y.Scale ~= 0 or size.X.Scale ~= 0 or size.Y.Scale ~= 0 then
+			return nil
+		end
+
+		shared.floatingCascadeRects = shared.floatingCascadeRects or {}
+		local alive = {}
+		for _, entry in ipairs(shared.floatingCascadeRects) do
+			if UI.isAlive(entry.panel) then
+				table.insert(alive, entry)
+			end
+		end
+		shared.floatingCascadeRects = alive
+
+		local steps = math.min(#alive, 10)
+
+		return {
+			x = position.X.Offset + steps * 36,
+			y = position.Y.Offset + steps * 36,
+			w = size.X.Offset,
+			h = size.Y.Offset,
+		}
+	end
+
 	function UI.window(name, position, size, title, options)
 		options = options or {}
 
@@ -225,13 +257,23 @@ return function(ctx)
 
 		local filletRadius = options.tabFilletRadius or 8
 
-		local panel = UI.frame(UI.root(), position, size, colors.panel, radius, options.radius == nil and "md" or nil)
+		local cascade = cascadeRect(position, size, options)
+		local effectivePosition = cascade and UDim2.fromOffset(cascade.x, cascade.y) or position
+
+		local panel = UI.frame(UI.root(), effectivePosition, size, colors.panel, radius, options.radius == nil and "md" or nil)
 
 		panel.Name = name
 		panel:SetAttribute("Dockable", draggable and options.dockable ~= false)
 		panel.ClipsDescendants = true
 
 		shared.windows[string.lower(name)] = panel
+
+		if cascade then
+			table.insert(
+				shared.floatingCascadeRects,
+				{ panel = panel, x = cascade.x, y = cascade.y, w = cascade.w, h = cascade.h }
+			)
+		end
 
 		local windowKey = string.lower(name)
 		local controls = {}
@@ -468,10 +510,11 @@ return function(ctx)
 						return
 					end
 
-					local mouse = UserInputService:GetMouseLocation()
+					local startPoint = input.UserInputType == Enum.UserInputType.Touch and input.Position
+						or UserInputService:GetMouseLocation()
 
 					dragging = true
-					dragStartX, dragStartY = mouse.X, mouse.Y
+					dragStartX, dragStartY = startPoint.X, startPoint.Y
 					local absolute = panel.AbsolutePosition
 					local parent = panel.Parent
 					local offset = parent and parent:IsA("GuiObject") and parent.AbsolutePosition or Vector2.new(0, 0)
@@ -490,11 +533,15 @@ return function(ctx)
 						return
 					end
 
-					if input.UserInputType ~= Enum.UserInputType.MouseMovement then
+					if
+						input.UserInputType ~= Enum.UserInputType.MouseMovement
+						and input.UserInputType ~= Enum.UserInputType.Touch
+					then
 						return
 					end
 
-					local mouse = UserInputService:GetMouseLocation()
+					local mouse = input.UserInputType == Enum.UserInputType.Touch and input.Position
+						or UserInputService:GetMouseLocation()
 
 					local newX = startPos.X.Offset + (mouse.X - dragStartX)
 					local newY = startPos.Y.Offset + (mouse.Y - dragStartY)
@@ -620,11 +667,9 @@ return function(ctx)
 				return
 			end
 
-			local corner = instance:FindFirstChildOfClass("UICorner")
+			local corner = instance:FindFirstChildOfClass("UISquircle") or instance:FindFirstChildOfClass("UICorner")
 
-			if corner then
-				corner.CornerRadius = UDim.new(0, cornerRadius)
-			end
+			UI.setCornerRadius(corner, cornerRadius)
 		end
 
 		local function applyOverrides(props)
@@ -707,7 +752,7 @@ return function(ctx)
 			updateCorner(panel, nextRadius)
 			updateCorner(clip, nextRadius)
 
-			backgroundImageCorner.CornerRadius = UDim.new(0, nextRadius)
+			UI.setCornerRadius(backgroundImageCorner, nextRadius)
 		end
 
 		controls.title = titleLabel
@@ -787,7 +832,7 @@ return function(ctx)
 	function UI.toggleWindow(name)
 		local id = string.lower(name)
 		local window = shared.windows[id] or (id == "output" and shared.windows.console)
-		if window then
+		if window and UI.isAlive(window) then
 			local visible = not window.Visible
 			window.Visible = visible
 			local key = if id == "explorer" then "showExplorer" else if id == "output" or id == "console" then "showOutput" else nil
@@ -798,7 +843,9 @@ return function(ctx)
 	end
 
 	function UI.getWindow(name)
-		return shared.windows[string.lower(name)]
+		local window = shared.windows[string.lower(name)]
+
+		return window and UI.isAlive(window) and window or nil
 	end
 
 	function UI.refreshWindow(name)

@@ -382,7 +382,7 @@ renderRows = function(force)
 		slot.row.BackgroundTransparency = selected and 0 or 0.12
 		slot.record.defaultColor = index % 2 == 0 and colors.rowEven or colors.rowOdd
 		UI.setButtonState(slot.record, selected and "selected" or nil)
-		slot.corner.CornerRadius = UDim.new(0, selected and tokens.radius.sm or 0)
+		UI.setCornerRadius(slot.corner, selected and tokens.radius.sm or 0)
 		slot.icon.Image = item.Main and ICON_MAIN or ICON_SCENE
 		slot.icon.ImageColor3 = item.Active and colors.accent or colors.subtext
 		slot.label.Text = item.Main and "Main" or item.Name

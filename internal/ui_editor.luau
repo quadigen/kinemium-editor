@@ -7,7 +7,7 @@ local StarterGui = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 
-local colors = UI.colors
+local colors = UI.tokens.color
 local tokens = UI.tokens
 
 local HANDLE_SIZE = 7

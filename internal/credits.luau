@@ -5,7 +5,7 @@ local UI = require("@internal/editor_ui")
 
 local Project = game.Project
 
-local colors = UI.colors
+local colors = UI.tokens.color
 local tokens = UI.tokens
 
 return function(page, windowControls, gui)
@@ -104,8 +104,8 @@ return function(page, windowControls, gui)
 
 	creditsScroll.Parent = creditsPage
 
-	local scrollCorner = Instance.new("UICorner")
-	scrollCorner.CornerRadius = UDim.new(0, 15)
+	local scrollCorner = Instance.new("UISquircle")
+	scrollCorner.Radius = UDim.new(0, 15)
 	scrollCorner.Parent = creditsScroll
 
 	local creditsLayout = Instance.new("UIListLayout")

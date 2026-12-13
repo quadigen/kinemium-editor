@@ -63,7 +63,7 @@ return function(ctx)
 		options = options or {}
 
 		local tokens = UI.tokens
-		local palette = UI.colors or {}
+		local palette = UI.tokens.color
 
 		local vertical = options.orientation == "vertical"
 		local mode = options.mode or "momentary"
@@ -623,7 +623,7 @@ return function(ctx)
 					ZIndex = record.button.ZIndex + 5,
 					Active = false,
 				}, record.button)
-				UI.create("UICorner", { CornerRadius = UDim.new(1, 0) }, badge)
+				UI.create("UISquircle", { Radius = UDim.new(1, 0), Exponent = 4 }, badge)
 				local label = UI.label(
 					badge,
 					badgeText,

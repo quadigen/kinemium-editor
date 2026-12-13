@@ -413,7 +413,14 @@ rebuildFlyout = function()
 		return
 	end
 
+	local scrollParent = page:FindFirstChild("FlyoutScroll") or page
+
 	UI.clear(page, pageKeep[page])
+
+	if scrollParent ~= page then
+		UI.clear(scrollParent, pageKeep[scrollParent])
+		page = scrollParent
+	end
 
 	local colors = palette()
 
@@ -677,19 +684,41 @@ _, toolbarTabs = UI.tabs(nil, nil, nil, {
 for _, category in ipairs(toolbarCategories) do
 	local page = toolbarTabs.pages[category.name]
 
+	local scroller = UI.create("ScrollingFrame", {
+		Name = "FlyoutScroll",
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollingEnabled = true,
+		ScrollingDirection = Enum.ScrollingDirection.X,
+		AutomaticCanvasSize = Enum.AutomaticSize.X,
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		ScrollBarThickness = 0,
+		ScrollSpeed = 60,
+		ClipsDescendants = true,
+		Active = true,
+		InputSink = true,
+	}, page)
+
 	local layout = Instance.new("UIListLayout")
+	layout.Name = "FlyoutLayout"
 	layout.FillDirection = Enum.FillDirection.Horizontal
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.VerticalAlignment = Enum.VerticalAlignment.Center
 	layout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	layout.Padding = UDim.new(0, 3)
-	layout.Parent = page
+	layout.Parent = scroller
 
 	local padding = Instance.new("UIPadding")
+	padding.Name = "FlyoutPadding"
 	padding.PaddingLeft = UDim.new(0, 6)
-	padding.Parent = page
+	padding.Parent = scroller
 
 	pageKeep[page] = {
+		[scroller] = true,
+	}
+	pageKeep[scroller] = {
 		[layout] = true,
 		[padding] = true,
 	}

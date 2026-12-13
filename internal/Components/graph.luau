@@ -1,4 +1,3 @@
-local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 return function(ctx)
@@ -128,7 +127,7 @@ return function(ctx)
 
 		local function clearChildren(frame)
 			for _, child in ipairs(frame:GetChildren()) do
-				if not (child:IsA("UICorner") or child:IsA("UIStroke") or child:IsA("UIGradient")) then
+				if not (child:IsA("UICorner") or child:IsA("UISquircle") or child:IsA("UIStroke") or child:IsA("UIGradient")) then
 					child:Destroy()
 				end
 			end
@@ -705,6 +704,14 @@ return function(ctx)
 			return lo, hi
 		end
 
+		local graphTask
+
+		local function wakeGraph()
+			if graphTask then
+				graphTask:Wake()
+			end
+		end
+
 		local function setTarget(partial, clearAfter)
 			if options.smooth == false then
 				for key, value in pairs(partial) do
@@ -718,6 +725,7 @@ return function(ctx)
 				end
 
 				state.dirty = true
+				wakeGraph()
 				return
 			end
 
@@ -728,6 +736,7 @@ return function(ctx)
 			end
 
 			state.clearAfter = clearAfter == true
+			wakeGraph()
 		end
 
 		local function zoomAxis(axis, fraction, factor)
@@ -1031,6 +1040,7 @@ return function(ctx)
 							end
 
 							state.dirty = true
+							wakeGraph()
 						elseif selecting then
 							local loc = UserInputService:GetMouseLocation()
 
@@ -1096,12 +1106,10 @@ return function(ctx)
 			)
 		end
 
-		table.insert(
-			connections,
-			RunService.Heartbeat:Connect(function(dt)
-				if state.destroyed then
-					return
-				end
+		graphTask = ctx.animations.newTask(function(dt)
+			if state.destroyed then
+				return false
+			end
 
 				local target = state.target
 
@@ -1142,16 +1150,19 @@ return function(ctx)
 					state.dirty = true
 				end
 
-				if state.dirty then
-					state.dirty = false
-					redraw()
-				end
-			end)
-		)
+			if state.dirty then
+				state.dirty = false
+				redraw()
+			end
+
+			return state.target ~= nil
+		end)
+		graphTask:Wake()
 
 		pcall(function()
 			plot:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 				state.dirty = true
+				wakeGraph()
 			end)
 		end)
 
@@ -1246,6 +1257,7 @@ return function(ctx)
 
 			invalidate()
 			state.dirty = true
+			wakeGraph()
 
 			return true
 		end
@@ -1338,6 +1350,10 @@ return function(ctx)
 			end
 
 			state.destroyed = true
+
+			if graphTask then
+				graphTask:Destroy()
+			end
 
 			for _, connection in ipairs(connections) do
 				connection:Disconnect()

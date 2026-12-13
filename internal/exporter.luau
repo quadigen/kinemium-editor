@@ -9,8 +9,6 @@ local NativeExtensionDependencies = require("@internal/native_extension_dependen
 
 local tokens = UI.tokens
 
-local gui = UI.widgetOverlay()
-
 local HEADER_H = 30
 local ROW_H = 24
 local ROW_GAP = 4
@@ -104,7 +102,7 @@ local panel, content, _, windowControls =
 	UI.window("Export Game", UDim2.new(0.5, 0, 0.5, 0), UDim2.new(0.4, 0, 0.6, 0), "Export Game", { closable = true })
 panel.AnchorPoint = Vector2.new(0.5, 0.5)
 panel.Visible = false
-panel.Parent = gui
+panel.Parent = UI.widgetOverlay()
 UI.keepBelowRibbon(panel)
 
 local scroll = Instance.new("ScrollingFrame")
@@ -1392,25 +1390,45 @@ updateStatus()
 
 return {
 	Enable = function()
+		if not UI.isAlive(panel) then
+			return
+		end
+
 		syncGameSettings()
 		panel.Visible = true
 	end,
 
 	OpenFromHome = function(homeGui)
-		panel.Parent = homeGui
+		if not UI.isAlive(panel) then
+			return
+		end
+
+		panel.Parent = UI.isAlive(homeGui) and homeGui or UI.widgetOverlay()
 		syncGameSettings()
 		panel.Visible = true
 	end,
 
 	UseEditorOverlay = function()
-		panel.Parent = gui
+		if not UI.isAlive(panel) then
+			return
+		end
+
+		panel.Parent = UI.widgetOverlay()
 	end,
 
 	Disable = function()
+		if not UI.isAlive(panel) then
+			return
+		end
+
 		panel.Visible = false
 	end,
 
 	Toggle = function()
+		if not UI.isAlive(panel) then
+			return
+		end
+
 		panel.Visible = not panel.Visible
 		if panel.Visible then
 			syncGameSettings()
@@ -1418,11 +1436,15 @@ return {
 	end,
 
 	Refresh = function()
+		if not UI.isAlive(panel) then
+			return
+		end
+
 		syncGameSettings()
 		UI.refreshWindow("Export Game")
 	end,
 
 	IsVisible = function()
-		return panel.Visible
+		return UI.isAlive(panel) and panel.Visible
 	end,
 }

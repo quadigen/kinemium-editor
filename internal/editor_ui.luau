@@ -116,6 +116,55 @@ local DEFAULT_BACKDROP = {
 	parallaxY = 0,
 }
 
+local function colorLuminance(color)
+	local function channel(value)
+		return value <= 0.04045 and value / 12.92 or ((value + 0.055) / 1.055) ^ 2.4
+	end
+
+	return 0.2126 * channel(color.R) + 0.7152 * channel(color.G) + 0.0722 * channel(color.B)
+end
+
+local function colorContrast(a, b)
+	local la, lb = colorLuminance(a), colorLuminance(b)
+
+	return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05)
+end
+
+local function ensureContrast(color, background, target)
+	if colorContrast(color, background) >= target then
+		return color
+	end
+
+	local goal = colorLuminance(background) > 0.35 and Color3.new(0, 0, 0) or Color3.new(1, 1, 1)
+	local low, high = 0, 1
+	for _ = 1, 14 do
+		local middle = (low + high) * 0.5
+		if colorContrast(color:Lerp(goal, middle), background) >= target then
+			high = middle
+		else
+			low = middle
+		end
+	end
+
+	return color:Lerp(goal, high)
+end
+
+local function clampColorContrast(colors)
+	if not colors.panel then
+		return
+	end
+
+	for _, key in ipairs({ "text", "subtext", "muted", "warning", "error", "success" }) do
+		if colors[key] then
+			colors[key] = ensureContrast(colors[key], colors.panel, 4.5)
+		end
+	end
+
+	if colors.text and colors.selection then
+		colors.text = ensureContrast(colors.text, colors.selection, 4.5)
+	end
+end
+
 UI.tokens = {
 	color = {
 		canvas = Color3.new(
@@ -250,6 +299,10 @@ UI.tokens = {
 		chart6 = Color3.fromRGB(44, 125, 135),
 		chart7 = Color3.fromRGB(155, 114, 0),
 		chart8 = Color3.fromRGB(174, 76, 131),
+		syntaxPlain = Color3.fromRGB(204, 204, 204),
+		syntaxLocal = Color3.fromRGB(117, 190, 255),
+		syntaxType = Color3.fromRGB(238, 157, 40),
+		syntaxFunction = Color3.fromRGB(177, 128, 215),
 	},
 
 	space = { xs = 3, sm = 5, md = 8, lg = 12 },
@@ -268,6 +321,8 @@ UI.tokens = {
 	},
 	backdrop = copyTable(DEFAULT_BACKDROP),
 }
+
+clampColorContrast(UI.tokens.color)
 
 local function themedFont(font)
 	if not font or not font.family then
@@ -563,6 +618,7 @@ function UI.track(object)
 			object:IsA("GuiObject")
 			or object:IsA("UIBase")
 			or object:IsA("UICorner")
+			or object:IsA("UISquircle")
 			or object:IsA("UIStroke")
 			or object:IsA("UIGradient")
 			or object:IsA("UIShadow")
@@ -683,6 +739,10 @@ do
 				chart6 = Color3.fromRGB(44, 125, 135),
 				chart7 = Color3.fromRGB(155, 114, 0),
 				chart8 = Color3.fromRGB(174, 76, 131),
+				syntaxPlain = Color3.fromRGB(204, 204, 204),
+				syntaxLocal = Color3.fromRGB(117, 190, 255),
+				syntaxType = Color3.fromRGB(238, 157, 40),
+				syntaxFunction = Color3.fromRGB(177, 128, 215),
 			},
 			space = { xs = 3, sm = 5, md = 8, lg = 12 },
 			radius = {
@@ -832,8 +892,6 @@ do
 
 		shared.themes[name] = theme
 
-		shared.themes[name] = theme
-
 		if UI.setTheme and shared.themeOverride == name then
 			UI.setTheme(name, true)
 		end
@@ -870,7 +928,10 @@ do
 			base = resolveTheme(theme.basedOn) or base
 		end
 
-		return mergeSpec(base, theme)
+		local resolved = mergeSpec(base, theme)
+		clampColorContrast(resolved.color)
+
+		return resolved
 	end
 
 	shared.themeOrder = {}
@@ -897,7 +958,7 @@ do
 
 			text = Color3.fromRGB(235, 235, 235),
 			subtext = Color3.fromRGB(185, 185, 185),
-			muted = Color3.fromRGB(125, 125, 125),
+			muted = Color3.fromRGB(134, 134, 134),
 
 			accent = Color3.fromRGB(220, 50, 50),
 			accentSoft = Color3.fromRGB(55, 30, 30),
@@ -926,11 +987,11 @@ do
 
 			-- No visible outlines
 			border = Color3.fromRGB(9, 9, 13),
-			borderStrong = Color3.fromRGB(9, 9, 13),
+			borderStrong = Color3.fromRGB(110, 95, 160),
 
 			text = Color3.fromRGB(235, 235, 245),
 			subtext = Color3.fromRGB(165, 165, 185),
-			muted = Color3.fromRGB(100, 100, 120),
+			muted = Color3.fromRGB(120, 120, 144),
 
 			accent = Color3.fromRGB(155, 110, 255),
 			accentSoft = Color3.fromRGB(30, 22, 46),
@@ -960,7 +1021,7 @@ do
 			borderStrong = Color3.fromRGB(203, 166, 247), -- Mauve
 			text = Color3.fromRGB(205, 214, 244), -- Text
 			subtext = Color3.fromRGB(186, 194, 222), -- Subtext 1
-			muted = Color3.fromRGB(127, 132, 156), -- Overlay 0
+			muted = Color3.fromRGB(133, 139, 164), -- Overlay 0
 			accent = Color3.fromRGB(203, 166, 247), -- Mauve
 			accentSoft = Color3.fromRGB(69, 61, 91),
 			selection = Color3.fromRGB(88, 91, 112), -- Surface 2
@@ -988,7 +1049,7 @@ do
 			borderStrong = Color3.fromRGB(124, 108, 255),
 			text = Color3.fromRGB(240, 240, 250),
 			subtext = Color3.fromRGB(180, 180, 200),
-			muted = Color3.fromRGB(115, 115, 140),
+			muted = Color3.fromRGB(127, 127, 154),
 			accent = Color3.fromRGB(124, 108, 255),
 			accentSoft = Color3.fromRGB(39, 35, 65),
 			selection = Color3.fromRGB(75, 65, 150),
@@ -1016,14 +1077,14 @@ do
 			borderStrong = Color3.fromRGB(0, 122, 204),
 			text = Color3.fromRGB(255, 255, 255),
 			subtext = Color3.fromRGB(204, 204, 204),
-			muted = Color3.fromRGB(128, 128, 128),
+			muted = Color3.fromRGB(146, 146, 146),
 			accent = Color3.fromRGB(0, 122, 204),
 			accentSoft = Color3.fromRGB(45, 45, 48),
 			selection = Color3.fromRGB(0, 122, 204),
 			selectionHover = Color3.fromRGB(0, 122, 204),
 			focus = Color3.fromRGB(0, 122, 204),
 			warning = Color3.fromRGB(224, 168, 74),
-			error = Color3.fromRGB(231, 91, 91),
+			error = Color3.fromRGB(245, 96, 96),
 			success = Color3.fromRGB(81, 184, 122),
 		},
 	})
@@ -1044,15 +1105,19 @@ do
 			borderStrong = Color3.fromRGB(0, 120, 212),
 			text = Color3.fromRGB(31, 31, 31),
 			subtext = Color3.fromRGB(97, 97, 97),
-			muted = Color3.fromRGB(138, 138, 138),
+			muted = Color3.fromRGB(110, 110, 110),
 			accent = Color3.fromRGB(0, 120, 212),
 			accentSoft = Color3.fromRGB(236, 236, 236),
 			selection = Color3.fromRGB(204, 228, 247),
 			selectionHover = Color3.fromRGB(187, 222, 251),
 			focus = Color3.fromRGB(0, 120, 212),
-			warning = Color3.fromRGB(183, 121, 31),
+			warning = Color3.fromRGB(152, 100, 26),
 			error = Color3.fromRGB(209, 52, 56),
 			success = Color3.fromRGB(16, 124, 16),
+			syntaxPlain = Color3.fromRGB(110, 110, 110),
+			syntaxLocal = Color3.fromRGB(70, 114, 153),
+			syntaxType = Color3.fromRGB(152, 100, 26),
+			syntaxFunction = Color3.fromRGB(133, 96, 161),
 		},
 	})
 
@@ -1360,17 +1425,32 @@ do
 			applyColorProperty(instance, "ScrollBarImageColor3", maps.stroke)
 		end
 
-		if className == "UICorner" then
+		if className == "UICorner" or className == "UISquircle" then
+			local property = className == "UISquircle" and "Radius" or "CornerRadius"
 			local ok, corner = pcall(function()
-				return instance.CornerRadius
+				return instance[property]
 			end)
 
 			if ok and typeof(corner) == "UDim" and corner.Scale == 0 then
 				local role = shared.themeCornerRoles[instance]
-				local mapped = role and UI.tokens.radius[role] or radiusMap[corner.Offset]
+				local mapped = nil
+				if className == "UISquircle" and UI.squircleRadius then
+					if role and UI.tokens.radius[role] then
+						mapped = UI.squircleRadius(UI.tokens.radius[role])
+					else
+						for oldValue, newValue in pairs(radiusMap) do
+							if UI.squircleRadius(oldValue) == corner.Offset then
+								mapped = UI.squircleRadius(newValue)
+								break
+							end
+						end
+					end
+				else
+					mapped = role and UI.tokens.radius[role] or radiusMap[corner.Offset]
+				end
 				if mapped ~= nil then
 					pcall(function()
-						instance.CornerRadius = UDim.new(0, mapped)
+						instance[property] = UDim.new(0, mapped)
 					end)
 				end
 			end
@@ -1526,6 +1606,12 @@ do
 		for key, value in pairs(spec.type) do
 			UI.tokens.type[key] = value
 		end
+
+		local titleSize = UI.tokens.type.title or 14
+		UI.metrics.treeRow = math.clamp(titleSize + 6, 20, 30)
+		UI.metrics.propertyRow = math.clamp(titleSize + 8, 22, 32)
+		UI.metrics.buttonHeight = math.clamp(titleSize + 10, 24, 34)
+		UI.metrics.inputHeight = UI.metrics.buttonHeight
 
 		for key, value in pairs(spec.font) do
 			UI.tokens.font[key] = value
@@ -1914,6 +2000,7 @@ function UI.clear(parent, keep)
 
 	for _, child in ipairs(parent:GetChildren()) do
 		local decoration = child:IsA("UICorner")
+			or child:IsA("UISquircle")
 			or child:IsA("UIStroke")
 			or child:IsA("UIShadow")
 			or child:IsA("UIBackdrop")

@@ -1,4 +1,3 @@
-local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
 
@@ -29,7 +28,6 @@ return function(ctx)
 		local animationSpeed = options.animationSpeed or 18
 
 		local displayLow, displayHigh = low, high
-		local heartbeat = nil
 
 		local container = UI.create("TextButton", {
 			Text = "",
@@ -111,11 +109,23 @@ return function(ctx)
 			highKnob.Position = UDim2.new(highAlpha, -math.floor(knobSize / 2), 0.5, -math.floor(knobSize / 2))
 		end
 
-		local function stopAnimation()
-			if heartbeat then
-				heartbeat:Disconnect()
-				heartbeat = nil
+		local animTask = ctx.animations.newTask(function(dt)
+			displayLow = tooltipSmoothTowards(displayLow, low, animationSpeed, dt)
+			displayHigh = tooltipSmoothTowards(displayHigh, high, animationSpeed, dt)
+
+			local finished = math.abs(displayLow - low) < 0.0005 and math.abs(displayHigh - high) < 0.0005
+
+			if finished then
+				displayLow, displayHigh = low, high
 			end
+
+			redraw()
+
+			return not finished
+		end)
+
+		local function stopAnimation()
+			animTask:Stop()
 		end
 
 		local function snapVisual()
@@ -133,26 +143,7 @@ return function(ctx)
 				return
 			end
 
-			if heartbeat then
-				return
-			end
-
-			heartbeat = RunService.Heartbeat:Connect(function(dt)
-				displayLow = tooltipSmoothTowards(displayLow, low, animationSpeed, dt)
-				displayHigh = tooltipSmoothTowards(displayHigh, high, animationSpeed, dt)
-
-				local finished = math.abs(displayLow - low) < 0.0005 and math.abs(displayHigh - high) < 0.0005
-
-				if finished then
-					displayLow, displayHigh = low, high
-				end
-
-				redraw()
-
-				if finished then
-					stopAnimation()
-				end
-			end)
+			animTask:Wake()
 		end
 
 		container.Destroying:Connect(stopAnimation)
@@ -241,6 +232,56 @@ return function(ctx)
 			if options.onEnd then
 				options.onEnd()
 			end
+		end)
+
+		local touchBeganConnection = UserInputService.InputBegan:Connect(function(input)
+			if input.UserInputType ~= Enum.UserInputType.Touch then
+				return
+			end
+
+			if not UI.pointInside(container, input.Position) then
+				return
+			end
+
+			stopAnimation()
+
+			chooseKnob(input.Position.X)
+
+			if options.onBegin then
+				options.onBegin()
+			end
+
+			updateFromPoint(input.Position.X)
+		end)
+
+		local touchChangedConnection = UserInputService.InputChanged:Connect(function(input)
+			if not dragging or input.UserInputType ~= Enum.UserInputType.Touch then
+				return
+			end
+
+			updateFromPoint(input.Position.X)
+		end)
+
+		local touchEndedConnection = UserInputService.InputEnded:Connect(function(input)
+			if input.UserInputType ~= Enum.UserInputType.Touch then
+				return
+			end
+
+			if dragging then
+				updateFromPoint(input.Position.X)
+			end
+
+			dragging = nil
+
+			if options.onEnd then
+				options.onEnd()
+			end
+		end)
+
+		container.Destroying:Connect(function()
+			touchBeganConnection:Disconnect()
+			touchChangedConnection:Disconnect()
+			touchEndedConnection:Disconnect()
 		end)
 
 		local function adjustFromKeyboard(endpoint, direction)

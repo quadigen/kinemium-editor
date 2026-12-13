@@ -3,7 +3,6 @@ if IsServer or IsClient or IsPlaytest then
 end
 
 local UserInputService = game:GetService("UserInputService")
-local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Selection = game:GetService("Selection")
 local DialogService = game:GetService("DialogService")
@@ -95,27 +94,30 @@ boundsFrame.InputSink = false
 boundsFrame.Size = UDim2.fromScale(1, 1)
 boundsFrame.Parent = overlay
 
-local function topInset(bounds)
+local function viewportArea(bounds)
 	local coordinates = UI.paneCoordinates("ViewportCoordinates")
 	if coordinates == nil then
-		return 0
+		return 0, bounds.Y
 	end
 	local top = coordinates.Position.Y.Scale * bounds.Y + coordinates.Position.Y.Offset
-	return math.clamp(top, 0, math.max(0, bounds.Y - 64))
+	local bottom = top + coordinates.Size.Y.Scale * bounds.Y + coordinates.Size.Y.Offset
+	top = math.clamp(top, 0, math.max(0, bounds.Y - 64))
+	bottom = math.clamp(bottom, top + 64, bounds.Y)
+	return top, bottom
 end
 
 local function fitWindow()
 	local bounds = boundsFrame.AbsoluteSize
 	if bounds.X <= 0 or bounds.Y <= 0 then return end
-	local top = topInset(bounds)
+	local top, bottom = viewportArea(bounds)
 	local size = panel.Size
 	local width = math.min(size.X.Scale * bounds.X + size.X.Offset, math.max(1, bounds.X - 16))
-	local height = math.min(size.Y.Scale * bounds.Y + size.Y.Offset, math.max(1, bounds.Y - top - 8))
+	local height = math.min(size.Y.Scale * bounds.Y + size.Y.Offset, math.max(64, bottom - top - 8))
 	local position = panel.Position
 	local nextSize = UDim2.fromOffset(width, height)
 	local nextPosition = UDim2.fromOffset(
-		math.clamp(position.X.Offset, 0, math.max(0, bounds.X - width)),
-		math.clamp(position.Y.Offset, top, math.max(top, bounds.Y - height))
+		math.clamp(position.X.Offset, 8, math.max(8, bounds.X - width - 8)),
+		math.clamp(position.Y.Offset, top, math.max(top, bottom - height - 8))
 	)
 	if panel.Size ~= nextSize then
 		panel.Size = nextSize
@@ -127,13 +129,15 @@ end
 boundsFrame:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitWindow)
 fitWindow()
 local lastInset = UI.upperPaneInset
-RunService.Heartbeat:Connect(function()
+local insetTask = UI.animations.newTask(function()
 	if UI.upperPaneInset ~= lastInset then
 		lastInset = UI.upperPaneInset
 		if panel.Visible then
 			fitWindow()
 		end
 	end
+
+	return panel.Visible
 end)
 
 local function makeScroller(parent, position, size)
@@ -647,32 +651,32 @@ local dragging = false
 local dragYaw, dragPitch = 0, 0
 
 viewport.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 		dragging = true
 	end
 end)
 
 UserInputService.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 		dragging = false
 	end
 end)
 
 UserInputService.InputChanged:Connect(function(input)
-	if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 		dragYaw += input.Delta.X * 0.5
 		dragPitch = math.clamp(dragPitch + input.Delta.Y * 0.5, -80, 80)
 	end
 end)
 
-RunService.RenderStepped:Connect(function(dt)
+local spinTask = UI.animations.newTask(function(dt)
 	if not panel.Visible then
 		if previewVariant then
 			destroyPreviewVariant()
 		end
 		dirty = true
 		dragging = false
-		return
+		return false
 	end
 
 	if dirty then
@@ -686,35 +690,66 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 
 	ball.CFrame = CFrame.Angles(math.rad(dragPitch), math.rad(spinAngle + dragYaw), 0)
+
+	return true
+end)
+
+pcall(function()
+	panel:GetPropertyChangedSignal("Visible"):Connect(function()
+		if panel.Visible then
+			insetTask:Wake()
+			spinTask:Wake()
+		end
+	end)
 end)
 
 return {
 	Enable = function()
+		if not UI.isAlive(panel) then
+			return
+		end
+
 		panel.Visible = true
+		insetTask:Wake()
+		spinTask:Wake()
 		fitWindow()
 		applyPreview()
 	end,
 
 	Disable = function()
+		if not UI.isAlive(panel) then
+			return
+		end
+
 		panel.Visible = false
 		destroyPreviewVariant()
 	end,
 
 	Toggle = function()
+		if not UI.isAlive(panel) then
+			return
+		end
+
 		panel.Visible = not panel.Visible
 		if not panel.Visible then
 			destroyPreviewVariant()
 		else
+			insetTask:Wake()
+			spinTask:Wake()
 			applyPreview()
 		end
 	end,
 
 	Refresh = function()
+		if not UI.isAlive(panel) then
+			return
+		end
+
 		UI.refreshWindow("MaterialMaker")
 		dirty = true
 	end,
 
 	IsVisible = function()
-		return panel.Visible
+		return UI.isAlive(panel) and panel.Visible
 	end,
 }

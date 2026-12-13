@@ -423,6 +423,27 @@ local function renderGeneral(parent, project)
 		MaxFPS = tonumber(settings.MaxFPS) or 0,
 		Backend = tostring(settings.Backend or "Vulkan"),
 		Potato = settings.Potato == true,
+		PresentMode = tostring(settings.PresentMode or "Default"),
+		SwapchainImages = tonumber(settings.SwapchainImages) or 0,
+		QualityPreset = tostring(settings.QualityPreset or "Default"),
+		RenderScale = tonumber(settings.RenderScale) or 0,
+		DynamicResolution = tostring(settings.DynamicResolution or "Default"),
+		AAMode = tostring(settings.AAMode or "Default"),
+		ShadowQuality = tostring(settings.ShadowQuality or "Default"),
+		Bloom = tostring(settings.Bloom or "Default"),
+		AmbientOcclusion = tostring(settings.AmbientOcclusion or "Default"),
+		ScreenReflections = tostring(settings.ScreenReflections or "Default"),
+		Fullscreen = settings.Fullscreen == true,
+		Borderless = settings.Borderless == true,
+		LockWindowSize = settings.LockWindowSize == true,
+		WindowWidth = tonumber(settings.WindowWidth) or 0,
+		WindowHeight = tonumber(settings.WindowHeight) or 0,
+		UIScale = tonumber(settings.UIScale) or 0,
+		CrashReporting = settings.CrashReporting ~= false,
+		AudioVolume = tonumber(settings.AudioVolume) or 100,
+		AudioMuted = settings.AudioMuted == true,
+		PhysicsSubsteps = tonumber(settings.PhysicsSubsteps) or 0,
+		PhysicsMaxDt = tonumber(settings.PhysicsMaxDt) or 0,
 		StartScene = "main",
 	}
 	local function maxFPSLabel(value)
@@ -434,6 +455,13 @@ local function renderGeneral(parent, project)
 	draft.VSyncLabel = draft.VSync and "On" or "Off"
 	draft.PotatoLabel = draft.Potato and "On" or "Off"
 	draft.MaxFPSLabel = maxFPSLabel(draft.MaxFPS)
+	local function swapchainImagesLabel(value)
+		if value == 0 then
+			return "Auto"
+		end
+		return tostring(value) .. " Images"
+	end
+	draft.SwapchainImagesLabel = swapchainImagesLabel(draft.SwapchainImages)
 	local appliedStartScene = "main"
 	local sceneItems = { { value = "main", label = "Main" } }
 	local scenesOk, sceneService = pcall(function()
@@ -462,7 +490,7 @@ local function renderGeneral(parent, project)
 
 	UI.collapsible(parent, "Game Identity", UDim2.fromOffset(8, 94), UDim2.new(1, -16, 0, 34), {
 		headerHeight = 34,
-		bodyHeight = 424,
+		bodyHeight = 1244,
 		expanded = true,
 		color = colors.surface,
 		headerColor = colors.surface,
@@ -473,7 +501,7 @@ local function renderGeneral(parent, project)
 			parent.CanvasSize = UDim2.fromOffset(0, 94 + height + 16)
 		end,
 		build = function(body)
-			identityCard = UI.card(body, UDim2.fromOffset(8, 8), UDim2.new(1, -16, 0, 408), {
+			identityCard = UI.card(body, UDim2.fromOffset(8, 8), UDim2.new(1, -16, 0, 1228), {
 				color = colors.panel,
 				radius = tokens.radius.md,
 				border = false,
@@ -620,6 +648,253 @@ local function renderGeneral(parent, project)
 				{ value = "On", label = "On" },
 			}, draft.PotatoLabel, function(value)
 				draft.PotatoLabel = value
+			end)
+			y += 38
+
+			local _, presentModeInput = dropdownRow("Present Mode", {
+				{ value = "Default", label = "Default (follow VSync)" },
+				{ value = "Mailbox", label = "Mailbox (vsync, no stall)" },
+				{ value = "FIFO", label = "FIFO (classic vsync)" },
+				{ value = "Relaxed", label = "FIFO Relaxed" },
+				{ value = "Immediate", label = "Immediate (no vsync)" },
+				{ value = "Fast", label = "Fast (low latency)" },
+			}, draft.PresentMode, function(value)
+				draft.PresentMode = value
+			end)
+			pcall(
+				UI.tooltip,
+				presentModeInput.label,
+				"How frames are presented to the display in exported games. Mailbox avoids the acquire stall FIFO can cause on the main thread; Default follows the VSync setting above.",
+				{ placement = "above" }
+			)
+			y += 38
+
+			local swapchainImageItems = {
+				{ value = "0", label = "Auto" },
+				{ value = "2", label = "2 Images" },
+				{ value = "3", label = "3 Images" },
+				{ value = "4", label = "4 Images" },
+				{ value = "6", label = "6 Images" },
+				{ value = "8", label = "8 Images" },
+			}
+			local _, swapchainImagesInput = dropdownRow(
+				"Swapchain Images",
+				swapchainImageItems,
+				tostring(draft.SwapchainImages),
+				function(value)
+					draft.SwapchainImagesLabel = swapchainImagesLabel(tonumber(value) or 0)
+				end
+			)
+			pcall(
+				UI.tooltip,
+				swapchainImagesInput.label,
+				"Requested minimum number of swapchain images (Vulkan). More images can smooth FIFO pacing but cost memory and latency; Auto uses the surface default.",
+				{ placement = "above" }
+			)
+			y += 38
+
+			text(identityCard, "Rendering", UDim2.fromOffset(8, y), UDim2.new(1, -16, 0, 22), tokens.type.title, colors.text)
+			y += 30
+
+			local _, qualityInput = dropdownRow("Quality Preset", {
+				{ value = "Default", label = "Default" },
+				{ value = "Low", label = "Low" },
+				{ value = "Medium", label = "Medium" },
+				{ value = "High", label = "High" },
+				{ value = "Ultra", label = "Ultra" },
+			}, draft.QualityPreset, function(value)
+				draft.QualityPreset = value
+			end)
+			y += 38
+
+			local _, renderScaleInput = dropdownRow("Render Scale", {
+				{ value = "0", label = "Auto (100%)" },
+				{ value = "0.5", label = "50%" },
+				{ value = "0.75", label = "75%" },
+				{ value = "1", label = "100%" },
+				{ value = "1.25", label = "125%" },
+				{ value = "1.5", label = "150%" },
+				{ value = "2", label = "200%" },
+			}, tostring(draft.RenderScale), function(value)
+				draft.RenderScale = tonumber(value) or 0
+			end)
+			pcall(
+				UI.tooltip,
+				renderScaleInput.label,
+				"Resolution the 3D view renders at, relative to the window. Lower values are faster but softer; with Dynamic Resolution on this becomes the minimum scale.",
+				{ placement = "above" }
+			)
+			y += 38
+
+			local _, dynamicResInput = dropdownRow("Dynamic Resolution", {
+				{ value = "Default", label = "Default" },
+				{ value = "On", label = "On" },
+				{ value = "Off", label = "Off" },
+			}, draft.DynamicResolution, function(value)
+				draft.DynamicResolution = value
+			end)
+			y += 38
+
+			local _, aaInput = dropdownRow("Anti-Aliasing", {
+				{ value = "Default", label = "Default" },
+				{ value = "Off", label = "Off" },
+				{ value = "FXAA", label = "FXAA" },
+				{ value = "TAA", label = "TAA" },
+				{ value = "MSAA2", label = "MSAA 2x" },
+				{ value = "MSAA4", label = "MSAA 4x" },
+				{ value = "MSAA8", label = "MSAA 8x" },
+			}, draft.AAMode, function(value)
+				draft.AAMode = value
+			end)
+			y += 38
+
+			local _, shadowInput = dropdownRow("Shadow Quality", {
+				{ value = "Default", label = "Default" },
+				{ value = "Off", label = "Off" },
+				{ value = "Low", label = "Low" },
+				{ value = "Medium", label = "Medium" },
+				{ value = "High", label = "High" },
+			}, draft.ShadowQuality, function(value)
+				draft.ShadowQuality = value
+			end)
+			y += 38
+
+			local _, bloomInput = dropdownRow("Bloom", {
+				{ value = "Default", label = "Default" },
+				{ value = "On", label = "On" },
+				{ value = "Off", label = "Off" },
+			}, draft.Bloom, function(value)
+				draft.Bloom = value
+			end)
+			y += 38
+
+			local _, aoInput = dropdownRow("Ambient Occlusion", {
+				{ value = "Default", label = "Default" },
+				{ value = "On", label = "On" },
+				{ value = "Off", label = "Off" },
+			}, draft.AmbientOcclusion, function(value)
+				draft.AmbientOcclusion = value
+			end)
+			y += 38
+
+			local _, ssrInput = dropdownRow("Screen Reflections", {
+				{ value = "Default", label = "Default" },
+				{ value = "On", label = "On" },
+				{ value = "Off", label = "Off" },
+			}, draft.ScreenReflections, function(value)
+				draft.ScreenReflections = value
+			end)
+			y += 38
+
+			text(identityCard, "Window & Engine", UDim2.fromOffset(8, y), UDim2.new(1, -16, 0, 22), tokens.type.title, colors.text)
+			y += 30
+
+			local _, fullscreenInput = dropdownRow("Fullscreen", {
+				{ value = "Off", label = "Off" },
+				{ value = "On", label = "On" },
+			}, draft.Fullscreen and "On" or "Off", function(value)
+				draft.Fullscreen = value == "On"
+			end)
+			y += 38
+
+			local _, borderlessInput = dropdownRow("Borderless", {
+				{ value = "Off", label = "Off" },
+				{ value = "On", label = "On" },
+			}, draft.Borderless and "On" or "Off", function(value)
+				draft.Borderless = value == "On"
+			end)
+			y += 38
+
+			local _, lockSizeInput = dropdownRow("Lock Window Size", {
+				{ value = "Off", label = "Off" },
+				{ value = "On", label = "On" },
+			}, draft.LockWindowSize and "On" or "Off", function(value)
+				draft.LockWindowSize = value == "On"
+			end)
+			y += 38
+
+			local windowSizeValue = "0x0"
+			if draft.WindowWidth > 0 and draft.WindowHeight > 0 then
+				windowSizeValue = tostring(draft.WindowWidth) .. "x" .. tostring(draft.WindowHeight)
+			end
+			local _, windowSizeInput = dropdownRow("Window Size", {
+				{ value = "0x0", label = "Auto (800 x 600)" },
+				{ value = "800x600", label = "800 x 600" },
+				{ value = "1280x720", label = "1280 x 720" },
+				{ value = "1600x900", label = "1600 x 900" },
+				{ value = "1920x1080", label = "1920 x 1080" },
+				{ value = "2560x1440", label = "2560 x 1440" },
+			}, windowSizeValue, function(value)
+				local widthText, heightText = string.match(tostring(value), "^(%d+)x(%d+)$")
+				draft.WindowWidth = tonumber(widthText) or 0
+				draft.WindowHeight = tonumber(heightText) or 0
+			end)
+			y += 38
+
+			local _, uiScaleInput = dropdownRow("UI Scale", {
+				{ value = "0", label = "Auto" },
+				{ value = "0.75", label = "75%" },
+				{ value = "1", label = "100%" },
+				{ value = "1.25", label = "125%" },
+				{ value = "1.5", label = "150%" },
+				{ value = "2", label = "200%" },
+			}, tostring(draft.UIScale), function(value)
+				draft.UIScale = tonumber(value) or 0
+			end)
+			y += 38
+
+			local _, crashInput = dropdownRow("Crash Reporting", {
+				{ value = "On", label = "On" },
+				{ value = "Off", label = "Off" },
+			}, draft.CrashReporting and "On" or "Off", function(value)
+				draft.CrashReporting = value == "On"
+			end)
+			pcall(
+				UI.tooltip,
+				crashInput.label,
+				"Sends crash minidumps to the developer's Sentry project. Turn off for shipped games that must not phone home.",
+				{ placement = "above" }
+			)
+			y += 38
+
+			local _, volumeInput = dropdownRow("Audio Volume", {
+				{ value = "0", label = "0%" },
+				{ value = "25", label = "25%" },
+				{ value = "50", label = "50%" },
+				{ value = "75", label = "75%" },
+				{ value = "100", label = "100%" },
+			}, tostring(draft.AudioVolume), function(value)
+				draft.AudioVolume = tonumber(value) or 100
+			end)
+			y += 38
+
+			local _, mutedInput = dropdownRow("Start Muted", {
+				{ value = "Off", label = "Off" },
+				{ value = "On", label = "On" },
+			}, draft.AudioMuted and "On" or "Off", function(value)
+				draft.AudioMuted = value == "On"
+			end)
+			y += 38
+
+			local _, substepsInput = dropdownRow("Physics Substeps", {
+				{ value = "0", label = "Auto" },
+				{ value = "1", label = "1" },
+				{ value = "2", label = "2" },
+				{ value = "4", label = "4" },
+				{ value = "8", label = "8 (max)" },
+			}, tostring(draft.PhysicsSubsteps), function(value)
+				draft.PhysicsSubsteps = tonumber(value) or 0
+			end)
+			y += 38
+
+			local _, maxDtInput = dropdownRow("Physics Max Step", {
+				{ value = "0", label = "Auto (100ms)" },
+				{ value = "0.016", label = "16ms" },
+				{ value = "0.033", label = "33ms" },
+				{ value = "0.05", label = "50ms" },
+				{ value = "0.1", label = "100ms" },
+			}, tostring(draft.PhysicsMaxDt), function(value)
+				draft.PhysicsMaxDt = tonumber(value) or 0
 			end)
 			y += 38
 
@@ -816,6 +1091,27 @@ local function renderGeneral(parent, project)
 				local backend = tostring(backendInput:GetValue() or draft.Backend)
 				local potatoLabel = tostring(potatoInput:GetValue() or draft.PotatoLabel)
 				local potato = potatoLabel ~= "Off"
+				local presentMode = tostring(presentModeInput:GetValue() or draft.PresentMode)
+				local swapchainImages = tonumber(swapchainImagesInput:GetValue()) or draft.SwapchainImages or 0
+				local qualityPreset = tostring(qualityInput:GetValue() or draft.QualityPreset)
+				local renderScale = tonumber(renderScaleInput:GetValue()) or draft.RenderScale or 0
+				local dynamicResolution = tostring(dynamicResInput:GetValue() or draft.DynamicResolution)
+				local aaMode = tostring(aaInput:GetValue() or draft.AAMode)
+				local shadowQuality = tostring(shadowInput:GetValue() or draft.ShadowQuality)
+				local bloom = tostring(bloomInput:GetValue() or draft.Bloom)
+				local ambientOcclusion = tostring(aoInput:GetValue() or draft.AmbientOcclusion)
+				local screenReflections = tostring(ssrInput:GetValue() or draft.ScreenReflections)
+				local fullscreen = tostring(fullscreenInput:GetValue() or "") == "On"
+				local borderless = tostring(borderlessInput:GetValue() or "") == "On"
+				local lockWindowSize = tostring(lockSizeInput:GetValue() or "") == "On"
+				local windowWidth = draft.WindowWidth or 0
+				local windowHeight = draft.WindowHeight or 0
+				local uiScale = tonumber(uiScaleInput:GetValue()) or draft.UIScale or 0
+				local crashReporting = tostring(crashInput:GetValue() or "") == "On"
+				local audioVolume = tonumber(volumeInput:GetValue()) or draft.AudioVolume or 100
+				local audioMuted = tostring(mutedInput:GetValue() or "") == "On"
+				local physicsSubsteps = tonumber(substepsInput:GetValue()) or draft.PhysicsSubsteps or 0
+				local physicsMaxDt = tonumber(maxDtInput:GetValue()) or draft.PhysicsMaxDt or 0
 				local saved, result = pcall(function()
 					return Project:SetGameSettings(
 						name,
@@ -824,7 +1120,28 @@ local function renderGeneral(parent, project)
 						vsync,
 						maxFPS,
 						backend,
-						potato
+						potato,
+						presentMode,
+						swapchainImages,
+						qualityPreset,
+						renderScale,
+						dynamicResolution,
+						aaMode,
+						shadowQuality,
+						bloom,
+						ambientOcclusion,
+						screenReflections,
+						fullscreen,
+						borderless,
+						lockWindowSize,
+						windowWidth,
+						windowHeight,
+						uiScale,
+						crashReporting,
+						audioVolume,
+						audioMuted,
+						physicsSubsteps,
+						physicsMaxDt
 					)
 				end)
 				if not saved or result ~= true then
@@ -840,6 +1157,28 @@ local function renderGeneral(parent, project)
 				draft.VSyncLabel, draft.MaxFPSLabel = vsyncLabel, maxFPSLabelValue
 				draft.Backend = backend
 				draft.Potato, draft.PotatoLabel = potato, potatoLabel
+				draft.QualityPreset = qualityPreset
+				draft.RenderScale = renderScale
+				draft.DynamicResolution = dynamicResolution
+				draft.AAMode = aaMode
+				draft.ShadowQuality = shadowQuality
+				draft.Bloom = bloom
+				draft.AmbientOcclusion = ambientOcclusion
+				draft.ScreenReflections = screenReflections
+				draft.Fullscreen = fullscreen
+				draft.Borderless = borderless
+				draft.LockWindowSize = lockWindowSize
+				draft.WindowWidth = windowWidth
+				draft.WindowHeight = windowHeight
+				draft.UIScale = uiScale
+				draft.CrashReporting = crashReporting
+				draft.AudioVolume = audioVolume
+				draft.AudioMuted = audioMuted
+				draft.PhysicsSubsteps = physicsSubsteps
+				draft.PhysicsMaxDt = physicsMaxDt
+				draft.PresentMode = presentMode
+				draft.SwapchainImages = swapchainImages
+				draft.SwapchainImagesLabel = swapchainImagesLabel(swapchainImages)
 				iconPathLabel.Text = "Icon path: " .. (icon ~= "" and icon or "No custom icon selected")
 				notify("success", "Game settings saved", "These details are stored in this project.")
 			end, { textSize = tokens.type.small, color = colors.accent })

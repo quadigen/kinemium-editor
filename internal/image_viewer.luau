@@ -3,7 +3,7 @@ local UI = require("@internal/editor_ui")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 
-local colors = UI.colors
+local colors = UI.tokens.color
 local tokens = UI.tokens
 
 local ImageViewer = {}

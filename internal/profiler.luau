@@ -658,7 +658,7 @@ local function tracked(parent, props, cache)
 	element.BorderSizePixel = 0
 	element.ZIndex = props.ZIndex or 1
 	if slot.corner then
-		slot.corner.CornerRadius = UDim.new(0, props.radius or 0)
+		UI.setCornerRadius(slot.corner, props.radius or 0)
 	end
 	for key, val in pairs(props) do
 		if key ~= "radius" then

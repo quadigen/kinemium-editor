@@ -118,7 +118,25 @@ local KIND_ICONS = {
 }
 
 -- Monaco's symbolIcon.*Foreground colours (vs-dark).
-local KIND_ICON_COLORS = {
+local KIND_ICON_COLOR_KEYS = {
+	Keyword = "syntaxPlain",
+	Snippet = "syntaxPlain",
+	Local = "syntaxLocal",
+	Global = "syntaxLocal",
+	Type = "syntaxType",
+	Instance = "syntaxLocal",
+	Table = "syntaxPlain",
+	Property = "syntaxPlain",
+	Member = "syntaxLocal",
+	Value = "syntaxPlain",
+	Function = "syntaxFunction",
+	Method = "syntaxFunction",
+	Callback = "syntaxFunction",
+	Event = "syntaxType",
+	Service = "syntaxType",
+}
+
+local KIND_ICON_FALLBACKS = {
 	Keyword = Color3.fromRGB(204, 204, 204),
 	Snippet = Color3.fromRGB(204, 204, 204),
 	Local = Color3.fromRGB(117, 190, 255),
@@ -135,6 +153,15 @@ local KIND_ICON_COLORS = {
 	Event = Color3.fromRGB(238, 157, 40),
 	Service = Color3.fromRGB(238, 157, 40),
 }
+
+local function kindIconColor(kind)
+	local key = KIND_ICON_COLOR_KEYS[kind]
+	if key then
+		return C(key)
+	end
+
+	return KIND_ICON_FALLBACKS[kind] or Color3.fromRGB(204, 204, 204)
+end
 
 local KIND_COLOR_KEYS = {
 	Keyword = "accent",
@@ -4905,7 +4932,7 @@ function CodeEditor:renderSuggestions()
 			UDim2.fromOffset(SUGGEST_ICON_SIZE, SUGGEST_ICON_SIZE)
 		)
 
-		icon.ImageColor3 = KIND_ICON_COLORS[suggestion.kind] or Color3.fromRGB(204, 204, 204)
+		icon.ImageColor3 = kindIconColor(suggestion.kind)
 
 		-- Monaco shows the detail only on the focused row, with a "read more"
 		-- chevron while the details panel is closed.

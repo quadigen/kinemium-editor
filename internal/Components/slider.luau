@@ -1,4 +1,3 @@
-local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
 
@@ -26,7 +25,6 @@ return function(ctx)
 		local animationSpeed = options.animationSpeed or 20
 
 		local displayValue = value
-		local heartbeat = nil
 
 		local container = UI.create("TextButton", {
 
@@ -101,11 +99,22 @@ return function(ctx)
 			knob.Position = UDim2.new(alpha, -math.floor(knobSize / 2), 0.5, -math.floor(knobSize / 2))
 		end
 
-		local function stopAnimation()
-			if heartbeat then
-				heartbeat:Disconnect()
-				heartbeat = nil
+		local animTask = ctx.animations.newTask(function(dt)
+			displayValue = tooltipSmoothTowards(displayValue, value, animationSpeed, dt)
+
+			local finished = math.abs(displayValue - value) < 0.0005
+
+			if finished then
+				displayValue = value
 			end
+
+			redraw()
+
+			return not finished
+		end)
+
+		local function stopAnimation()
+			animTask:Stop()
 		end
 
 		local function snapVisual()
@@ -123,25 +132,7 @@ return function(ctx)
 				return
 			end
 
-			if heartbeat then
-				return
-			end
-
-			heartbeat = RunService.Heartbeat:Connect(function(dt)
-				displayValue = tooltipSmoothTowards(displayValue, value, animationSpeed, dt)
-
-				local finished = math.abs(displayValue - value) < 0.0005
-
-				if finished then
-					displayValue = value
-				end
-
-				redraw()
-
-				if finished then
-					stopAnimation()
-				end
-			end)
+			animTask:Wake()
 		end
 
 		container.Destroying:Connect(stopAnimation)
@@ -230,6 +221,48 @@ return function(ctx)
 			end
 
 			dragging = false
+		end)
+
+		local touchBeganConnection = UserInputService.InputBegan:Connect(function(input)
+			if input.UserInputType ~= Enum.UserInputType.Touch then
+				return
+			end
+
+			if not UI.pointInside(container, input.Position) then
+				return
+			end
+
+			stopAnimation()
+
+			dragging = true
+
+			setFromPoint(input.Position.X)
+		end)
+
+		local touchChangedConnection = UserInputService.InputChanged:Connect(function(input)
+			if not dragging or input.UserInputType ~= Enum.UserInputType.Touch then
+				return
+			end
+
+			setFromPoint(input.Position.X)
+		end)
+
+		local touchEndedConnection = UserInputService.InputEnded:Connect(function(input)
+			if input.UserInputType ~= Enum.UserInputType.Touch then
+				return
+			end
+
+			if dragging then
+				setFromPoint(input.Position.X)
+			end
+
+			dragging = false
+		end)
+
+		container.Destroying:Connect(function()
+			touchBeganConnection:Disconnect()
+			touchChangedConnection:Disconnect()
+			touchEndedConnection:Disconnect()
 		end)
 
 		local controller = {}

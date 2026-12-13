@@ -285,7 +285,7 @@ SignalPipe:Connect(function(signal, value)
 				type = type(value.Type) == "table" and value.Type or nil,
 				color = {
 					canvas = c("Canvas", Color3.fromRGB(30, 30, 46)),
-					panel = c("Panel", Color3.fromRGB(30, 30, 46)),
+					panel = c("Panel", Color3.fromRGB(24, 24, 37)),
 					panelRaised = c("PanelRaised", Color3.fromRGB(49, 50, 68)),
 					surface = c("Surface", Color3.fromRGB(69, 71, 90)),
 					surfaceAlt = c("SurfaceAlt", Color3.fromRGB(49, 50, 68)),
@@ -298,7 +298,7 @@ SignalPipe:Connect(function(signal, value)
 					borderStrong = c("BorderStrong", Color3.fromRGB(203, 166, 247)),
 					text = c("Text", Color3.fromRGB(205, 214, 244)),
 					subtext = c("Subtext", Color3.fromRGB(186, 194, 222)),
-					muted = c("Muted", Color3.fromRGB(127, 132, 156)),
+					muted = c("Muted", Color3.fromRGB(133, 139, 164)),
 					accent = c("Accent", Color3.fromRGB(203, 166, 247)),
 					accentSoft = c("AccentSoft", Color3.fromRGB(69, 61, 91)),
 					selection = c("Selection", Color3.fromRGB(88, 91, 112)),

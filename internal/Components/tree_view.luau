@@ -205,7 +205,7 @@ return function(ctx)
 
 		local function paintSelection(entry, selected)
 			UI.setButtonState(entry.button, selected and "selected" or nil)
-			entry.corner.CornerRadius = UDim.new(0, selected and tokens.radius.sm or 0)
+			UI.setCornerRadius(entry.corner, selected and tokens.radius.sm or 0)
 			entry.label.TextColor3 = tokens.color.text
 			entry.baseTransparency = selected and 0 or ROW_TRANSPARENCY
 			entry.baseColor = entry.row.BackgroundColor3

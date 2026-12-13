@@ -3,7 +3,7 @@ return function(ctx)
 	local shared = ctx.shared
 
 	function UI.contextMenuOverlay()
-		if shared.contextMenuOverlay then
+		if shared.contextMenuOverlay and UI.isAlive(shared.contextMenuOverlay) then
 			return shared.contextMenuOverlay
 		end
 

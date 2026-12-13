@@ -1,4 +1,3 @@
-local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
 
@@ -195,7 +194,7 @@ return function(ctx)
 		local staticFades = {}
 		local dynamicFades = {}
 		local rows = {}
-		local connection = nil
+		local animTask
 		local animator = {}
 
 		menu.AnchorPoint = Vector2.new(0, anchorBottom and 1 or 0)
@@ -284,9 +283,8 @@ return function(ctx)
 
 			state.destroyed = true
 
-			if connection then
-				connection:Disconnect()
-				connection = nil
+			if animTask then
+				animTask:Destroy()
 			end
 
 			UI.forgetButtons(menu)
@@ -357,6 +355,12 @@ return function(ctx)
 			end
 		end
 
+		animTask = ctx.animations.newTask(function(dt)
+			step(dt)
+
+			return not state.destroyed
+		end)
+
 		-- Rows added before start() get the staggered slide-in; rows added later (search) appear instantly.
 		function animator.addRow(rowButton, record, index)
 			local row = {
@@ -424,7 +428,7 @@ return function(ctx)
 			applyFades(state.alpha)
 			place()
 
-			connection = RunService.Heartbeat:Connect(step)
+			animTask:Wake()
 		end
 
 		function animator.dismiss(instant)
@@ -566,7 +570,9 @@ return function(ctx)
 				}
 			)
 
-			row.BackgroundTransparency = options.itemBgTransparency or options.BackgroundTransparency or 0
+			row.BackgroundTransparency = options.itemBgTransparency
+				or options.BackgroundTransparency
+				or (options.backdrop ~= false and UI.tokens.backdrop.surfaceTransparency or 0)
 			if options.decorateItem then
 				options.decorateItem(row, itemValue, rowHeight)
 				local inset = options.itemContentInset or 32
@@ -649,7 +655,7 @@ return function(ctx)
 				)
 
 				local menuBackdrop
-				if options.backdrop == true then
+				if options.backdrop ~= false then
 					menuBackdrop = UI.backdrop(menu, {
 						BlurRadius = options.backdropBlur,
 						TintColor3 = options.backdropColor,
@@ -895,7 +901,7 @@ return function(ctx)
 			UI.corner(menu, options.radius or UI.tokens.radius.sm, options.radius == nil and "sm" or nil)
 
 			local menuBackdrop
-			if options.backdrop == true then
+			if options.backdrop ~= false then
 				menuBackdrop = UI.backdrop(menu, {
 					BlurRadius = options.backdropBlur,
 					TintColor3 = options.backdropColor,

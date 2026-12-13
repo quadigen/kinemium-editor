@@ -158,7 +158,7 @@ local function new(callbacks)
 			if point and not dot then
 				dot = frame(overlay, DOT_SIZE, 3)
 				dots[bone] = dot
-				UI.create("UICorner", { CornerRadius = UDim.new(1, 0) }, dot)
+				UI.create("UISquircle", { Radius = UDim.new(1, 0), Exponent = 4 }, dot)
 			end
 			if dot then
 				dot.Visible = point ~= nil

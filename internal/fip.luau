@@ -1370,7 +1370,7 @@ updateViewport = function(force)
 		slot.button.defaultColor = index % 2 == 0 and tokens.color.rowEven or tokens.color.rowOdd
 		row.BackgroundTransparency = selected and 0 or 0.12
 		UI.setButtonState(slot.button, selected and "selected" or nil)
-		slot.corner.CornerRadius = UDim.new(0, selected and tokens.radius.sm or 0)
+		UI.setCornerRadius(slot.corner, selected and tokens.radius.sm or 0)
 		slot.arrow.Visible = hasChildren or false
 		if hasChildren then
 			slot.arrow.Image = "builtin://icons/" .. (expanded[node] == false and "ArrowRight.svg" or "ArrowDown.svg")

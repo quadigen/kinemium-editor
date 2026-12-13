@@ -23,7 +23,7 @@ local PlaytestService = game:GetService("PlaytestService")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
-local colors = UI.colors
+local colors = UI.tokens.color
 local tokens = UI.tokens
 
 local iconRoot = "builtin://icons/"
@@ -975,6 +975,10 @@ end)
 
 local wasPicking = picker.isActive()
 renderer.Pool.new("2d", function()
+	if not UI.isAlive(panel) then
+		return
+	end
+
 	local picking = picker.isActive()
 	if picking ~= wasPicking then
 		wasPicking = picking
@@ -1355,6 +1359,10 @@ local function updateGrid()
 end
 
 renderer.Pool.new("2da", function()
+	if not UI.isAlive(panel) then
+		return
+	end
+
 	docker.Update(panel, "Viewport")
 
 	updateAxisGizmo()

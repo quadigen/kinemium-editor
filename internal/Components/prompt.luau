@@ -1,4 +1,5 @@
-local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
 
 return function(ctx)
 	local UI = ctx.UI
@@ -283,38 +284,24 @@ return function(ctx)
 			end
 
 			if closable then
-				if options.closeIcon then
-					closeButton = UI.iconButton(
-						header,
-						options.closeIcon,
-						UDim2.new(1, -32, 0, 10),
-						UDim2.fromOffset(22, 22),
-						function()
-							controller:Close("close")
-						end,
-						{
-							color = panelColor,
-							hoverColor = colors.hover,
-							pressedColor = colors.pressed,
-							iconSize = options.closeIconSize or 11,
-							radius = options.closeRadius or UI.tokens.radius.sm,
-							border = false,
-						}
-					)
-				else
-					closeButton = UI.button(header, "×", UDim2.new(1, -32, 0, 10), UDim2.fromOffset(22, 22), function()
+				closeButton = UI.iconButton(
+					header,
+					options.closeIcon or "builtin://global-icons/x.svg",
+					UDim2.new(1, -34, 0, 9),
+					UDim2.fromOffset(24, 24),
+					function()
 						controller:Close("close")
-					end, {
+					end,
+					{
 						color = panelColor,
 						hoverColor = colors.hover,
 						pressedColor = colors.pressed,
-						textColor = colors.subtext,
-						textSize = UI.tokens.type.title,
-						paddingX = 0,
-						radius = UI.tokens.radius.sm,
+						iconSize = options.closeIconSize or 11,
+						radius = options.closeRadius or UI.tokens.radius.sm,
 						border = false,
-					})
-				end
+						accessibleLabel = "Close",
+					}
+				)
 				controller.closeButton = closeButton
 			end
 		end
@@ -378,7 +365,7 @@ return function(ctx)
 		local promptCloseSpeed = options.closeSpeed or 24
 		local promptProgress = 0
 		local promptTarget = 0
-		local promptHeartbeat
+		local promptTask
 		local promptBaseSize
 		local promptVisualActive = false
 		local promptBackdropTransparency = backdrop and backdrop.BackgroundTransparency or 1
@@ -491,9 +478,8 @@ return function(ctx)
 		end
 
 		local function stopAnimation()
-			if promptHeartbeat then
-				promptHeartbeat:Disconnect()
-				promptHeartbeat = nil
+			if promptTask then
+				promptTask:Stop()
 			end
 		end
 
@@ -510,6 +496,31 @@ return function(ctx)
 			end
 		end
 
+		promptTask = ctx.animations.newTask(function(dt)
+			local speed = promptTarget <= 0 and promptCloseSpeed or promptSpeed
+			if smoothTowards then
+				promptProgress = smoothTowards(promptProgress, promptTarget, speed, dt)
+			else
+				promptProgress += (promptTarget - promptProgress) * (1 - math.exp(-speed * dt))
+			end
+
+			local finished = math.abs(promptProgress - promptTarget) < 0.002
+			if finished then
+				promptProgress = promptTarget
+			end
+			applyPrompt(promptProgress)
+
+			if finished then
+				stopAnimation()
+				if promptTarget <= 0 then
+					screenGui.Enabled = false
+					finishClose()
+				end
+			end
+
+			return not finished
+		end)
+
 		local function wakePrompt(target)
 			promptTarget = target
 			if not animatePrompt then
@@ -523,35 +534,22 @@ return function(ctx)
 				return
 			end
 
-			if promptHeartbeat then
-				return
-			end
-
-			promptHeartbeat = RunService.Heartbeat:Connect(function(dt)
-				local speed = promptTarget <= 0 and promptCloseSpeed or promptSpeed
-				if smoothTowards then
-					promptProgress = smoothTowards(promptProgress, promptTarget, speed, dt)
-				else
-					promptProgress += (promptTarget - promptProgress) * (1 - math.exp(-speed * dt))
-				end
-
-				local finished = math.abs(promptProgress - promptTarget) < 0.002
-				if finished then
-					promptProgress = promptTarget
-				end
-				applyPrompt(promptProgress)
-
-				if finished then
-					stopAnimation()
-					if promptTarget <= 0 then
-						screenGui.Enabled = false
-						finishClose()
-					end
-				end
-			end)
+			promptTask:Wake()
 		end
 
-		panel.Destroying:Connect(stopAnimation)
+		local escapeConnection = UserInputService.InputBegan:Connect(function(input)
+			if input.KeyCode == Enum.KeyCode.Escape and controller.open and not controller.destroyed then
+				controller:Close("escape")
+			end
+		end)
+
+		panel.Destroying:Connect(function()
+			stopAnimation()
+			if promptTask then
+				promptTask:Destroy()
+			end
+			escapeConnection:Disconnect()
+		end)
 
 		local function buttonColors(config)
 			local role = config.role or "secondary"
@@ -714,6 +712,23 @@ return function(ctx)
 			return self.open and not self.destroyed
 		end
 
+		local function focusFirstButton()
+			local focusButton = nil
+			for index, config in ipairs(controller.buttonConfigs or {}) do
+				local entry = controller.buttons and controller.buttons[config.id or config.name or tostring(index)]
+				if entry and entry.enabled then
+					focusButton = entry.button
+					break
+				end
+			end
+
+			if focusButton then
+				pcall(function()
+					GuiService.SelectedObject = focusButton
+				end)
+			end
+		end
+
 		function controller:Open()
 			if self.destroyed then
 				return false
@@ -723,10 +738,13 @@ return function(ctx)
 			end
 
 			self.open = true
+			shared.activePrompt = self
 			self.promptDestroyPending = false
 			promptVisualActive = animatePrompt
 			self.screenGui.Enabled = true
 			wakePrompt(1)
+
+			focusFirstButton()
 
 			if options.onOpen then
 				options.onOpen(self)
@@ -743,6 +761,9 @@ return function(ctx)
 			end
 
 			self.open = false
+			if shared.activePrompt == self then
+				shared.activePrompt = nil
+			end
 			self.promptDestroyPending = options.destroyOnClose == true
 			promptVisualActive = animatePrompt
 
@@ -759,8 +780,12 @@ return function(ctx)
 			end
 			self.destroyed = true
 			self.open = false
+			if shared.activePrompt == self then
+				shared.activePrompt = nil
+			end
 			self.promptDestroyPending = false
 			stopAnimation()
+			escapeConnection:Disconnect()
 			UI.forgetButtons(self.screenGui)
 			self.screenGui:Destroy()
 		end
@@ -939,6 +964,7 @@ return function(ctx)
 
 		if controller.open then
 			promptVisualActive = animatePrompt
+			shared.activePrompt = controller
 			screenGui.Enabled = true
 			if animatePrompt then
 				applyPrompt(0)
@@ -947,6 +973,8 @@ return function(ctx)
 				promptProgress = 1
 				applyPrompt(1)
 			end
+
+			focusFirstButton()
 		else
 			screenGui.Enabled = false
 			applyPrompt(0)

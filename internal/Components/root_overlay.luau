@@ -3,7 +3,7 @@ return function(ctx)
 	local shared = ctx.shared
 
 	function UI.RootOverlay()
-		if shared.overlayRoot then
+		if shared.overlayRoot and UI.isAlive(shared.overlayRoot) then
 			return shared.overlayRoot
 		end
 
