@@ -499,15 +499,38 @@ end
 local function lineBounds(text, position)
 	position = math.clamp(position, 1, #text + 1)
 
-	local index = position - 1
+	local limit = position - 1
+	local lineStart = 1
 
-	while index >= 1 and string.sub(text, index, index) ~= "\n" do
-		index -= 1
+	if limit >= 1 then
+		local window = 512
+		while true do
+			local from = math.max(1, limit - window + 1)
+			local segment = string.sub(text, from, limit)
+			local last = nil
+			local init = 1
+			while true do
+				local hit = string.find(segment, "\n", init, true)
+				if hit == nil then
+					break
+				end
+				last = hit
+				init = hit + 1
+			end
+			if last ~= nil then
+				lineStart = from + last
+				break
+			end
+			if from == 1 then
+				break
+			end
+			window *= 4
+		end
 	end
 
 	local newline = string.find(text, "\n", position, true)
 
-	return index + 1, newline or (#text + 1)
+	return lineStart, newline or (#text + 1)
 end
 
 local function lineColumn(text, cursor)
@@ -554,28 +577,173 @@ local function positionOfLine(text, line)
 	return position, current
 end
 
-local function insideCommentOrString(text, cursor, lineComment)
-	local lineStart = lineBounds(text, cursor)
-	local before = string.sub(text, lineStart, cursor - 1)
-	local quote = nil
+local function scanTableFolds(text)
+	local entries = {}
+	local stack = {}
+	local length = #text
 	local index = 1
+	local line = 1
 
-	while index <= #before do
-		local character = string.sub(before, index, index)
+	local function countNewlines(from, to)
+		if to < from then
+			return 0
+		end
+		local _, count = string.gsub(string.sub(text, from, to), "\n", "")
+		return count
+	end
 
-		if quote ~= nil then
-			if character == "\\" then
-				index += 1
-			elseif character == quote then
-				quote = nil
-			end
-		elseif character == '"' or character == "'" or character == "`" then
-			quote = character
-		elseif string.sub(before, index, index + 1) == (lineComment or "--") then
-			return true
+	local specialPattern = "[{}\"'%[%-%\n]"
+
+	while index <= length do
+		local hit = string.find(text, specialPattern, index)
+		if hit == nil then
+			break
+		end
+		if hit > index then
+			line += countNewlines(index, hit - 1)
+			index = hit
 		end
 
-		index += 1
+		local character = string.sub(text, index, index)
+		local nextCharacter = string.sub(text, index + 1, index + 1)
+
+		if character == '"' or character == "'" then
+			local quote = character
+			index += 1
+			while index <= length do
+				local quoteAt = string.find(text, quote, index, true)
+				local escapeAt = string.find(text, "\\", index, true)
+				local newlineAt = string.find(text, "\n", index, true)
+				local first, kind = nil, nil
+				if quoteAt ~= nil then
+					first, kind = quoteAt, "quote"
+				end
+				if escapeAt ~= nil and (first == nil or escapeAt < first) then
+					first, kind = escapeAt, "escape"
+				end
+				if newlineAt ~= nil and (first == nil or newlineAt < first) then
+					first, kind = newlineAt, "newline"
+				end
+				if first == nil then
+					index = length + 1
+					break
+				end
+				if kind == "newline" then
+					line += 1
+					index = first + 1
+				elseif kind == "escape" then
+					index = first + 1
+					if string.sub(text, index, index) == "\n" then
+						line += 1
+					end
+					index += 1
+				else
+					index = first + 1
+					break
+				end
+			end
+		elseif character == "-" and nextCharacter == "-" then
+			local level = string.match(string.sub(text, index + 2, index + 8), "^(=*)%[")
+			if level ~= nil then
+				local close = "]" .. level .. "]"
+				local closeAt = string.find(text, close, index + 3 + #level, true)
+				local stopAt = closeAt ~= nil and (closeAt + #close - 1) or length
+				line += countNewlines(index, stopAt)
+				index = stopAt + 1
+			else
+				local newlineAt = string.find(text, "\n", index, true)
+				if newlineAt == nil then
+					break
+				end
+				index = newlineAt
+			end
+		elseif character == "[" and (nextCharacter == "[" or nextCharacter == "=") then
+			local level = string.match(string.sub(text, index + 1, index + 8), "^(=*)%[")
+			if level ~= nil then
+				local close = "]" .. level .. "]"
+				local closeAt = string.find(text, close, index + 2 + #level, true)
+				local stopAt = closeAt ~= nil and (closeAt + #close - 1) or length
+				line += countNewlines(index, stopAt)
+				index = stopAt + 1
+			else
+				index += 1
+			end
+		elseif character == "{" then
+			table.insert(stack, { pos = index, line = line })
+			index += 1
+		elseif character == "}" then
+			local open = table.remove(stack)
+			if open ~= nil and open.line < line then
+				table.insert(entries, { startPos = open.pos, endPos = index, startLine = open.line, endLine = line })
+			end
+			index += 1
+		else
+			if character == "\n" then
+				line += 1
+			end
+			index += 1
+		end
+	end
+
+	table.sort(entries, function(a, b)
+		return a.startPos < b.startPos
+	end)
+
+	return entries
+end
+
+local function insideCommentOrString(text, cursor, lineComment)
+	local lineStart = lineBounds(text, cursor)
+	local beforeEnd = cursor - 1
+
+	if beforeEnd < lineStart then
+		return false
+	end
+
+	local comment = lineComment or "--"
+	local index = lineStart
+	local quote = nil
+
+	while index <= beforeEnd do
+		if quote ~= nil then
+			local quoteAt = string.find(text, quote, index, true)
+			local escapeAt = string.find(text, "\\", index, true)
+			local nextPos, isEscape = nil, false
+			if quoteAt ~= nil and quoteAt <= beforeEnd then
+				nextPos = quoteAt
+			end
+			if escapeAt ~= nil and escapeAt <= beforeEnd and (nextPos == nil or escapeAt < nextPos) then
+				nextPos, isEscape = escapeAt, true
+			end
+			if nextPos == nil then
+				return true
+			end
+			if isEscape then
+				index = nextPos + 2
+			else
+				quote = nil
+				index = nextPos + 1
+			end
+		else
+			local nextPos, nextQuote = nil, nil
+			for _, candidate in ipairs({ '"', "'", "\96" }) do
+				local found = string.find(text, candidate, index, true)
+				if found ~= nil and found <= beforeEnd and (nextPos == nil or found < nextPos) then
+					nextPos, nextQuote = found, candidate
+				end
+			end
+			if comment ~= "" then
+				local commentAt = string.find(text, comment, index, true)
+				if commentAt ~= nil and commentAt + #comment - 1 <= beforeEnd and (nextPos == nil or commentAt < nextPos) then
+					return true
+				end
+			end
+			if nextPos == nil then
+				return false
+			end
+			quote = nextQuote
+			index = nextPos + 1
+		end
 	end
 
 	return quote ~= nil
@@ -589,7 +757,24 @@ local function bracketPairs(text, maskLiterals)
 	local index = 1
 	local length = #text
 
+	local specialPattern = "[%-%\"'\96%[%]%(%){}]"
+
+	local function maskSpan(spanStart, spanEnd)
+		if chunks == nil then
+			return
+		end
+		table.insert(chunks, string.sub(text, copyFrom, spanStart - 1))
+		table.insert(chunks, (string.gsub(string.sub(text, spanStart, spanEnd), "[^\n]", " ")))
+		copyFrom = spanEnd + 1
+	end
+
 	while index <= length do
+		local hit = string.find(text, specialPattern, index)
+		if hit == nil then
+			break
+		end
+		index = hit
+
 		local character = string.sub(text, index, index)
 		local spanStart = index
 
@@ -605,27 +790,44 @@ local function bracketPairs(text, maskLiterals)
 
 				index = (newline or length) + 1
 			end
-		elseif character == '"' or character == "'" or character == "`" then
+			maskSpan(spanStart, index - 1)
+		elseif character == '"' or character == "'" or character == "\96" then
+			local quote = character
 			index += 1
 
 			while index <= length do
-				local inner = string.sub(text, index, index)
-
-				if inner == "\\" then
-					index += 2
-				elseif inner == character or inner == "\n" then
+				local quoteAt = string.find(text, quote, index, true)
+				local escapeAt = string.find(text, "\\", index, true)
+				local newlineAt = string.find(text, "\n", index, true)
+				local first, kind = nil, nil
+				if quoteAt ~= nil then
+					first, kind = quoteAt, "quote"
+				end
+				if escapeAt ~= nil and (first == nil or escapeAt < first) then
+					first, kind = escapeAt, "escape"
+				end
+				if newlineAt ~= nil and (first == nil or newlineAt < first) then
+					first, kind = newlineAt, "newline"
+				end
+				if first == nil then
+					index = length + 1
 					break
+				end
+				if kind == "escape" then
+					index = first + 2
 				else
-					index += 1
+					index = first + 1
+					break
 				end
 			end
 
-			index += 1
+			maskSpan(spanStart, index - 1)
 		elseif character == "[" and string.match(text, "^%[=*%[", index) ~= nil then
 			local level = string.match(text, "^%[(=*)%[", index)
 			local _, finish = string.find(text, "]" .. level .. "]", index, true)
 
 			index = (finish or length) + 1
+			maskSpan(spanStart, index - 1)
 		elseif OPEN_BRACKETS[character] ~= nil then
 			table.insert(stack, { index = index, character = character })
 
@@ -643,12 +845,6 @@ local function bracketPairs(text, maskLiterals)
 		else
 			index += 1
 		end
-
-		if chunks ~= nil and (index > spanStart + 1 or character == '"' or character == "'" or character == "`") then
-			table.insert(chunks, string.sub(text, copyFrom, spanStart - 1))
-			table.insert(chunks, (string.gsub(string.sub(text, spanStart, index - 1), "[^\n]", " ")))
-			copyFrom = index
-		end
 	end
 
 	if chunks ~= nil then
@@ -656,7 +852,6 @@ local function bracketPairs(text, maskLiterals)
 	end
 	return map, chunks and table.concat(chunks) or nil
 end
-
 local QUOTES = { ['"'] = true, ["'"] = true, ["`"] = true }
 
 local function blockBalance(text)
@@ -1196,22 +1391,34 @@ end
 -- Walks backwards from the cursor over `ident . : ( ... )` and returns where the chain starts.
 local function chainStart(text, cursor)
 	local index = cursor - 1
+	local minIndex = math.max(1, cursor - 8192)
 
-	while index >= 1 do
-		local character = string.sub(text, index, index)
+	while index >= minIndex do
+		local byte = string.byte(text, index)
 
-		if string.match(character, "[%w_%.:]") ~= nil then
+		if byte == nil then
+			break
+		end
+
+		if
+			(byte >= 65 and byte <= 90)
+			or (byte >= 97 and byte <= 122)
+			or (byte >= 48 and byte <= 57)
+			or byte == 95
+			or byte == 46
+			or byte == 58
+		then
 			index -= 1
-		elseif character == ")" then
+		elseif byte == 41 then
 			local depth = 0
 			local scan = index
 
-			while scan >= 1 do
-				local inner = string.sub(text, scan, scan)
+			while scan >= minIndex do
+				local inner = string.byte(text, scan)
 
-				if inner == ")" then
+				if inner == 41 then
 					depth += 1
-				elseif inner == "(" then
+				elseif inner == 40 then
 					depth -= 1
 
 					if depth == 0 then
@@ -1222,7 +1429,7 @@ local function chainStart(text, cursor)
 				scan -= 1
 			end
 
-			if scan < 1 then
+			if scan < minIndex then
 				break
 			end
 
@@ -1305,23 +1512,23 @@ local function parseChain(raw)
 end
 
 local function callContextAt(text, cursor)
-	local head = string.sub(text, 1, math.max(cursor - 1, 0))
+	local limit = math.max(cursor - 1, 0)
 
 	local depth = 0
 	local open = nil
 
-	for index = #head, 1, -1 do
-		local character = string.sub(head, index, index)
+	for index = limit, math.max(1, limit - 8191), -1 do
+		local byte = string.byte(text, index)
 
-		if character == ")" or character == "]" or character == "}" then
+		if byte == 41 or byte == 93 or byte == 125 then
 			depth += 1
-		elseif character == "[" or character == "{" then
+		elseif byte == 91 or byte == 123 then
 			if depth == 0 then
 				return nil
 			end
 
 			depth -= 1
-		elseif character == "(" then
+		elseif byte == 40 then
 			if depth == 0 then
 				open = index
 
@@ -1336,7 +1543,7 @@ local function callContextAt(text, cursor)
 		return nil
 	end
 
-	local callee = string.sub(head, chainStart(head, open), open - 1)
+	local callee = string.sub(text, chainStart(text, open), open - 1)
 
 	if callee == "" then
 		return nil
@@ -1345,20 +1552,21 @@ local function callContextAt(text, cursor)
 	local index = 0
 	local nested = 0
 
-	for position = open + 1, #head do
-		local character = string.sub(head, position, position)
+	for position = open + 1, limit do
+		local byte = string.byte(text, position)
 
-		if character == "(" or character == "[" or character == "{" then
+		if byte == 40 or byte == 91 or byte == 123 then
 			nested += 1
-		elseif character == ")" or character == "]" or character == "}" then
+		elseif byte == 41 or byte == 93 or byte == 125 then
 			nested -= 1
-		elseif character == "," and nested == 0 then
+		elseif byte == 44 and nested == 0 then
 			index += 1
 		end
 	end
 
 	return callee, index, open
 end
+
 
 -- Reflection ------------------------------------------------------------------
 
@@ -2847,7 +3055,7 @@ function CodeEditor.new(parent)
 	statusBar.Visible = false
 	self:bindTheme(statusBar, "BackgroundColor3", "panel")
 
-	local statusBorder = UI.frame(statusBar, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 1), C("border"), 0)
+	local statusBorder = UI.separator(statusBar, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 1), C("border"))
 
 	self:bindTheme(statusBorder, "BackgroundColor3", "border")
 
@@ -3144,7 +3352,7 @@ function CodeEditor.new(parent)
 			editor[property] = value
 		elseif key == "diagnostics" then
 			UI.shared().scriptDiagnostics = Preferences.get(key)
-			self:refreshDiagnostics()
+		self:refreshDiagnostics()
 		elseif key == "hoverDocumentation" then
 			self:hideDiagnosticPopup()
 		elseif key == "autocomplete" or key == "parameterHints" then
@@ -3285,7 +3493,7 @@ function CodeEditor:update(delta)
 	if not self.activeDocument or not self.TextBox.Visible then return end
 	self:updateAutomaticDiagnostic()
 	if self.diagnosticShown ~= nil then
-		if self.diagnosticPinned and self.TextBox.CursorPosition ~= self.pinnedCursor then
+		if self.diagnosticPinned and self:cursorPosition() ~= self.pinnedCursor then
 			self:hideDiagnosticPopup()
 		else
 			self:placeDiagnosticPopup()
@@ -3297,6 +3505,7 @@ function CodeEditor:update(delta)
 	end
 
 	self:updateStatus()
+	self:updateFoldArrows()
 
 	if not UI.isAlive(self.Popup) or not UI.isAlive(self.Hint) then
 		return
@@ -3308,12 +3517,39 @@ function CodeEditor:update(delta)
 	local hintVisible = self.Hint.Visible
 
 	if not popupVisible and not hintVisible then
+		self.lastPopupScrollX = nil
+		self.lastPopupScrollY = nil
 		return
 	end
+
+	local scrollX, scrollY = 0, 0
+	pcall(function()
+		scrollX = self.TextBox.ScrollX or 0
+		scrollY = self.TextBox.ScrollY or 0
+	end)
+
+	if self.lastPopupScrollX == nil then
+		self.lastPopupScrollX = scrollX
+	end
+	if self.lastPopupScrollY == nil then
+		self.lastPopupScrollY = scrollY
+	end
+
+	local scrollDeltaX = self.lastPopupScrollX - scrollX
+	local scrollDeltaY = self.lastPopupScrollY - scrollY
+	self.lastPopupScrollX = scrollX
+	self.lastPopupScrollY = scrollY
 
 	self:updateTargets()
 
 	if popupVisible then
+		if self.popupPlaced and (scrollDeltaX ~= 0 or scrollDeltaY ~= 0) then
+			self.popupPosition = Vector2.new(
+				self.popupPosition.X + scrollDeltaX,
+				self.popupPosition.Y + scrollDeltaY
+			)
+		end
+
 		if self.popupPlaced and self.diagnosticBounds == nil and not UI.shared().reduceMotion then
 			self.popupPosition = Vector2.new(
 				approach(self.popupPosition.X, self.popupTarget.X, delta),
@@ -3328,6 +3564,13 @@ function CodeEditor:update(delta)
 	end
 
 	if hintVisible then
+		if self.hintPlaced and (scrollDeltaX ~= 0 or scrollDeltaY ~= 0) then
+			self.hintPosition = Vector2.new(
+				self.hintPosition.X + scrollDeltaX,
+				self.hintPosition.Y + scrollDeltaY
+			)
+		end
+
 		if self.hintPlaced and not UI.shared().reduceMotion then
 			self.hintPosition = Vector2.new(
 				approach(self.hintPosition.X, self.hintTarget.X, delta),
@@ -3360,29 +3603,46 @@ function CodeEditor:pollDocuments()
 					document.name = name
 					renamed = true
 				end
-				local sourceOK, source = pcall(function()
-					return instance.Source
-				end)
-				if not document.language.luau and document == self.activeDocument then
-					self:updateShaderStatus(document)
-				end
-				if sourceOK and source ~= document.committed and document.source == document.committed then
-					document.source = source
-					document.committed = source
-					if document == self.activeDocument then
-						self:loadDocument(document)
+				if document.source == document.committed then
+					local now = os.clock()
+					if document.nextPollAt == nil or now >= document.nextPollAt then
+						document.nextPollAt = now + ((document.source and #document.source > 500000) and 5 or 1)
+
+						local sourceOK, source = pcall(function()
+							return instance.Source
+						end)
+						if not document.language.luau and document == self.activeDocument then
+							self:updateShaderStatus(document)
+						end
+						if sourceOK and source ~= document.committed then
+							document.source = source
+							document.committed = source
+							if document == self.activeDocument then
+								self:loadDocument(document)
+							end
+						end
 					end
 				end
 			end
 		elseif document.path and document.source == document.committed then
-			local ok, source = pcall(function()
-				return Filesystem:ReadFile(document.path)
+			local versionOk, version = pcall(function()
+				return Filesystem:GetFileVersion(document.path)
 			end)
-			if ok and type(source) == "string" and source ~= document.committed then
-				document.source = source
-				document.committed = source
-				if document == self.activeDocument then
-					self:loadDocument(document)
+			if not (versionOk and document.fileVersion ~= nil and version == document.fileVersion) then
+				local ok, source = pcall(function()
+					return Filesystem:ReadFile(document.path)
+				end)
+				if ok and type(source) == "string" then
+					if versionOk then
+						document.fileVersion = version
+					end
+					if source ~= document.committed then
+						document.source = source
+						document.committed = source
+						if document == self.activeDocument then
+							self:loadDocument(document)
+						end
+					end
 				end
 			end
 		end
@@ -3420,17 +3680,61 @@ function CodeEditor:notify(text, seconds)
 	self:registerRenderStep()
 end
 
+function CodeEditor:cursorPosition()
+	local now = os.clock()
+	if self._cursorCache ~= nil and self._cursorAt ~= nil and now - self._cursorAt < 0.1 then
+		return self._cursorCache
+	end
+	local value = self.TextBox.CursorPosition
+	self._cursorCache = value
+	self._cursorAt = now
+	return value
+end
+
+function CodeEditor:invalidateCursor()
+	self._cursorCache = nil
+	self._cursorAt = nil
+	self._selCacheAt = nil
+end
+
 function CodeEditor:getSelection()
 	local box = self.TextBox
-	local first = box.SelectionStart
-	local second = box.SelectionEnd
-	local cursor = math.max(box.CursorPosition or 1, 1)
-
-	if type(first) ~= "number" or type(second) ~= "number" or first < 0 or second < 0 or first == second then
-		return cursor, cursor, false
+	local cursor = math.max(self:cursorPosition() or 1, 1)
+	local now = os.clock()
+	if self._selCacheAt ~= nil and now - self._selCacheAt < 0.1 then
+		return self._selFirst, self._selFinish, self._selHas
 	end
 
-	return math.min(first, second) + 1 - SELECTION_BASE, math.max(first, second) + 1 - SELECTION_BASE, true
+	local first, finish, hasSelection
+	local selectedText = box.SelectedText
+
+	if type(selectedText) ~= "string" or selectedText == "" then
+		first, finish, hasSelection = cursor, cursor, false
+	else
+		local startPos = box.SelectionStart
+		local endPos = box.SelectionEnd
+
+		if
+			type(startPos) ~= "number"
+			or type(endPos) ~= "number"
+			or startPos < 0
+			or endPos < 0
+			or startPos == endPos
+		then
+			first, finish, hasSelection = cursor, cursor, false
+		else
+			first = math.min(startPos, endPos) + 1 - SELECTION_BASE
+			finish = math.max(startPos, endPos) + 1 - SELECTION_BASE
+			hasSelection = true
+		end
+	end
+
+	self._selFirst = first
+	self._selFinish = finish
+	self._selHas = hasSelection
+	self._selCacheAt = now
+
+	return first, finish, hasSelection
 end
 
 function CodeEditor:setSelection(first, finish)
@@ -3438,12 +3742,14 @@ function CodeEditor:setSelection(first, finish)
 
 	if first == finish then
 		box.CursorPosition = first
+		self:invalidateCursor()
 
 		return
 	end
 
 	box.SelectionStart = first - 1 + SELECTION_BASE
 	box.SelectionEnd = finish - 1 + SELECTION_BASE
+	self:invalidateCursor()
 end
 
 function CodeEditor:isScriptInstance(instance)
@@ -3461,6 +3767,10 @@ function CodeEditor:tabWidthFor(name)
 end
 
 function CodeEditor:commitDocument(document)
+	if document.folds ~= nil and #document.folds > 0 then
+		self:unfoldAllFolds(document)
+	end
+
 	if document.committed == document.source then
 		return
 	end
@@ -3481,6 +3791,12 @@ function CodeEditor:commitDocument(document)
 
 		if ok and written then
 			document.committed = after
+			local versionOk, version = pcall(function()
+				return Filesystem:GetFileVersion(document.path)
+			end)
+			if versionOk then
+				document.fileVersion = version
+			end
 			if type(before) == "string" and before ~= after and not UI.history.isReplaying() then
 				local function restore(expected, source)
 					if Filesystem:ReadFile(document.path) ~= expected then
@@ -3549,12 +3865,6 @@ function CodeEditor:commitDocument(document)
 end
 
 function CodeEditor:scheduleCommit(document)
-	if document.path == nil then
-		self:commitDocument(document)
-
-		return
-	end
-
 	document.commitSerial = (document.commitSerial or 0) + 1
 
 	local serial = document.commitSerial
@@ -3688,7 +3998,7 @@ function CodeEditor:rebuildTabs()
 
 	self.TabStrip.CanvasSize = UDim2.fromOffset(x, 0)
 
-	UI.frame(self.TabStrip, UDim2.new(0, 0, 1, -1), UDim2.new(1, 0, 0, 1), C("border"), 0)
+	UI.separator(self.TabStrip, UDim2.new(0, 0, 1, -1), UDim2.new(1, 0, 0, 1), C("border"))
 
 	pcall(function()
 		local viewWidth = self.TabStrip.AbsoluteSize.X
@@ -3714,16 +4024,19 @@ function CodeEditor:loadDocument(document)
 		self.highlightedLanguage = document.language
 	end
 	self.statusText = nil
+	self.lastDiagnosedSource = nil
 	self.pendingCloser = nil
 	self.suppressTextSync = true
 	self.TextBox.Text = document.source
 	self.suppressTextSync = false
+	self.lastText = document.source
 
 	if document.cursor ~= nil and document.cursor >= 1 then
 		pcall(function()
 			self.TextBox.CursorPosition = math.min(document.cursor, #document.source + 1)
 		end)
 	end
+	self:invalidateCursor()
 
 	self:dismissSuggestions()
 	self:refreshDiagnostics()
@@ -3734,6 +4047,7 @@ function CodeEditor:loadDocument(document)
 		self:updateFindCount()
 	end
 
+	self:refreshFoldScan(document, true)
 	self:rebuildTabs()
 	self:updateVisibility()
 end
@@ -3744,6 +4058,7 @@ function CodeEditor:focusDocument(document)
 	end
 
 	if self.activeDocument ~= nil then
+		self:unfoldAllFolds(self.activeDocument)
 		self.activeDocument.source = self.TextBox.Text
 		self.activeDocument.cursor = self.TextBox.CursorPosition
 
@@ -3781,6 +4096,7 @@ function CodeEditor:closeDocument(document, silent)
 	local wasActive = document == self.activeDocument
 
 	if wasActive then
+		self:unfoldAllFolds(document)
 		document.source = self.TextBox.Text
 	end
 
@@ -4089,8 +4405,8 @@ function CodeEditor:updateStatus()
 	end
 
 	local box = self.TextBox
-	local text = box.Text
-	local cursor = math.max(box.CursorPosition or 1, 1)
+	local text = self.lastText or box.Text
+	local cursor = math.max(self:cursorPosition() or 1, 1)
 	local first, finish, hasSelection = self:getSelection()
 
 	if
@@ -4150,11 +4466,25 @@ end
 -- Intellisense (editor side) ------------------------------------------------------
 
 function CodeEditor:ensureAliases()
-	local text = self.TextBox.Text
+	local text = self.lastText or self.TextBox.Text
 
 	if self.aliasSource ~= text then
+		local now = os.clock()
+		if
+			self.aliasCache ~= nil
+			and self.aliasBuiltAt ~= nil
+			and now - self.aliasBuiltAt < 3
+		then
+			return self.aliasCache
+		end
+
 		self.aliasSource = text
-		self.aliasCache = collectAliases(text)
+		self.aliasBuiltAt = now
+		if #text <= 2000000 then
+			self.aliasCache = collectAliases(#text > 250000 and string.sub(text, 1, 250000) or text)
+		else
+			self.aliasCache = self.aliasCache or {}
+		end
 	end
 
 	return self.aliasCache
@@ -4164,8 +4494,22 @@ function CodeEditor:documentWords()
 	local source = self:activeSource()
 
 	if self.wordCacheSource ~= source then
+		local now = os.clock()
+		if
+			self.wordCache ~= nil
+			and self.wordCacheBuiltAt ~= nil
+			and now - self.wordCacheBuiltAt < 3
+		then
+			return self.wordCache
+		end
+
 		self.wordCacheSource = source
-		self.wordCache = collectDocumentWords(source)
+		self.wordCacheBuiltAt = now
+		if #source <= 2000000 then
+			self.wordCache = collectDocumentWords(#source > 250000 and string.sub(source, 1, 250000) or source)
+		else
+			self.wordCache = self.wordCache or {}
+		end
 	end
 
 	return self.wordCache
@@ -4253,9 +4597,22 @@ local function isTypePosition(text, position)
 		or string.match(before, "%f[%w_]function%f[^%w_].-[:][^=]*$") ~= nil
 end
 
-function CodeEditor:chainAtCursor(forced)
-	local text = self.TextBox.Text
-	local cursor = math.max(self.TextBox.CursorPosition or 1, 1)
+function CodeEditor:callContext(text, cursor)
+	if self._callCtxText == text and self._callCtxCursor == cursor then
+		return self._callCtxCallee, self._callCtxIndex, self._callCtxOpen
+	end
+	local callee, index, open = callContextAt(text, cursor)
+	self._callCtxText = text
+	self._callCtxCursor = cursor
+	self._callCtxCallee = callee
+	self._callCtxIndex = index
+	self._callCtxOpen = open
+	return callee, index, open
+end
+
+function CodeEditor:chainAtCursor(forced, textParam)
+	local text = textParam or self.lastText or self.TextBox.Text
+	local cursor = math.max(self:cursorPosition() or 1, 1)
 
 	local finish = cursor
 
@@ -4263,7 +4620,7 @@ function CodeEditor:chainAtCursor(forced)
 		finish += 1
 	end
 
-	local callee, argument, open = callContextAt(text, cursor)
+	local callee, argument, open = self:callContext(text, cursor)
 	if callee == "require" and argument == 0 and self:ensureAliases().require == nil then
 		local prefix = string.match(string.sub(text, open + 1, cursor - 1), "^%s*([%w_]*)$")
 		if prefix ~= nil then
@@ -4440,8 +4797,11 @@ function CodeEditor:collectCandidates(chain)
 		end
 	end
 
+	local firstChar = string.lower(string.sub(chain.prefix, 1, 1))
 	for _, word in ipairs(self:documentWords()) do
-		table.insert(candidates, word)
+		if firstChar == "" or string.find(string.lower(word.name), firstChar, 1, true) ~= nil then
+			table.insert(candidates, word)
+		end
 	end
 
 	return candidates
@@ -4452,7 +4812,7 @@ end
 -- the call it belongs to.
 function CodeEditor:followCursorMoves()
 	local box = self.TextBox
-	local cursor = box.CursorPosition
+	local cursor = self:cursorPosition()
 	if cursor == self.watchedCursor then
 		return
 	end
@@ -4461,7 +4821,7 @@ function CodeEditor:followCursorMoves()
 		self.watchedText = nil
 		return
 	end
-	local text = box.Text
+	local text = self.lastText or box.Text
 	local typed = text ~= self.watchedText
 	self.watchedText = text
 	if typed or self.applyingSuggestion then
@@ -4517,8 +4877,8 @@ function CodeEditor:updateSuggestionList()
 		return
 	end
 	local box = self.TextBox
-	local text = box.Text
-	local cursor = box.CursorPosition or 1
+	local text = self.lastText or box.Text
+	local cursor = self:cursorPosition() or 1
 	local directive = directiveAtCursor(text, cursor)
 
 	local forced = self.forceSuggest
@@ -4539,7 +4899,7 @@ function CodeEditor:updateSuggestionList()
 		return
 	end
 
-	local chain = directive or self:chainAtCursor(forced)
+	local chain = directive or self:chainAtCursor(forced, text)
 
 	if chain == nil then
 		self:dismissSuggestions()
@@ -4616,9 +4976,9 @@ end
 
 -- Detects a string-literal argument that has a known completion source, e.g. GetService("|"), Instance.new("|").
 function CodeEditor:stringArgumentAt(forced)
-	local text = self.TextBox.Text
-	local cursor = math.max(self.TextBox.CursorPosition or 1, 1)
-	local callee, index, open = callContextAt(text, cursor)
+	local text = self.lastText or self.TextBox.Text
+	local cursor = math.max(self:cursorPosition() or 1, 1)
+	local callee, index, open = self:callContext(text, cursor)
 
 	if callee == nil or index ~= 0 then
 		return nil
@@ -4741,19 +5101,23 @@ end
 
 function CodeEditor:updateTargets()
 	local anchor = self.TextBox.CaretScreenPosition or Vector2.new(0, 0)
-	local screen = workspace:GetWindowDimensions()
+	local rect = self:viewportRect()
+	local viewLeft = rect ~= nil and rect.x or 8
+	local viewTop = rect ~= nil and rect.y or 8
+	local viewRight = rect ~= nil and rect.right or workspace:GetWindowDimensions().X
+	local viewBottom = rect ~= nil and rect.bottom or workspace:GetWindowDimensions().Y
 
 	local popupHeight = self.popupSize.Y
 	local hintVisible = self.Hint.Visible
 	local diagnostic = self.diagnosticBounds
 	if diagnostic ~= nil and self.Popup.Visible then
 		local y = diagnostic.bottom + 3
-		local x = math.clamp(diagnostic.x, 8, math.max(8, screen.X - SUGGEST_WIDTH - 8))
+		local x = math.clamp(diagnostic.x, viewLeft, math.max(viewLeft, viewRight - SUGGEST_WIDTH - 8))
 		self.popupTarget = Vector2.new(x, y)
 		local hintY = y + popupHeight + 4
-		if hintVisible and hintY + self.hintHeight > screen.Y - 8 then
+		if hintVisible and hintY + self.hintHeight > viewBottom - 8 then
 			hintY = diagnostic.y - self.hintHeight - 4
-			if hintY < 8 then
+			if hintY < viewTop + 8 then
 				self.Hint.Visible = false
 			end
 		end
@@ -4765,17 +5129,17 @@ function CodeEditor:updateTargets()
 
 	local y = anchor.Y + SUGGEST_LINE_HEIGHT
 
-	if y + popupHeight > screen.Y - 8 then
-		y = math.max(8, anchor.Y - popupHeight - 4 - stack)
+	if y + popupHeight > viewBottom - 8 then
+		y = math.max(viewTop + 8, anchor.Y - popupHeight - 4 - stack)
 	end
 
-	local x = math.clamp(anchor.X, 8, math.max(8, screen.X - self.popupSize.X - 8))
+	local x = math.clamp(anchor.X, viewLeft, math.max(viewLeft, viewRight - self.popupSize.X - 8))
 
 	self.popupTarget = Vector2.new(x, y)
 
-	local hintY = hintVisible and (y - self.hintHeight - 4) or math.max(8, anchor.Y - self.hintHeight - 4)
+	local hintY = hintVisible and (y - self.hintHeight - 4) or math.max(viewTop + 8, anchor.Y - self.hintHeight - 4)
 
-	self.hintTarget = Vector2.new(x, math.max(8, hintY))
+	self.hintTarget = Vector2.new(x, math.clamp(hintY, viewTop + 8, math.max(viewTop + 8, viewBottom - self.hintHeight - 8)))
 end
 
 function CodeEditor:renderArgumentHint()
@@ -4783,7 +5147,7 @@ function CodeEditor:renderArgumentHint()
 		self:dismissArgumentHint()
 		return
 	end
-	local callee, index = callContextAt(self.TextBox.Text, self.TextBox.CursorPosition)
+	local callee, index = self:callContext(self.lastText or self.TextBox.Text, self:cursorPosition())
 
 	if callee == nil then
 		self:dismissArgumentHint()
@@ -4791,7 +5155,13 @@ function CodeEditor:renderArgumentHint()
 		return
 	end
 
-	local params, returns = lookupSignature(callee, self:ensureAliases(), self.activeDocument)
+	local aliases = self:ensureAliases()
+	local hintKey = callee .. "\0" .. index .. "\0" .. tostring(aliases)
+	if hintKey == self.hintKey and self.Hint.Visible then
+		return
+	end
+
+	local params, returns = lookupSignature(callee, aliases, self.activeDocument)
 
 	if params == nil then
 		self:dismissArgumentHint()
@@ -4810,6 +5180,8 @@ function CodeEditor:renderArgumentHint()
 	if current == nil and #params > 0 and params[#params] == "..." then
 		current = "..."
 	end
+
+	self.hintKey = hintKey
 
 	self.hintHeight = SUGGEST_ROW_HEIGHT + SUGGEST_PADDING
 
@@ -4861,6 +5233,7 @@ end
 
 function CodeEditor:dismissArgumentHint()
 	self.hintSignature = nil
+	self.hintKey = nil
 
 	if UI.isAlive(self.Hint) then
 		self.Hint.Visible = false
@@ -4894,48 +5267,94 @@ function CodeEditor:renderSuggestions()
 
 	self.Popup.Visible = true
 
-	UI.clear(self.PopupRows)
-
-	self.rows = {}
+	if self.suggestPool == nil then
+		self.suggestPool = {}
+	end
 
 	local first = self.suggestionScroll
 	local highlight = colorHex(C("accent"))
 	local rowWidth = SUGGEST_WIDTH - SUGGEST_PADDING * 2
 	local labelX = SUGGEST_ICON_SIZE + 12
 
+	self.rows = {}
+
 	for offset = 0, count - 1 do
 		local index = first + offset + 1
 		local suggestion = self.suggestions[index]
 		local isSelected = index == self.suggestionIndex
 
-		local row = UI.button(
-			self.PopupRows,
-			"",
-			UDim2.fromOffset(SUGGEST_PADDING, SUGGEST_PADDING + offset * SUGGEST_ROW_HEIGHT),
-			UDim2.fromOffset(rowWidth, SUGGEST_ROW_HEIGHT),
-			function()
-				self:acceptSuggestion(index)
-			end,
-			{
-				color = isSelected and C("selection") or C("surface"),
-				hoverColor = isSelected and C("selection") or C("selectionHover"),
-				radius = cornerRadius("xs"),
-				border = false,
-				selectable = false,
-			}
-		)
+		local slot = self.suggestPool[offset + 1]
+		if slot == nil then
+			slot = { index = index }
+			local row, _, record = UI.button(
+				self.PopupRows,
+				"",
+				UDim2.fromOffset(SUGGEST_PADDING, SUGGEST_PADDING + offset * SUGGEST_ROW_HEIGHT),
+				UDim2.fromOffset(rowWidth, SUGGEST_ROW_HEIGHT),
+				function()
+					self:acceptSuggestion(slot.index)
+				end,
+				{
+					color = C("surface"),
+					hoverColor = C("selectionHover"),
+					radius = cornerRadius("xs"),
+					border = false,
+					selectable = false,
+				}
+			)
+			slot.row = row
+			slot.record = record
+			slot.icon = UI.image(
+				row,
+				iconRoot .. "codicon-symbol-misc.svg",
+				UDim2.fromOffset(5, math.floor((SUGGEST_ROW_HEIGHT - SUGGEST_ICON_SIZE) / 2)),
+				UDim2.fromOffset(SUGGEST_ICON_SIZE, SUGGEST_ICON_SIZE)
+			)
+			slot.label = UI.label(
+				row,
+				"",
+				UDim2.fromOffset(labelX, 2),
+				UDim2.fromOffset(rowWidth - labelX - 6, SUGGEST_ROW_HEIGHT - 4),
+				fontSize("small"),
+				C("text")
+			)
+			pcall(function()
+				slot.label.RichText = true
+			end)
+			slot.detailLabel = UI.label(
+				row,
+				"",
+				UDim2.fromOffset(rowWidth - SUGGEST_DETAIL_WIDTH - 22, 2),
+				UDim2.fromOffset(SUGGEST_DETAIL_WIDTH, SUGGEST_ROW_HEIGHT - 4),
+				fontSize("caption"),
+				C("muted")
+			)
+			pcall(function()
+				slot.detailLabel.TextXAlignment = Enum.TextXAlignment.Right
+				slot.detailLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			end)
+			slot.detailLabel.Visible = false
+			slot.chevron = UI.image(
+				row,
+				iconRoot .. "codicon-chevron-right.svg",
+				UDim2.fromOffset(rowWidth - 18, math.floor((SUGGEST_ROW_HEIGHT - 14) / 2)),
+				UDim2.fromOffset(14, 14)
+			)
+			slot.chevron.ImageColor3 = C("subtext")
+			slot.chevron.Visible = false
+			table.insert(self.suggestPool, slot)
+		end
 
-		local icon = UI.image(
-			row,
-			iconRoot .. (KIND_ICONS[suggestion.kind] or "codicon-symbol-misc.svg"),
-			UDim2.fromOffset(5, math.floor((SUGGEST_ROW_HEIGHT - SUGGEST_ICON_SIZE) / 2)),
-			UDim2.fromOffset(SUGGEST_ICON_SIZE, SUGGEST_ICON_SIZE)
-		)
+		slot.index = index
+		slot.row.Visible = true
+		slot.row.Position = UDim2.fromOffset(SUGGEST_PADDING, SUGGEST_PADDING + offset * SUGGEST_ROW_HEIGHT)
+		slot.row.Size = UDim2.fromOffset(rowWidth, SUGGEST_ROW_HEIGHT)
+		slot.record.defaultColor = isSelected and C("selection") or C("surface")
+		UI.setButtonState(slot.record, isSelected and "selected" or nil)
 
-		icon.ImageColor3 = kindIconColor(suggestion.kind)
+		slot.icon.Image = iconRoot .. (KIND_ICONS[suggestion.kind] or "codicon-symbol-misc.svg")
+		slot.icon.ImageColor3 = kindIconColor(suggestion.kind)
 
-		-- Monaco shows the detail only on the focused row, with a "read more"
-		-- chevron while the details panel is closed.
 		local showDetail = isSelected and not details
 		local reserve = showDetail and (SUGGEST_DETAIL_WIDTH + 24) or 6
 		local text = highlightMatches(suggestion.name, suggestion.matches, highlight)
@@ -4943,59 +5362,48 @@ function CodeEditor:renderSuggestions()
 			text = "<s>" .. text .. "</s>"
 		end
 
-		local label = UI.label(
-			row,
-			text,
-			UDim2.fromOffset(labelX, 2),
-			UDim2.fromOffset(rowWidth - labelX - reserve, SUGGEST_ROW_HEIGHT - 4),
-			fontSize("small"),
-			suggestion.deprecated and C("muted") or C("text")
-		)
+		slot.label.Text = text
+		slot.label.TextColor3 = suggestion.deprecated and C("muted") or C("text")
+		slot.label.Size = UDim2.fromOffset(rowWidth - labelX - reserve, SUGGEST_ROW_HEIGHT - 4)
 
-		pcall(function()
-			label.RichText = true
-		end)
-
+		slot.detailLabel.Visible = showDetail
+		slot.chevron.Visible = showDetail
 		if showDetail then
-			local detailLabel = UI.label(
-				row,
-				(suggestion.deprecated and "deprecated " or "") .. (suggestion.detail or suggestion.kind or ""),
-				UDim2.fromOffset(rowWidth - SUGGEST_DETAIL_WIDTH - 22, 2),
-				UDim2.fromOffset(SUGGEST_DETAIL_WIDTH, SUGGEST_ROW_HEIGHT - 4),
-				fontSize("caption"),
-				C("muted")
-			)
-
-			pcall(function()
-				detailLabel.TextXAlignment = Enum.TextXAlignment.Right
-				detailLabel.TextTruncate = Enum.TextTruncate.AtEnd
-			end)
-
-			local chevron = UI.image(
-				row,
-				iconRoot .. "codicon-chevron-right.svg",
-				UDim2.fromOffset(rowWidth - 18, math.floor((SUGGEST_ROW_HEIGHT - 14) / 2)),
-				UDim2.fromOffset(14, 14)
-			)
-			chevron.ImageColor3 = C("subtext")
+			slot.detailLabel.Text = (suggestion.deprecated and "deprecated " or "")
+				.. (suggestion.detail or suggestion.kind or "")
 		end
 
-		table.insert(self.rows, row)
+		table.insert(self.rows, slot.row)
+	end
+
+	for slotIndex = count + 1, #self.suggestPool do
+		self.suggestPool[slotIndex].row.Visible = false
 	end
 
 	local total = #self.suggestions
 
 	if total > count then
+		if self.suggestThumb == nil then
+			self.suggestThumb = UI.frame(
+				self.PopupRows,
+				UDim2.new(1, -3, 0, SUGGEST_PADDING),
+				UDim2.fromOffset(2, 18),
+				C("subtext"),
+				1
+			)
+		end
 		local track = count * SUGGEST_ROW_HEIGHT
 		local thumb = math.max(18, math.floor(track * (count / total)))
-
-		UI.frame(
-			self.PopupRows,
-			UDim2.new(1, -3, 0, SUGGEST_PADDING + (track - thumb) * (first / (total - count))),
-			UDim2.fromOffset(2, thumb),
-			C("subtext"),
-			1
+		self.suggestThumb.Visible = true
+		self.suggestThumb.Position = UDim2.new(
+			1,
+			-3,
+			0,
+			SUGGEST_PADDING + (track - thumb) * (first / (total - count))
 		)
+		self.suggestThumb.Size = UDim2.fromOffset(2, thumb)
+	elseif self.suggestThumb ~= nil then
+		self.suggestThumb.Visible = false
 	end
 
 	self:renderSuggestionDetails()
@@ -5006,6 +5414,12 @@ function CodeEditor:renderSuggestionDetails()
 	if panel == nil then
 		return
 	end
+	local current = self.suggestions[self.suggestionIndex]
+	local detailsKey = self.suggestDetailsOpen == true and current or nil
+	if detailsKey ~= nil and detailsKey == self._detailsSuggestion and panel.Visible then
+		return
+	end
+	self._detailsSuggestion = detailsKey
 	UI.clear(panel)
 	local suggestion = self.suggestions[self.suggestionIndex]
 	panel.Visible = self.suggestDetailsOpen == true and suggestion ~= nil
@@ -5013,7 +5427,7 @@ function CodeEditor:renderSuggestionDetails()
 		return
 	end
 
-	UI.frame(panel, UDim2.fromOffset(0, 0), UDim2.new(0, 1, 1, 0), C("border"), 0)
+	UI.separator(panel, UDim2.fromOffset(0, 0), UDim2.new(0, 1, 1, 0), C("border"))
 
 	local heading = suggestion.detail or suggestion.kind or ""
 	if suggestion.params ~= nil then
@@ -5397,6 +5811,431 @@ function CodeEditor:selectFindMatch()
 	end
 
 	self:setSelection(match[1], match[2] + 1)
+
+	local line, column = lineColumn(self.TextBox.Text, match[1])
+	local moved = pcall(function()
+		self.TextBox:GoToLine(line, column, match[2] - match[1] + 1)
+	end)
+
+	if not moved then
+		self.TextBox.CursorPosition = match[2] + 1
+	end
+end
+
+function CodeEditor:refreshFoldScan(document, immediate)
+	if document ~= self.activeDocument or not UI.isAlive(self.TextBox) then
+		return
+	end
+
+	local function scan()
+		if self.destroyed or document ~= self.activeDocument or not UI.isAlive(self.TextBox) then
+			return
+		end
+		document.foldEntries = scanTableFolds(self.lastText or self.TextBox.Text)
+	end
+
+	if immediate then
+		scan()
+		return
+	end
+
+	self.foldScanSerial = (self.foldScanSerial or 0) + 1
+	local serial = self.foldScanSerial
+
+	task.delay(#(self.lastText or "") > 500000 and 0.5 or 0.15, function()
+		if serial == self.foldScanSerial then
+			scan()
+		end
+	end)
+end
+
+function CodeEditor:unfoldAllFolds(document)
+	if document == nil or document.folds == nil or #document.folds == 0 then
+		return
+	end
+
+	local unfolded = document.foldSource
+	document.folds = nil
+	document.foldSource = nil
+	document.lastFoldedText = nil
+
+	if unfolded == nil then
+		return
+	end
+
+	document.source = unfolded
+
+	if self.activeDocument == document and UI.isAlive(self.TextBox) then
+		self.suppressTextSync = true
+		self.foldingOperation = true
+		pcall(function()
+			self.TextBox:ReplaceRange(1, #self.TextBox.Text + 1, unfolded)
+		end)
+		self.suppressTextSync = false
+		self.foldingOperation = false
+		self.lastText = unfolded
+	end
+end
+
+function CodeEditor:restoreFoldedEdit(document)
+	local box = self.TextBox
+	local foldedBefore = document.lastFoldedText
+	local unfolded = document.foldSource
+
+	if foldedBefore == nil or unfolded == nil then
+		document.folds = nil
+		document.foldSource = nil
+		document.lastFoldedText = nil
+		return
+	end
+
+	local current = box.Text
+	local maxPrefix = math.min(#foldedBefore, #current)
+	local prefix = 0
+	while prefix < maxPrefix do
+		local blockEnd = math.min(maxPrefix, prefix + 8192)
+		if string.sub(foldedBefore, prefix + 1, blockEnd) ~= string.sub(current, prefix + 1, blockEnd) then
+			while prefix < blockEnd and string.byte(foldedBefore, prefix + 1) == string.byte(current, prefix + 1) do
+				prefix += 1
+			end
+			break
+		end
+		prefix = blockEnd
+	end
+
+	local suffix = 0
+	local maxSuffix = math.min(#foldedBefore - prefix, #current - prefix)
+	while suffix < maxSuffix do
+		local chunk = math.min(8192, maxSuffix - suffix)
+		local foldedFrom = #foldedBefore - suffix - chunk + 1
+		local currentFrom = #current - suffix - chunk + 1
+		if
+			string.sub(foldedBefore, foldedFrom, #foldedBefore - suffix)
+			~= string.sub(current, currentFrom, #current - suffix)
+		then
+			while suffix < maxSuffix
+				and string.byte(foldedBefore, #foldedBefore - suffix) == string.byte(current, #current - suffix)
+			do
+				suffix += 1
+			end
+			break
+		end
+		suffix += chunk
+	end
+
+	local function mapPos(count)
+		local foldedCursor = 0
+		local unfoldedCursor = 0
+
+		for _, fold in ipairs(document.folds or {}) do
+			local foldStartCount = fold.start - 1
+
+			if count <= foldStartCount then
+				return unfoldedCursor + (count - foldedCursor)
+			elseif count <= foldStartCount + 5 then
+				return unfoldedCursor + math.min(count - foldedCursor, #fold.original)
+			end
+
+			foldedCursor += 5
+			unfoldedCursor += #fold.original
+		end
+
+		return unfoldedCursor + (count - foldedCursor)
+	end
+
+	local editStart = mapPos(prefix)
+	local editEnd = mapPos(#foldedBefore - suffix)
+	local inserted = string.sub(current, prefix + 1, #current - suffix)
+	local newUnfolded = string.sub(unfolded, 1, editStart) .. inserted .. string.sub(unfolded, editEnd + 1)
+	local caret = math.clamp(editStart + #inserted + 1, 1, #newUnfolded + 1)
+
+	document.folds = nil
+	document.foldSource = nil
+	document.lastFoldedText = nil
+	document.source = newUnfolded
+
+	self.suppressTextSync = true
+	self.foldingOperation = true
+	pcall(function()
+		box:ReplaceRange(1, #current + 1, newUnfolded)
+	end)
+	self.suppressTextSync = false
+	self.foldingOperation = false
+
+	pcall(function()
+		box.CursorPosition = caret
+	end)
+	self.lastText = newUnfolded
+end
+
+function CodeEditor:foldTable(document, entry)
+	local box = self.TextBox
+
+	if document.foldSource == nil then
+		document.foldSource = box.Text
+	end
+
+	local segment = string.sub(box.Text, entry.startPos, entry.endPos)
+	if segment == "" then
+		return
+	end
+
+	local delta = 5 - #segment
+
+	self.suppressTextSync = true
+	self.foldingOperation = true
+	pcall(function()
+		box:ReplaceRange(entry.startPos, entry.endPos + 1, "{...}")
+	end)
+	self.suppressTextSync = false
+	self.foldingOperation = false
+
+	document.folds = document.folds or {}
+	for _, fold in ipairs(document.folds) do
+		if fold.start > entry.startPos then
+			fold.start += delta
+		end
+	end
+	table.insert(document.folds, { start = entry.startPos, original = segment })
+	table.sort(document.folds, function(a, b)
+		return a.start < b.start
+	end)
+
+	document.lastFoldedText = box.Text
+	self.lastText = box.Text
+	self:hideDiagnosticPopup()
+	self:refreshFoldScan(document, true)
+end
+
+function CodeEditor:unfoldFold(document, fold)
+	local box = self.TextBox
+
+	if string.sub(box.Text, fold.start, fold.start + 4) ~= "{...}" then
+		self:restoreFoldedEdit(document)
+		return
+	end
+
+	local delta = #fold.original - 5
+
+	self.suppressTextSync = true
+	self.foldingOperation = true
+	pcall(function()
+		box:ReplaceRange(fold.start, fold.start + 5, fold.original)
+	end)
+	self.suppressTextSync = false
+	self.foldingOperation = false
+
+	document.folds = document.folds or {}
+
+	for _, other in ipairs(document.folds) do
+		if other.start > fold.start then
+			other.start += delta
+		end
+	end
+
+	local foldIndex = table.find(document.folds, fold)
+	if foldIndex then
+		table.remove(document.folds, foldIndex)
+	end
+
+	if #document.folds == 0 then
+		document.folds = nil
+		document.foldSource = nil
+		document.lastFoldedText = nil
+	else
+		document.lastFoldedText = box.Text
+	end
+
+	self.lastText = box.Text
+	self:hideDiagnosticPopup()
+	self:refreshFoldScan(document, true)
+end
+
+function CodeEditor:toggleFoldAtLine(line)
+	local document = self.activeDocument
+
+	if document == nil or not UI.isAlive(self.TextBox) then
+		return
+	end
+
+	for _, fold in ipairs(document.folds or {}) do
+		if lineColumn(self.TextBox.Text, fold.start) == line then
+			self:unfoldFold(document, fold)
+			return
+		end
+	end
+
+	self:refreshFoldScan(document, true)
+
+	for _, entry in ipairs(document.foldEntries or {}) do
+		if entry.startLine == line then
+			self:foldTable(document, entry)
+			return
+		end
+	end
+end
+
+function CodeEditor:updateFoldArrows()
+	local document = self.activeDocument
+	local box = self.TextBox
+
+	if document == nil or not UI.isAlive(box) or not box.Visible then
+		if self.FoldArrows then
+			for _, button in ipairs(self.FoldArrows) do
+				button.Visible = false
+			end
+			self._foldShown = {}
+		end
+		return
+	end
+
+	if self.FoldArrows == nil then
+		self.FoldArrows = {}
+		self.FoldArrowImages = {}
+		self.FoldArrowLines = {}
+		self._foldShown = {}
+
+		for slot = 1, 40 do
+			local slotIndex = slot
+			local button, _, image = UI.iconButton(
+				self.SuggestionLayer,
+				"builtin://icons/ArrowDown.svg",
+				UDim2.fromOffset(0, 0),
+				UDim2.fromOffset(14, 14),
+				function()
+					local foldLine = self.FoldArrowLines[slotIndex]
+					if foldLine ~= nil then
+						self:toggleFoldAtLine(foldLine)
+					end
+				end,
+				{ variant = "ghost", size = "xs", iconSize = 10, paddingX = 0, accessibleLabel = "Toggle fold" }
+			)
+			button.Visible = false
+			self.FoldArrows[slot] = button
+			self.FoldArrowImages[slot] = image
+		end
+	end
+
+	local lineHeight = math.max(box.TextSize * 1.35, box.TextSize + 4)
+	local padding = 8
+	pcall(function()
+		padding = box.EditorPadding or padding
+	end)
+
+	local scrollY = 0
+	pcall(function()
+		scrollY = box.ScrollY or 0
+	end)
+
+	local topY = box.AbsolutePosition.Y
+	local bottomY = topY + box.AbsoluteSize.Y
+	local text = self.lastText or box.Text
+
+	if
+		document.foldLinesText ~= text
+		or document.foldLinesFolds ~= document.folds
+		or document.foldLinesEntries ~= document.foldEntries
+	then
+		local starts = { 1 }
+		local scanPos = 1
+		while true do
+			local newline = string.find(text, "\n", scanPos, true)
+			if newline == nil then
+				break
+			end
+			table.insert(starts, newline + 1)
+			scanPos = newline + 1
+		end
+
+		local function lineOfPos(position)
+			local lo, hi = 1, #starts
+			while lo < hi do
+				local mid = math.floor((lo + hi + 1) / 2)
+				if starts[mid] <= position then
+					lo = mid
+				else
+					hi = mid - 1
+				end
+			end
+			return lo
+		end
+
+		local byLine = {}
+		for _, fold in ipairs(document.folds or {}) do
+			byLine[lineOfPos(fold.start)] = true
+		end
+		for _, entry in ipairs(document.foldEntries or {}) do
+			if byLine[entry.startLine] == nil then
+				byLine[entry.startLine] = false
+			end
+		end
+
+		local lines = {}
+		for line in pairs(byLine) do
+			table.insert(lines, { line = line, folded = byLine[line] })
+		end
+		table.sort(lines, function(a, b)
+			return a.line < b.line
+		end)
+
+		document.foldLines = lines
+		document.foldLinesText = text
+		document.foldLinesFolds = document.folds
+		document.foldLinesEntries = document.foldEntries
+	end
+
+	local lines = document.foldLines or {}
+	local used = 0
+
+	local firstIndex = 1
+	if #lines > 0 then
+		local lo, hi = 1, #lines
+		while lo < hi do
+			local mid = math.floor((lo + hi) / 2)
+			local yMid = topY + padding + (lines[mid].line - 1) * lineHeight - scrollY
+			if yMid + lineHeight >= topY then
+				hi = mid
+			else
+				lo = mid + 1
+			end
+		end
+		firstIndex = lo
+	end
+
+	for index = firstIndex, #lines do
+		local item = lines[index]
+		local y = topY + padding + (item.line - 1) * lineHeight - scrollY
+
+		if y > bottomY then
+			break
+		end
+
+		if y + lineHeight >= topY then
+			used += 1
+
+			local button = self.FoldArrows[used]
+			if button ~= nil then
+				local previous = self._foldShown[used]
+				if previous == nil or previous.line ~= item.line or previous.folded ~= item.folded or previous.y ~= y then
+					self._foldShown[used] = { line = item.line, folded = item.folded, y = y }
+					self.FoldArrowLines[used] = item.line
+					button.Visible = true
+					button.Position = UDim2.fromOffset(box.AbsolutePosition.X + 2, y + 2)
+					self.FoldArrowImages[used].Image = item.folded
+							and "builtin://icons/ArrowRight.svg"
+						or "builtin://icons/ArrowDown.svg"
+				end
+			end
+		end
+	end
+
+	for slot = used + 1, #self.FoldArrows do
+		if self.FoldArrows[slot].Visible then
+			self.FoldArrows[slot].Visible = false
+		end
+		self.FoldArrowLines[slot] = nil
+		self._foldShown[slot] = nil
+	end
 end
 
 function CodeEditor:updateFindCount()
@@ -5563,16 +6402,43 @@ function CodeEditor:openFind(withReplace)
 	self:runFind(0)
 end
 
+function CodeEditor:viewportRect()
+	local box = self.TextBox
+
+	if not UI.isAlive(box) then
+		return nil
+	end
+
+	local position = box.AbsolutePosition
+	local size = box.AbsoluteSize
+
+	if size.X <= 0 or size.Y <= 0 then
+		return nil
+	end
+
+	return {
+		x = position.X,
+		y = position.Y,
+		right = position.X + size.X,
+		bottom = position.Y + size.Y,
+		width = size.X,
+		height = size.Y,
+	}
+end
+
 function CodeEditor:placeFindWidget()
+	local rect = self:viewportRect()
 	local screen = workspace:GetWindowDimensions()
-	local y = math.max(8, TAB_STRIP_HEIGHT + 12)
+	local right = rect ~= nil and rect.right or screen.X
+	local top = rect ~= nil and rect.y or 0
+	local y = top + TAB_STRIP_HEIGHT + 12
 
 	if self.findVisible and UI.isAlive(self.Find) then
-		self.Find.Position = UDim2.fromOffset(math.max(8, screen.X - FIND_WIDTH - 16), y)
+		self.Find.Position = UDim2.fromOffset(math.max((rect ~= nil and rect.x or 8), right - FIND_WIDTH - 16), y)
 	end
 
 	if self.goToVisible and UI.isAlive(self.GoTo) then
-		self.GoTo.Position = UDim2.fromOffset(math.max(8, screen.X - GOTO_WIDTH - 16), y)
+		self.GoTo.Position = UDim2.fromOffset(math.max((rect ~= nil and rect.x or 8), right - GOTO_WIDTH - 16), y)
 	end
 end
 
@@ -5916,18 +6782,18 @@ function CodeEditor:autoEnd(text, cursor)
 	self.lastText = box.Text
 end
 
-function CodeEditor:autoEdit()
+function CodeEditor:autoEdit(newText, oldText, cursorParam)
 	local closeBrackets = Preferences.get("autoClosingBrackets")
 	local closeQuotes = Preferences.get("autoClosingQuotes")
 	local autoEnd = self:isLuauDocument() and Preferences.get("autoIndent") and AUTO_END_BLOCKS
 	if self.applyingSuggestion or not (closeBrackets or closeQuotes or autoEnd) then
-		return
+		return false
 	end
 
 	local box = self.TextBox
-	local old = self.lastText or ""
-	local text = box.Text
-	local cursor = math.max(box.CursorPosition or 1, 1)
+	local old = oldText or self.lastText or ""
+	local text = newText or box.Text
+	local cursor = math.max(cursorParam or self:cursorPosition() or 1, 1)
 	local _, _, hasSelection = self:getSelection()
 
 	if hasSelection then
@@ -5937,9 +6803,11 @@ function CodeEditor:autoEdit()
 	end
 
 	if #text == #old + 1 and cursor >= 2 then
+		local windowFrom = math.max(1, cursor - 66)
+		local suffixEnd = math.min(#text, cursor + 63)
 		if
-			string.sub(text, 1, cursor - 2) ~= string.sub(old, 1, cursor - 2)
-			or string.sub(text, cursor) ~= string.sub(old, cursor - 1)
+			string.sub(text, windowFrom, cursor - 2) ~= string.sub(old, windowFrom, cursor - 2)
+			or string.sub(text, cursor, suffixEnd) ~= string.sub(old, cursor - 1, suffixEnd - 1)
 		then
 			self.pendingCloser = nil
 
@@ -5956,7 +6824,7 @@ function CodeEditor:autoEdit()
 				box:ReplaceRange(cursor, cursor + 1, "")
 				self.lastText = box.Text
 
-				return
+				return true
 			end
 		end
 
@@ -5991,6 +6859,8 @@ function CodeEditor:autoEdit()
 		box.CursorPosition = cursor
 		self.pendingCloser = cursor
 		self.lastText = box.Text
+
+		return true
 	elseif #text == #old - 1 then
 		self.pendingCloser = nil
 
@@ -5998,9 +6868,11 @@ function CodeEditor:autoEdit()
 			return
 		end
 
+		local windowFrom = math.max(1, cursor - 66)
+		local suffixEnd = math.min(#text, cursor + 63)
 		if
-			string.sub(text, 1, cursor - 1) ~= string.sub(old, 1, cursor - 1)
-			or string.sub(text, cursor) ~= string.sub(old, cursor + 1)
+			string.sub(text, windowFrom, cursor - 1) ~= string.sub(old, windowFrom, cursor - 1)
+			or string.sub(text, cursor, suffixEnd) ~= string.sub(old, cursor + 1, suffixEnd + 1)
 		then
 			return
 		end
@@ -6017,6 +6889,8 @@ function CodeEditor:autoEdit()
 		then
 			box:ReplaceRange(cursor, cursor + 1, "")
 			self.lastText = box.Text
+
+			return true
 		end
 	else
 		self.pendingCloser = nil
@@ -6222,17 +7096,21 @@ function CodeEditor:placeDiagnosticPopup()
 		return
 	end
 
-	local screen = workspace:GetWindowDimensions()
+	local rect = self:viewportRect()
+	local viewLeft = rect ~= nil and rect.x or 8
+	local viewTop = rect ~= nil and rect.y or 8
+	local viewRight = rect ~= nil and rect.right or workspace:GetWindowDimensions().X
+	local viewBottom = rect ~= nil and rect.bottom or workspace:GetWindowDimensions().Y
 	local width = self.diagnosticSize.X
 	local reserved = self.Popup.Visible and (self.popupSize.Y + 3) or 0
-	local height = math.min(self.diagnosticSize.Y, math.max(1, screen.Y - 16 - reserved))
-	local x = math.clamp(anchor.X, 8, math.max(8, screen.X - width - 8))
-	local maxY = math.max(8, screen.Y - 8 - height - reserved)
+	local height = math.min(self.diagnosticSize.Y, math.max(1, viewBottom - viewTop - 16 - reserved))
+	local x = math.clamp(anchor.X, viewLeft, math.max(viewLeft, viewRight - width - 8))
+	local maxY = math.max(viewTop + 8, viewBottom - 8 - height - reserved)
 	local y = anchor.Y + SUGGEST_LINE_HEIGHT + 2
 	if y > maxY then
-		y = math.clamp(anchor.Y - height - 4, 8, maxY)
+		y = math.clamp(anchor.Y - height - 4, viewTop + 8, maxY)
 	end
-	x, y = math.floor(x), math.floor(math.max(8, y))
+	x, y = math.floor(x), math.floor(math.max(viewTop + 8, y))
 	self.diagnosticBounds = { x = x, y = y, bottom = y + height }
 	self.DiagnosticPopup.Size = UDim2.fromOffset(width, height)
 	self.DiagnosticPopup.Position = UDim2.fromOffset(x, y)
@@ -6265,9 +7143,17 @@ function CodeEditor:updateAutomaticDiagnostic()
 	if self.diagnosticPinned or (self.diagnosticShown ~= nil and not self.diagnosticAutomatic) then
 		return
 	end
+	local box = self.TextBox
+	local cursor = math.max(self:cursorPosition() or 1, 1)
+	local text = self.lastText or box.Text
+	if cursor == self.autoDiagCursor and text == self.autoDiagText and self.diagnostics == self.autoDiagList then
+		return
+	end
+	self.autoDiagCursor = cursor
+	self.autoDiagText = text
+	self.autoDiagList = self.diagnostics
 	if UI.isAlive(self.Popup) and self.Popup.Visible and UI.shared().scriptDiagnostics then
-		local box = self.TextBox
-		local line = lineColumn(box.Text, math.max(box.CursorPosition or 1, 1))
+		local line = lineColumn(text, cursor)
 		for _, diagnostic in ipairs(self.diagnostics or {}) do
 			if diagnostic.Line == line and diagnostic.Kind ~= "Lint warning" then
 				self:showDiagnosticPopup(diagnostic, true)
@@ -6310,7 +7196,7 @@ function CodeEditor:refreshDiagnostics()
 		return
 	end
 
-	local source = self.TextBox.Text
+	local source = self.lastText or self.TextBox.Text
 	local document = self.activeDocument
 	self.diagnosticSerial += 1
 
@@ -6325,7 +7211,7 @@ function CodeEditor:refreshDiagnostics()
 
 	local serial = self.diagnosticSerial
 
-	task.delay(DIAGNOSTIC_DELAY, function()
+	task.delay(#source > 300000 and 1.0 or DIAGNOSTIC_DELAY, function()
 		if
 			self.destroyed
 			or serial ~= self.diagnosticSerial
@@ -6336,13 +7222,23 @@ function CodeEditor:refreshDiagnostics()
 			return
 		end
 
-		local ok, results = pcall(function()
-			return LuauService:TypeCheck(source, typeCheckResolver(document, source))
-		end)
+		if source == self.lastDiagnosedSource then
+			return
+		end
+
+		local useTypeCheck = #source <= 300000
+		local ok, results
+		if useTypeCheck then
+			ok, results = pcall(function()
+				return LuauService:TypeCheck(source, typeCheckResolver(document, source))
+			end)
+		else
+			ok, results = false, "source too large for type checking"
+		end
 		self.typeCheckUnavailable = not ok or type(results) ~= "table"
 		if self.typeCheckUnavailable then
 			local shared = UI.shared()
-			if not shared.typeCheckWarned then
+			if not shared.typeCheckWarned and useTypeCheck then
 				shared.typeCheckWarned = true
 				warn(
 					"Type checking is unavailable, so scripts are only checked for syntax errors: "
@@ -6396,6 +7292,7 @@ function CodeEditor:refreshDiagnostics()
 				break
 			end
 		end
+		self.lastDiagnosedSource = source
 		self.TextBox:SetDiagnostics(diagnostics)
 
 		self:hideDiagnosticPopup()
@@ -6816,12 +7713,91 @@ function CodeEditor:showHoverAtCursor()
 end
 
 function CodeEditor:showCommandPalette()
-	local palette = self.commandPalette
-	if palette and palette.open then
-		palette:open(self)
+	if self.commandPalette and self.commandPalette:IsOpen() then
+		self.commandPalette:Close()
 		return true
 	end
-	return false
+
+	if not self.commandPalette then
+		local editor = self
+		self.commandPalette = UI.commandPalette({
+			placeholder = "Type a command or search…",
+			items = {
+				{
+					id = "find",
+					label = "Find",
+					group = "Editor",
+					shortcut = "Ctrl+F",
+					command = function()
+						editor:openFind(false)
+					end,
+				},
+				{
+					id = "replace",
+					label = "Find and Replace",
+					group = "Editor",
+					shortcut = "Ctrl+H",
+					command = function()
+						editor:openFind(true)
+					end,
+				},
+				{
+					id = "symbols",
+					label = "Go to Symbol",
+					group = "Navigation",
+					shortcut = "Ctrl+Shift+O",
+					command = function()
+						editor:showSymbols()
+					end,
+				},
+				{
+					id = "rename",
+					label = "Rename Symbol",
+					group = "Editor",
+					shortcut = "F2",
+					command = function()
+						editor:renameSymbol()
+					end,
+				},
+				{
+					id = "format",
+					label = "Format Document",
+					group = "Editor",
+					command = function()
+						editor:formatDocument()
+					end,
+				},
+				{
+					id = "comment",
+					label = "Toggle Line Comment",
+					group = "Editor",
+					command = function()
+						editor:toggleComment()
+					end,
+				},
+				{
+					id = "case",
+					label = "Cycle Case",
+					group = "Editor",
+					command = function()
+						editor:toggleCase()
+					end,
+				},
+				{
+					id = "reopen",
+					label = "Reopen Closed Editor",
+					group = "Navigation",
+					shortcut = "Ctrl+Shift+T",
+					command = function()
+						editor:reopenClosed()
+					end,
+				},
+			},
+		})
+	end
+
+	self.commandPalette:Open()
+	return true
 end
 
 function CodeEditor:handleVim(key)
@@ -6881,16 +7857,63 @@ end
 
 function CodeEditor:wireEditor()
 	self:connect(self.TextBox.TextChanged, function()
+		local text = self.TextBox.Text
+
 		if self.suppressTextSync then
-			self.lastText = self.TextBox.Text
+			self.lastText = text
 
 			return
 		end
 
-		self:autoEdit()
+		local previousText = self.lastText
+		self.lastText = text
+		local cursorPos = nil
+		local cachedCursor = self._cursorCache
+		if cachedCursor ~= nil and previousText ~= nil then
+			local windowFrom = math.max(1, cachedCursor - 66)
+			if #text == #previousText + 1 then
+				local windowEnd = math.min(#text, cachedCursor + 63)
+				if
+					string.sub(text, windowFrom, cachedCursor - 1)
+						== string.sub(previousText, windowFrom, cachedCursor - 1)
+					and string.sub(text, cachedCursor + 1, windowEnd)
+						== string.sub(previousText, cachedCursor, windowEnd - 1)
+				then
+					cursorPos = cachedCursor + 1
+				end
+			elseif #text == #previousText - 1 and cachedCursor >= 2 then
+				local windowEnd = math.min(#text, cachedCursor + 62)
+				if
+					string.sub(text, windowFrom, cachedCursor - 2)
+						== string.sub(previousText, windowFrom, cachedCursor - 2)
+					and string.sub(text, cachedCursor - 1, windowEnd)
+						== string.sub(previousText, cachedCursor, windowEnd + 1)
+				then
+					cursorPos = cachedCursor - 1
+				end
+			end
+		end
+		if cursorPos == nil then
+			cursorPos = self.TextBox.CursorPosition
+		end
+		self._cursorCache = cursorPos
+		self._cursorAt = os.clock()
+		self._selCacheAt = nil
+
+		if
+			self.activeDocument ~= nil
+			and self.activeDocument.folds ~= nil
+			and #self.activeDocument.folds > 0
+			and not self.foldingOperation
+		then
+			self:restoreFoldedEdit(self.activeDocument)
+			text = self.lastText
+		end
+
+		local autoChanged = self:autoEdit(text, previousText, cursorPos)
 
 		if self.activeDocument ~= nil then
-			self.activeDocument.source = self.TextBox.Text
+			self.activeDocument.source = text
 			self:updateShaderStatus(self.activeDocument)
 
 			self:scheduleCommit(self.activeDocument)
@@ -6913,7 +7936,16 @@ function CodeEditor:wireEditor()
 			self:updateGoToHint()
 		end
 
-		self.lastText = self.TextBox.Text
+		if self.activeDocument ~= nil then
+			self:refreshFoldScan(self.activeDocument)
+		end
+
+		if autoChanged then
+			self.lastText = self.TextBox.Text
+			if self.activeDocument ~= nil then
+				self.activeDocument.source = self.lastText
+			end
+		end
 	end)
 
 	self:connect(self.findInput.TextChanged, function()
@@ -6987,10 +8019,26 @@ function CodeEditor:wireEditor()
 	end)
 
 	self:connect(self.TextBox.MouseMoved, function(x, y)
+		self:invalidateCursor()
 		self.lastMouse = Vector2.new(x, y)
 
 		local absolute = self.TextBox.AbsolutePosition
-		local hit = self.TextBox:DiagnosticAtPoint(x - absolute.X, y - absolute.Y)
+		local point = Vector2.new(x - absolute.X, y - absolute.Y)
+
+		local positionOk, position = pcall(function()
+			return self.TextBox:PositionAtPoint(point.X, point.Y)
+		end)
+		if not positionOk then
+			position = nil
+		end
+		if position ~= nil then
+			if position == self.lastHoverPosition then
+				return
+			end
+			self.lastHoverPosition = position
+		end
+
+		local hit = self.TextBox:DiagnosticAtPoint(point.X, point.Y)
 		local current = self.currentDiagnostic
 
 		if
@@ -7011,38 +8059,56 @@ function CodeEditor:wireEditor()
 			end
 			self:showDiagnosticPopup(hit)
 		elseif not self.diagnosticPinned then
-			self:hideDiagnosticPopup()
-			if self:isLuauDocument() and Preferences.get("hoverDocumentation") then
-				local point = Vector2.new(x - absolute.X, y - absolute.Y)
-				local ok, position = pcall(function()
-					return self.TextBox:PositionAtPoint(point.X, point.Y)
-				end)
-				if ok and position then
-					local first, finish = identifierAt(self.TextBox.Text, position)
-					if first then
-						local text = self.TextBox.Text
-						local word = string.sub(text, first, finish - 1)
-						local receiver = string.match(string.sub(text, 1, first - 1), "([%w_%.:]+[%.:])$") or ""
-						local params, returns =
-							lookupSignature(receiver .. word, self:ensureAliases(), self.activeDocument)
-						if params then
-							self:showDiagnosticPopup({
-								Kind = "API documentation",
-								Line = 1,
-								Column = 1,
-								Message = word
-									.. "("
-									.. table.concat(params, ", ")
-									.. ")"
-									.. (returns and " → " .. returns or ""),
-								Hover = true,
-							})
-						end
-					end
+			if not (self:isLuauDocument() and Preferences.get("hoverDocumentation")) or position == nil then
+				self:hideDiagnosticPopup()
+				return
+			end
+
+			local text = self.lastText or self.TextBox.Text
+			local first, finish = identifierAt(text, position)
+			if not first then
+				self.lastHoverKey = nil
+				self.lastHoverDiagnostic = nil
+				self:hideDiagnosticPopup()
+				return
+			end
+
+			local word = string.sub(text, first, finish - 1)
+			local receiver = string.match(string.sub(text, 1, first - 1), "([%w_%.:]+[%.:])$") or ""
+			local hoverKey = receiver .. word .. "\0" .. (self.aliasSource or "")
+
+			if hoverKey == self.lastHoverKey then
+				if self.lastHoverDiagnostic ~= nil then
+					self:showDiagnosticPopup(self.lastHoverDiagnostic)
 				end
+				return
+			end
+
+			self.lastHoverKey = hoverKey
+			self.lastHoverDiagnostic = nil
+
+			local params, returns =
+				lookupSignature(receiver .. word, self:ensureAliases(), self.activeDocument)
+			if params then
+				local diagnostic = {
+					Kind = "API documentation",
+					Line = 1,
+					Column = 1,
+					Message = word
+						.. "("
+						.. table.concat(params, ", ")
+						.. ")"
+						.. (returns and " → " .. returns or ""),
+					Hover = true,
+				}
+				self.lastHoverDiagnostic = diagnostic
+				self:showDiagnosticPopup(diagnostic)
+			else
+				self:hideDiagnosticPopup()
 			end
 		end
 	end)
+
 
 	self:connect(self.TextBox.MouseLeave, function()
 		if not self.diagnosticPinned then
@@ -7051,6 +8117,7 @@ function CodeEditor:wireEditor()
 	end)
 
 	self:connect(self.TextBox.KeyDown, function(input)
+		self:invalidateCursor()
 		local keyCode = input and input.KeyCode
 
 		if keyCode == nil then

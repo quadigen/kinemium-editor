@@ -13,10 +13,6 @@ local position = UDim2.new(0.5, 0, 0.5, 0)
 
 local MarketplaceWindow, _, _, Marketplace_windowControls =
 	UI.window("Marketplace", position, UDim2.new(0.65, 0, 0.82, 0), "Marketplace", {
-		tabs = {
-			"Marketplace",
-		},
-		selectedTab = "Marketplace",
 		closable = true,
 	})
 MarketplaceWindow.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -25,10 +21,6 @@ MarketplaceWindow.Parent = UI.widgetOverlay()
 UI.keepBelowRibbon(MarketplaceWindow)
 
 local CreditsWindow, _, _, Credits_windowControls = UI.window("Credits", position, size, "Credits", {
-	tabs = {
-		"Credits",
-	},
-	selectedTab = "Credits",
 	closable = true,
 })
 CreditsWindow.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -38,10 +30,6 @@ UI.keepBelowRibbon(CreditsWindow)
 
 local SettingsWindow, _, _, Settings_windowControls =
 	UI.window("Settings", position, UDim2.new(0.5, 0, 0.9, 0), "Settings", {
-		tabs = {
-			"Settings",
-		},
-		selectedTab = "Settings",
 		closable = true,
 	})
 SettingsWindow.AnchorPoint = Vector2.new(0.5, 0.5)

@@ -23,6 +23,11 @@ return {
 			route = "toggle_output",
 		},
 		{
+			name = "Source Control",
+			icon = "Settings.svg",
+			route = "toggle_sourcecontrol",
+		},
+		{
 			name = "Scenes",
 			icon = "Workspace.svg",
 			callback = function()

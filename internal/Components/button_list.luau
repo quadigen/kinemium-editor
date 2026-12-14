@@ -220,12 +220,16 @@ return function(ctx)
 							paddingX = paddingX,
 							textY = 0,
 							enabled = enabled,
+							hoveringEnabled = false,
 						}
 					)
 
 					button.Name = tostring(id)
 					button.LayoutOrder = index
 					button.BackgroundTransparency = 1
+					record.bgTransparency = 1
+					record.hoverTransparency = 1
+					record.pressedTransparency = 1
 
 					local labelX = paddingX
 					if icon then

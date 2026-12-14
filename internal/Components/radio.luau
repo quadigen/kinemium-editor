@@ -33,6 +33,8 @@ return function(ctx)
 			record.defaultColor = base
 
 			circle.BackgroundColor3 = base
+			circle.BackgroundTransparency = enabled and 0 or 0.45
+			dot.BackgroundTransparency = enabled and 0 or 0.45
 
 			if stroke then
 				stroke.Color = value and (options.selectedBorderColor or colors.accent)
@@ -142,6 +144,7 @@ return function(ctx)
 
 			record.enabled = enabled
 			circle.Active = enabled
+			circle.Selectable = enabled
 			textButton.Active = enabled
 			textButton.Selectable = enabled
 

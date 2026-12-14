@@ -50,12 +50,13 @@ return function(ctx)
 		box:FindFirstChildOfClass("UISquircle").Parent = cell
 		stroke.Parent = cell
 		local color = options.prefixColor or UI.axisColors[prefix] or UI.tokens.color.muted
+		local stripLuminance = 0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B
 		local strip = UI.create("TextButton", {
 			Name = "Prefix", Text = prefix, Position = UDim2.fromOffset(0, 0),
 			Size = UDim2.new(0, width, 1, 0), BackgroundColor3 = color,
 			BorderSizePixel = 0, AutoButtonColor = false, Active = true, InputSink = true,
 			TextSize = options.textSize or UI.tokens.type.caption,
-			TextColor3 = Color3.fromRGB(27, 31, 38),
+			TextColor3 = stripLuminance > 0.45 and Color3.fromRGB(20, 22, 26) or Color3.new(1, 1, 1),
 		}, cell)
 		if options.scrub then
 			pcall(function()
@@ -64,6 +65,9 @@ return function(ctx)
 		end
 		-- Clicking without dragging still opens the editable text field.
 		strip.Activated:Connect(function()
+			if options.enabled == false or options.disabled == true then
+				return
+			end
 			if options.onPrefixClick and options.onPrefixClick() then
 				return
 			end
@@ -74,6 +78,11 @@ return function(ctx)
 
 	function UI.input(parent, placeholder, position, size, options)
 		options = options or {}
+
+		local state = {
+			enabled = options.enabled ~= false and options.disabled ~= true,
+			invalid = options.invalid == true,
+		}
 
 		local field = UI.create("TextBox", {
 
@@ -97,7 +106,7 @@ return function(ctx)
 
 			TextTransparency = options.textTransparency or 0,
 
-			TextEditable = options.textEditable ~= false,
+			TextEditable = state.enabled and options.textEditable ~= false,
 
 			ClearTextOnFocus = options.clearTextOnFocus == true,
 
@@ -113,10 +122,10 @@ return function(ctx)
 
 			FocusColor3 = options.focusColor or UI.tokens.color.focus,
 
-			Active = true,
+			Active = state.enabled,
 
 			InputSink = true,
-			Selectable = true,
+			Selectable = state.enabled,
 		}, parent)
 
 		if UI.registerFocusable then
@@ -126,13 +135,13 @@ return function(ctx)
 			UI.setAccessibleName(field, options.accessibleLabel or placeholder or options.name, options.accessibleHint)
 		end
 
-		local squircle = Instance.new("UISquircle")
-		squircle.Parent = field
+		UI.corner(field, options.radius or UI.tokens.radius.sm, options.radius == nil and "sm" or nil)
 
 		local stroke = UI.stroke(
 			field,
-			options.borderColor or UI.tokens.color.border,
-			options.strokeThickness or 1,
+			state.invalid and (options.invalidColor or UI.tokens.color.error)
+				or (options.borderColor or UI.tokens.color.border),
+			options.strokeThickness or (state.invalid and (UI.metrics.ringWidth or 2) or (UI.metrics.strokeWidth or 1)),
 			options.strokeTransparency or 0
 		)
 
@@ -144,6 +153,9 @@ return function(ctx)
 		local baseTransparency = stroke.Transparency
 
 		local function focusColor()
+			if state.invalid then
+				return options.invalidColor or UI.tokens.color.error
+			end
 			return options.focusColor or UI.tokens.color.focus
 		end
 
@@ -153,6 +165,29 @@ return function(ctx)
 			local targetTransparency = options.focusTransparency or 0
 
 			stroke.Transparency = baseTransparency + (targetTransparency - baseTransparency) * focusAlpha
+		end
+
+		local function repaint()
+			local colors = UI.tokens.color
+			if state.invalid then
+				baseColor = options.invalidColor or colors.error
+			else
+				baseColor = options.borderColor or colors.border
+			end
+			baseTransparency = options.strokeTransparency or 0
+			stroke.Thickness = options.strokeThickness
+				or (state.invalid and (UI.metrics.ringWidth or 2) or (UI.metrics.strokeWidth or 1))
+			field.TextEditable = state.enabled and options.textEditable ~= false
+			field.Active = state.enabled
+			field.Selectable = state.enabled
+			if state.enabled then
+				field.BackgroundTransparency = options.bgTransparency or 0
+				field.TextColor3 = options.textColor or colors.text
+			else
+				field.BackgroundTransparency = (options.bgTransparency or 0) + 0.35
+				field.TextColor3 = colors.muted
+			end
+			applyFocus()
 		end
 
 		local focusTask = ctx.animations.newTask(function(dt)
@@ -190,6 +225,9 @@ return function(ctx)
 		end
 
 		local function handleFocus()
+			if not state.enabled then
+				return
+			end
 			if focusTarget == 1 or not UI.isAlive(field) or not field:IsFocused() then
 				return
 			end
@@ -217,6 +255,28 @@ return function(ctx)
 			focusTask:Destroy()
 		end)
 
-		return field, field, stroke
+		local controller = { field = field, stroke = stroke }
+
+		function controller.SetEnabled(enabled)
+			state.enabled = enabled == true
+			repaint()
+		end
+
+		function controller.SetInvalid(invalid)
+			state.invalid = invalid == true
+			repaint()
+		end
+
+		function controller.GetEnabled()
+			return state.enabled
+		end
+
+		function controller.GetInvalid()
+			return state.invalid
+		end
+
+		repaint()
+
+		return field, field, stroke, controller
 	end
 end

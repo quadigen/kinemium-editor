@@ -23,6 +23,7 @@ local terrain_editor = require("@internal/terrain_editor")
 local google_fonts_lib = require("@internal/google_fonts_lib")
 local icon_lib = require("@internal/icon_lib")
 local viewport = require("@internal/viewport")
+local source_control = require("@internal/source_control")
 local image_viewer = require("@internal/image_viewer")
 local auth = require("@internal/auth")
 local picker = require("@internal/picker")
@@ -119,6 +120,7 @@ window.Parent = gui
 UI.widgetOverlay().Enabled = false
 UI.root().Enabled = false
 UI.RootOverlay().Enabled = false
+UI.tooltipRoot().Enabled = false
 
 local project_active = project_manager(windowControls.pages.Projects, windowControls, gui)
 UI.ProjectManager = project_active
@@ -258,6 +260,7 @@ SignalPipe:Connect(function(signal, value)
 	if signal == "RootOverlayVisible" then
 		if type(value) == "boolean" then
 			UI.RootOverlay().Enabled = value
+			UI.tooltipRoot().Enabled = value
 		end
 	end
 
@@ -715,7 +718,7 @@ SignalPipe:Connect(function(signal, value)
 				pluginMenu = nil
 			end
 
-			pluginMenu = UI.contextMenu(UI.contextMenuOverlay(), "", nil, nil, nil, {
+			pluginMenu = UI.menu({
 				items = buildPluginMenuItems(value.Items),
 				menuWidth = 200,
 				closeOnOutsideClick = true,

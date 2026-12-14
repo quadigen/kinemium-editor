@@ -972,9 +972,8 @@ local function openInspectorColorPicker(anchor, color, callback)
 	)
 	closeGlyph.ImageColor3 = tokens.color.text
 	closeGlyph.ZIndex = close.ZIndex + 1
-	local closeFocus = UI.stroke(close, tokens.color.focus, 2, 1)
-	close.SelectionGained:Connect(function() closeFocus.Transparency = 0 end)
-	close.SelectionLost:Connect(function() closeFocus.Transparency = 1 end)
+	local closeFocus =
+		UI.focusRing(close, { color = tokens.color.focus, thickness = UI.metrics.ringWidth or 2 })
 	close.Activated:Connect(popup.close)
 	destroyConnection = anchor.Destroying:Connect(popup.close)
 	keyConnection = game:GetService("UserInputService").InputBegan:Connect(function(input)
@@ -2405,9 +2404,8 @@ registerAdapter("Color3", {
 		}, swatch)
 		if UI.registerFocusable then UI.registerFocusable(swatchInput) end
 		if UI.setAccessibleName then UI.setAccessibleName(swatchInput, "Edit " .. property.name .. " color") end
-		local swatchFocus = UI.stroke(swatchInput, tokens.color.focus, 2, 1)
-		swatchInput.SelectionGained:Connect(function() swatchFocus.Transparency = 0 end)
-		swatchInput.SelectionLost:Connect(function() swatchFocus.Transparency = 1 end)
+		local swatchFocus =
+			UI.focusRing(swatchInput, { color = tokens.color.focus, thickness = UI.metrics.ringWidth or 2 })
 		swatchInput.Activated:Connect(function()
 			openInspectorColorPicker(swatch, currentColor, function(nextColor)
 				if setProperty(object, property.name, nextColor) then
@@ -3111,6 +3109,9 @@ local function createPendingRows()
 		-- Advance before rendering: a single malformed property cannot stall the queue.
 		nextPendingRow += 1
 		if UI.isAlive(job[1]) then
+			if job[5] ~= nil and UI.isAlive(job[5]) then
+				job[5]:Destroy()
+			end
 			local ok, err = pcall(createPropertyRow, job[1], job[2], job[3], job[4])
 			if not ok then
 				warn("[Inspector] Failed to create " .. job[3].name .. ": " .. tostring(err))
@@ -3122,6 +3123,34 @@ local function createPendingRows()
 	end
 	pendingRows = {}
 	nextPendingRow = 1
+end
+
+local function createSkeletonRow(bubble, property, index)
+	local propertyHeight = propertyEditorHeight(property)
+	local rowColor = index % 2 == 0 and tokens.color.rowEven or tokens.color.rowOdd
+
+	local skeletonRow = UI.frame(bubble, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, propertyHeight), rowColor)
+
+	skeletonRow.Name = "SkeletonRow"
+	skeletonRow.LayoutOrder = 2 + index
+
+	local labelHeight = math.min(9, math.max(propertyHeight - 4, 4))
+	UI.skeleton(
+		skeletonRow,
+		UDim2.fromOffset(7, math.max(2, math.floor((propertyHeight - labelHeight) / 2))),
+		UDim2.new(0.3, 0, 0, labelHeight),
+		{ radius = tokens.radius.xs }
+	)
+
+	local valueHeight = math.min(12, math.max(propertyHeight - 4, 4))
+	UI.skeleton(
+		skeletonRow,
+		UDim2.new(0.52, 0, 0, math.max(2, math.floor((propertyHeight - valueHeight) / 2))),
+		UDim2.new(0.45, -14, 0, valueHeight),
+		{ radius = tokens.radius.xs }
+	)
+
+	return skeletonRow
 end
 
 local function createCategoryBubble(parent, object, category, group, order)
@@ -3219,7 +3248,11 @@ local function createCategoryBubble(parent, object, category, group, order)
 	separator.LayoutOrder = 2
 
 	for index, property in ipairs(group) do
-		pendingRows[#pendingRows + 1] = { bubble, object, property, index }
+		local skeletonRow = nil
+		if not isCollapsed and index <= 12 then
+			skeletonRow = createSkeletonRow(bubble, property, index)
+		end
+		pendingRows[#pendingRows + 1] = { bubble, object, property, index, skeletonRow }
 	end
 
 	if startHeight ~= targetHeight then

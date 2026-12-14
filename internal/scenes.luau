@@ -434,7 +434,7 @@ openMenu = function(item, point)
 	menuTarget = item
 	menuPoint = UDim2.fromOffset(point.X, point.Y)
 	if menu == nil then
-		menu = UI.contextMenu(UI.contextMenuOverlay(), "", UDim2.fromOffset(-400, -400), UDim2.fromOffset(1, 1), nil, {
+		menu = UI.menu({
 			items = {},
 			menuWidth = 176,
 			itemHeight = metrics.inputHeight,

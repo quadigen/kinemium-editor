@@ -340,7 +340,7 @@ return function(ctx)
 					fading = false,
 				}
 
-				local button = UI.iconButton(
+				local button, buttonRecord = UI.iconButton(
 					itemsFrame,
 					item.icon,
 					UDim2.fromOffset(0, 0),
@@ -355,12 +355,18 @@ return function(ctx)
 						radius = options.buttonRadius or tokens.radius.xs,
 						border = false,
 						iconSize = iconSize,
+						hoveringEnabled = false,
 					}
 				)
 
 				button.Name = item.name
 				button.LayoutOrder = index
 				button.BackgroundTransparency = 1
+				if buttonRecord then
+					buttonRecord.bgTransparency = 1
+					buttonRecord.hoverTransparency = 1
+					buttonRecord.pressedTransparency = 1
+				end
 				button.Visible = record.visible
 
 				record.button = button

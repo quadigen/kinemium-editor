@@ -12,6 +12,31 @@ return function(ctx)
 		shared.toasts = shared.toasts or {}
 		shared.toastSerial = (shared.toastSerial or 0) + 1
 
+		local toastId = options.id
+		if toastId == nil and options.title ~= nil and text ~= nil then
+			toastId = tostring(text)
+		end
+
+		shared.toastsById = shared.toastsById or {}
+
+		if toastId ~= nil then
+			local existing = shared.toastsById[toastId]
+			if existing and existing:IsOpen() then
+				existing:SetTitle(options.title or tostring(text or "Notification"))
+				if options.message ~= nil then
+					existing:SetMessage(options.message)
+				end
+				if options.details ~= nil then
+					existing:SetDetails(options.details)
+				end
+				if options.type then
+					existing:SetType(options.type)
+				end
+				existing:SetDuration(options.duration or 9)
+				return existing
+			end
+		end
+
 		shared.toastMargin = shared.toastMargin or (options.margin or 20)
 		shared.toastGap = shared.toastGap or (options.gap or 10)
 
@@ -22,7 +47,7 @@ return function(ctx)
 			shared.toastRoot = UI.create("ScreenGui", {
 				Name = "ToastOverlay",
 
-				DisplayOrder = options.displayOrder or 3000,
+				DisplayOrder = options.displayOrder or 4600,
 
 				IgnoreGuiInset = true,
 				RenderOnTop = true,
@@ -73,7 +98,8 @@ return function(ctx)
 
 		local headerHeight = options.headerHeight or 32
 		local summaryHeight = options.summaryHeight or 36
-		local collapsedHeight = options.height or (headerHeight + summaryHeight)
+		local collapsedHeight =
+			options.height or (headerHeight + summaryHeight + (options.action and 32 or 0))
 
 		local expandedHeight = options.expandedHeight or (collapsedHeight + 120)
 
@@ -132,7 +158,7 @@ return function(ctx)
 
 				Spread = UDim2.fromOffset(0, 0),
 
-				Color3 = options.shadowColor or Color3.new(0, 0, 0),
+				Color3 = options.shadowColor or colors.shadow or Color3.new(0, 0, 0),
 
 				Transparency = 1,
 
@@ -328,6 +354,27 @@ return function(ctx)
 			}
 		)
 
+		if options.action then
+			local actionButton, actionLabel = UI.button(
+				frame,
+				tostring(options.action.label or "Action"),
+				UDim2.new(1, -100, 0, collapsedHeight - 30),
+				UDim2.fromOffset(88, 24),
+				function()
+					local keepOpen = false
+					if options.action.onClick then
+						keepOpen = options.action.onClick(controller) == false
+					end
+					if not keepOpen then
+						controller:Close("action")
+					end
+				end,
+				{ variant = "secondary", size = "sm", accessibleLabel = tostring(options.action.label or "Action") }
+			)
+			actionButton.ZIndex = zIndex + 3
+			actionLabel.ZIndex = zIndex + 3
+		end
+
 		expandButton.Visible = hasDetails
 		expandButton.Active = hasDetails
 		expandButton.InputSink = hasDetails
@@ -381,6 +428,16 @@ return function(ctx)
 		}
 
 		table.insert(shared.toasts, 1, record)
+
+		local function unregisterToastId()
+			if toastId ~= nil and shared.toastsById[toastId] == controller then
+				shared.toastsById[toastId] = nil
+			end
+		end
+
+		if toastId ~= nil then
+			shared.toastsById[toastId] = controller
+		end
 
 		local function reflowToasts()
 			local y = margin
@@ -598,6 +655,7 @@ return function(ctx)
 			end
 
 			removeToast()
+			unregisterToastId()
 			if themeListener then
 				themeListener.Disconnect()
 				themeListener = nil
@@ -638,6 +696,7 @@ return function(ctx)
 			end
 
 			removeToast()
+			unregisterToastId()
 			if themeListener then
 				themeListener.Disconnect()
 				themeListener = nil
@@ -739,6 +798,7 @@ return function(ctx)
 				animTask:Destroy()
 			end
 			removeToast()
+			unregisterToastId()
 			if themeListener then
 				themeListener.Disconnect()
 				themeListener = nil
@@ -748,4 +808,20 @@ return function(ctx)
 
 		return controller
 	end
+
+	local function typedToast(kind)
+		return function(text, options)
+			local opts = {}
+			for key, value in pairs(options or {}) do
+				opts[key] = value
+			end
+			opts.type = kind
+			return UI.toast(text, opts)
+		end
+	end
+
+	UI.toastSuccess = typedToast("success")
+	UI.toastError = typedToast("error")
+	UI.toastWarning = typedToast("warning")
+	UI.toastInfo = typedToast("info")
 end

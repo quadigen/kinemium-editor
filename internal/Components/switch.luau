@@ -24,6 +24,7 @@ return function(ctx)
 		local track
 		local knob
 		local record
+		local stroke
 
 		local state = {
 			alpha = enabled and 1 or 0, -- 0 = off, 1 = on
@@ -32,6 +33,8 @@ return function(ctx)
 			hovered = false,
 			pressed = false,
 			destroyed = false,
+			enabled = options.enabled ~= false and options.disabled ~= true,
+			invalid = options.invalid == true,
 		}
 
 		local wake
@@ -45,6 +48,13 @@ return function(ctx)
 			color = color:Lerp(Color3.new(0, 0, 0), 0.1 * state.press)
 
 			track.BackgroundColor3 = color
+			track.BackgroundTransparency = state.enabled and 0 or 0.4
+
+			if stroke then
+				stroke.Color = state.invalid and (options.invalidColor or colors.error) or colors.border
+			end
+
+			knob.BackgroundTransparency = state.enabled and 0 or 0.5
 
 			-- knob stretches slightly while pressed (iOS style), staying inside the track
 			local knobWidth = knobSize + pressStretch * state.press
@@ -55,6 +65,9 @@ return function(ctx)
 		end
 
 		track, _, record = UI.button(parent, "", position, UDim2.fromOffset(width, height), function()
+			if not state.enabled then
+				return
+			end
 			enabled = not enabled
 
 			wake()
@@ -70,9 +83,12 @@ return function(ctx)
 			borderColor = colors.border,
 			paddingX = 0,
 			hoveringEnabled = false, -- we drive hover/press colours ourselves
+			enabled = state.enabled,
 			accessibleLabel = options.accessibleLabel or options.label or "Switch",
 			accessibleHint = options.accessibleHint,
 		})
+
+		stroke = track:FindFirstChildOfClass("UIStroke")
 
 		knob = UI.frame(
 			track,
@@ -156,7 +172,7 @@ return function(ctx)
 		end
 
 		track.MouseEnter:Connect(function()
-			state.hovered = true
+			state.hovered = state.enabled
 			wake()
 		end)
 		track.MouseLeave:Connect(function()
@@ -164,7 +180,7 @@ return function(ctx)
 			wake()
 		end)
 		track.MouseButton1Down:Connect(function()
-			if state.destroyed then return end
+			if state.destroyed or not state.enabled then return end
 			state.pressed = true
 			if not inputEnded then
 				inputEnded = UserInputService.InputEnded:Connect(function(input)
@@ -185,6 +201,32 @@ return function(ctx)
 
 		function controller:GetValue()
 			return enabled
+		end
+
+		function controller:SetEnabled(controlEnabled)
+			if state.destroyed then return end
+			state.enabled = controlEnabled == true
+			if not state.enabled then
+				state.hovered = false
+				state.pressed = false
+			end
+			UI.setButtonEnabled(record, state.enabled)
+			render()
+			wake()
+		end
+
+		function controller:SetInvalid(invalid)
+			if state.destroyed then return end
+			state.invalid = invalid == true
+			render()
+		end
+
+		function controller:GetEnabled()
+			return state.enabled
+		end
+
+		function controller:GetInvalid()
+			return state.invalid
 		end
 
 		function controller:SetValue(newValue, silent, instant)

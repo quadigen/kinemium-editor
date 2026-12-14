@@ -31,6 +31,29 @@ local function fuzzy(value, query)
 	return 1000 - math.min(gaps * 4 + #value, 1000)
 end
 
+local gameScriptClasses = {
+	Script = true,
+	ModuleScript = true,
+	LocalScript = true,
+	PostProcess = true,
+	RuntimeShader = true,
+	UIShader = true,
+	MaterialVariant = true,
+}
+
+local gameFallbackIcons = {
+	Chat = "ChatService",
+	TestService = "EditorService",
+}
+
+local function isGameResult(object)
+	return object.Parent == game or object:IsA("Folder") or gameScriptClasses[object.ClassName] == true
+end
+
+local function gameIconFor(object)
+	return "builtin://icons/" .. (gameFallbackIcons[object.ClassName] or object.ClassName) .. ".svg"
+end
+
 local function score(name, path, query)
 	if query == "" then
 		return 0
@@ -55,9 +78,9 @@ local function score(name, path, query)
 	return fuzzy(path, query)
 end
 
-return function(readEntries, iconFor, openFile)
+return function(readEntries, iconFor, openFile, gameSource)
 	local popup, field, list, status
-	local slots, files, results = {}, {}, {}
+	local slots, files, results, gameItems = {}, {}, {}, {}
 	local selected = 1
 	local generation, queryGeneration = 0, 0
 	local indexing, failed = false, false
@@ -80,6 +103,7 @@ return function(readEntries, iconFor, openFile)
 		table.clear(slots)
 		table.clear(files)
 		table.clear(results)
+		table.clear(gameItems)
 		if restoreFocus and previousFocus and UI.isAlive(previousFocus) then
 			previousFocus:CaptureFocus()
 		end
@@ -98,9 +122,17 @@ return function(readEntries, iconFor, openFile)
 			slot.row.Visible = result ~= nil
 			if result then
 				slot.row.Position = UDim2.fromOffset(0, (index - 1) * rowHeight)
-				slot.name.Text = result.file.entry.Name
-				slot.detail.Text = result.file.directory
-				slot.icon.Image = result.file.icon
+				if result.kind == "game" then
+					slot.name.Text = result.item.object.Name
+					slot.detail.Text = result.item.detail
+					slot.icon.Image = result.item.icon
+					slot.icon.ImageColor3 = Color3.new(1, 1, 1)
+				else
+					slot.name.Text = result.item.entry.Name
+					slot.detail.Text = result.item.directory
+					slot.icon.Image = result.item.icon
+					slot.icon.ImageColor3 = colors.subtext
+				end
 				local rowColor = index % 2 == 0 and colors.rowEven or colors.rowOdd
 				slot.record.defaultColor = rowColor
 				UI.setButtonState(slot.record, index == selected and "selected" or nil)
@@ -117,20 +149,29 @@ return function(readEntries, iconFor, openFile)
 		renderedQuery = field.Text
 		local query = string.lower(normalize(renderedQuery)):match("^%s*(.-)%s*$")
 		local matches = {}
+		local fileCount, gameCount = 0, 0
 		for _, file in ipairs(files) do
 			local rank = score(file.name, file.path, query)
 			if rank then
-				table.insert(matches, { file = file, rank = rank })
+				fileCount += 1
+				table.insert(matches, { item = file, kind = "file", rank = rank, sortPath = file.path, tiePath = file.entry.Path })
+			end
+		end
+		for _, item in ipairs(gameItems) do
+			local rank = score(item.name, item.path, query)
+			if rank then
+				gameCount += 1
+				table.insert(matches, { item = item, kind = "game", rank = rank, sortPath = item.path, tiePath = item.detail })
 			end
 		end
 		table.sort(matches, function(a, b)
 			if a.rank ~= b.rank then
 				return a.rank > b.rank
 			end
-			if a.file.path ~= b.file.path then
-				return a.file.path < b.file.path
+			if a.sortPath ~= b.sortPath then
+				return a.sortPath < b.sortPath
 			end
-			return a.file.entry.Path < b.file.entry.Path
+			return a.tiePath < b.tiePath
 		end)
 
 		local count = #matches
@@ -146,7 +187,7 @@ return function(readEntries, iconFor, openFile)
 		selected = 1
 		if previous then
 			for index, result in ipairs(results) do
-				if result.file == previous.file then
+				if result.item == previous.item then
 					selected = index
 					break
 				end
@@ -158,13 +199,17 @@ return function(readEntries, iconFor, openFile)
 		local y = previous and math.clamp(previousY, math.max(0, top - (visibleRows - 1) * rowHeight), top) or 0
 		list.CanvasPosition = Vector2.new(0, math.min(y, maxY))
 		if indexing then
-			status.Text = `Indexing project files… {count} matches`
+			status.Text = `Indexing… {count} matches`
 		elseif failed then
 			status.Text = `{count} matches. Some folders could not be read.`
 		elseif count == 0 then
-			status.Text = query == "" and "No project files" or "No matching files"
+			status.Text = query == "" and "No project files or game objects" or "No matching files or objects"
 		elseif count > maxResults then
 			status.Text = `Showing {maxResults} of {count} matches. Type to narrow.`
+		elseif fileCount > 0 and gameCount > 0 then
+			status.Text = `{count} matches ({fileCount} files, {gameCount} in game)`
+		elseif gameCount > 0 then
+			status.Text = count == 1 and "1 game object" or `{count} game objects`
 		else
 			status.Text = count == 1 and "1 file" or `{count} files`
 		end
@@ -184,13 +229,24 @@ return function(readEntries, iconFor, openFile)
 		end
 		local project = Project:GetActiveProject()
 		local valid = project and project.Path == rootPath
-		local entry = result.file.entry
 		close(false)
 		if valid then
 			task.defer(function()
 				local activeProject = Project:GetActiveProject()
-				if activeProject and activeProject.Path == project.Path then
-					openFile(entry)
+				if not (activeProject and activeProject.Path == project.Path) then
+					return
+				end
+				if result.kind == "game" then
+					local object = result.item.object
+					local node = object
+					while node and node ~= game do
+						node = node.Parent
+					end
+					if node == game and gameSource and gameSource.open then
+						gameSource.open(object)
+					end
+				else
+					openFile(result.item.entry)
 				end
 			end)
 		end
@@ -240,7 +296,7 @@ return function(readEntries, iconFor, openFile)
 
 		field = UI.input(
 			popup,
-			"Search project files by name or path",
+			"Search files and game objects by name or path",
 			UDim2.fromOffset(inset, inset),
 			UDim2.new(1, -inset * 2, 0, UI.metrics.inputHeight),
 			{
@@ -265,7 +321,7 @@ return function(readEntries, iconFor, openFile)
 		}, popup)
 		status = UI.label(
 			popup,
-			"Indexing project files…",
+			"Indexing…",
 			UDim2.fromOffset(inset, headerHeight + visibleRows * rowHeight),
 			UDim2.new(1, -inset * 2, 0, rowHeight),
 			tokens.type.caption,
@@ -381,6 +437,35 @@ return function(readEntries, iconFor, openFile)
 				end
 				if not yieldBudget() then
 					return
+				end
+			end
+			if gameSource and gameSource.instances and popup and generation == current then
+				local objects = gameSource.instances()
+				for position, object in ipairs(objects or {}) do
+					if not popup or generation ~= current then
+						return
+					end
+					if isGameResult(object) then
+						local segments = {}
+						local node = object
+						while node and node ~= game do
+							table.insert(segments, 1, node.Name)
+							node = node.Parent
+						end
+						if node == game and #segments > 0 then
+							local detail = table.concat(segments, "/")
+							table.insert(gameItems, {
+								object = object,
+								icon = gameIconFor(object),
+								name = string.lower(object.Name),
+								path = string.lower(detail),
+								detail = detail,
+							})
+						end
+					end
+					if position % 250 == 0 and not yieldBudget() then
+						return
+					end
 				end
 			end
 			if popup and generation == current then

@@ -564,7 +564,12 @@ function Publisher.open(onChanged)
 					end)
 				end
 				if archived then
-					UI.confirm("Archive plugin?", `Hide {item.namespace}/{item.name} from the Marketplace.`, apply)
+					UI.confirm(
+						"Archive plugin?",
+						`Hide {item.namespace}/{item.name} from the Marketplace.`,
+						apply,
+						{ destructive = false }
+					)
 				else
 					apply()
 				end

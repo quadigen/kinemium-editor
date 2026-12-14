@@ -40,9 +40,7 @@ return function(ctx)
 
 		UI.corner(pad, options.radius or UI.tokens.radius.xs, options.radius == nil and "xs" or nil)
 		UI.stroke(pad, options.borderColor or colors.border, 1, 0)
-		local focusStroke = UI.stroke(pad, colors.focus, 2, 1)
-		pad.SelectionGained:Connect(function() focusStroke.Transparency = 0 end)
-		pad.SelectionLost:Connect(function() focusStroke.Transparency = 1 end)
+		local focusStroke = UI.focusRing(pad, { color = colors.focus, thickness = UI.metrics.ringWidth or 2 })
 
 		local centerX =
 			UI.separator(pad, UDim2.new(0.5, 0, 0, 0), UDim2.new(0, 1, 1, 0), options.gridColor or colors.border)

@@ -80,9 +80,7 @@ return function(ctx)
 		if UI.setAccessibleName then
 			UI.setAccessibleName(squareInput, "Adjust saturation and brightness", "Use the arrow keys or D-pad")
 		end
-		local squareFocus = UI.stroke(squareInput, colors.focus, 2, 1)
-		squareInput.SelectionGained:Connect(function() squareFocus.Transparency = 0 end)
-		squareInput.SelectionLost:Connect(function() squareFocus.Transparency = 1 end)
+		local squareFocus = UI.focusRing(squareInput, { color = colors.focus, thickness = UI.metrics.ringWidth or 2 })
 		local squareCursor = UI.frame(square, UDim2.fromOffset(0, 0), UDim2.fromOffset(12, 12), Color3.new(1, 1, 1), 6)
 		UI.stroke(squareCursor, Color3.new(0, 0, 0), 1, 0)
 
@@ -120,9 +118,7 @@ return function(ctx)
 		if UI.setAccessibleName then
 			UI.setAccessibleName(hueInput, "Adjust hue", "Use Left and Right or the D-pad")
 		end
-		local hueFocus = UI.stroke(hueInput, colors.focus, 2, 1)
-		hueInput.SelectionGained:Connect(function() hueFocus.Transparency = 0 end)
-		hueInput.SelectionLost:Connect(function() hueFocus.Transparency = 1 end)
+		local hueFocus = UI.focusRing(hueInput, { color = colors.focus, thickness = UI.metrics.ringWidth or 2 })
 		local hueCursor = UI.frame(hueBar, UDim2.fromOffset(0, -2), UDim2.fromOffset(4, 18), colors.text, 2)
 
 		local hexLabel =
@@ -271,9 +267,7 @@ return function(ctx)
 			if UI.setAccessibleName then
 				UI.setAccessibleName(swatchButton, "Set color to " .. colorToHex(preset))
 			end
-			local swatchFocus = UI.stroke(swatchButton, colors.focus, 2, 1)
-			swatchButton.SelectionGained:Connect(function() swatchFocus.Transparency = 0 end)
-			swatchButton.SelectionLost:Connect(function() swatchFocus.Transparency = 1 end)
+			local swatchFocus = UI.focusRing(swatchButton, { color = colors.focus, thickness = UI.metrics.ringWidth or 2 })
 			UI.corner(swatchButton, 2)
 			swatchButton.Activated:Connect(function()
 				color = preset

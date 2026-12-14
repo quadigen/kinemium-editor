@@ -363,9 +363,7 @@ return function(ctx)
 					if UI.setAccessibleName then
 						UI.setAccessibleName(row, entry.text, entry.shortcut and ("Shortcut: " .. entry.shortcut) or nil)
 					end
-					local focusStroke = UI.stroke(row, colors.focus, 2, 1)
-					row.SelectionGained:Connect(function() focusStroke.Transparency = 0 end)
-					row.SelectionLost:Connect(function() focusStroke.Transparency = 1 end)
+					local focusStroke = UI.focusRing(row, { color = colors.focus, thickness = UI.metrics.ringWidth or 2 })
 
 					local record = {
 						entry = entry,
@@ -912,7 +910,7 @@ return function(ctx)
 				point = UserInputService:GetMouseLocation()
 			end
 
-			table.insert(connections, UserInputService.InputBegan:Connect(function(input)
+			table.insert(connections, UserInputService.InputBegan:Connect(function(input, gameProcessed)
 				local key = input.KeyCode
 				if key == Enum.KeyCode.Escape then
 					controller:Close("escape")
@@ -934,6 +932,18 @@ return function(ctx)
 			local selectedRow
 			for _, row in ipairs(menu.rows) do
 				if row.button == selected then selectedRow = row; break end
+			end
+
+			if (key == Enum.KeyCode.Return or key == Enum.KeyCode.KeypadEnter) and not gameProcessed then
+				if selectedRow then
+					if selectedRow.openChild then
+						selectedRow.openChild()
+						focusMenuRows(stack[#stack])
+					elseif selectedRow.enabled then
+						choose(selectedRow.entry)
+					end
+				end
+				return
 			end
 
 			if key == Enum.KeyCode.Right and selectedRow and selectedRow.openChild then
@@ -1112,5 +1122,9 @@ return function(ctx)
 		end
 
 		return controller
+	end
+
+	function UI.menu(options)
+		return UI.contextMenu(options)
 	end
 end

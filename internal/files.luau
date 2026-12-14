@@ -833,7 +833,25 @@ return function(content, windowControls)
 
 	local quickOpen, closeQuickOpen = require("@internal/quick_open")(function(directory)
 		return readEntries(directory, true)
-	end, iconFor, openFile)
+	end, iconFor, openFile, {
+		instances = function()
+			return game:GetDescendants()
+		end,
+		open = function(object)
+			Selection:Set({ object })
+			if
+				object:IsA("Script")
+				or object:IsA("ModuleScript")
+				or object:IsA("LocalScript")
+				or object:IsA("PostProcess")
+				or object:IsA("RuntimeShader")
+				or object:IsA("UIShader")
+				or object:IsA("MaterialVariant")
+			then
+				viewport.OpenScript(object)
+			end
+		end,
+	})
 
 	local function openPath(path)
 		openFile({ Path = path, Name = nameOf(path), Type = "File" })
@@ -2405,7 +2423,8 @@ return function(content, windowControls)
 						.. ". Its old files will remain on disk. Existing service scripts may be exported into "
 						.. relative
 						.. ".",
-					apply
+					apply,
+					{ destructive = false }
 				)
 				return
 			end
@@ -2460,6 +2479,11 @@ return function(content, windowControls)
 						return
 					end
 
+					if action == "migrate_format" then
+						SyncTools.migrateSync()
+						return
+					end
+
 					local mode, serviceName = tostring(action):match("^resolve:(%a+):(%a+)$")
 					if mode and serviceName then
 						resolveFolder(path, serviceName, mode == "child")
@@ -2500,14 +2524,7 @@ return function(content, windowControls)
 				end,
 			}
 
-			local controller = UI.contextMenu(
-				content,
-				"",
-				UDim2.fromOffset(-400, -400),
-				UDim2.fromOffset(1, 1),
-				nil,
-				contextMenuOptions
-			)
+			local controller = UI.menu(contextMenuOptions)
 
 			contextMenu = controller
 		end
@@ -2563,6 +2580,11 @@ return function(content, windowControls)
 				value = "sync_mappings",
 				icon = "builtin://global-icons/settings.png",
 			})
+			table.insert(items, 5, {
+				label = "Migrate Sync Format",
+				value = "migrate_format",
+				icon = "builtin://icons/FolderOpen.svg",
+			})
 		end
 
 		contextCustom = {}
@@ -2602,39 +2624,41 @@ return function(content, windowControls)
 		contextTarget = nil
 	end
 
-	local dropdown =
-		UI.dropdown(content, "", UDim2.new(1, -32, 0, 6), UDim2.fromOffset(26, UI.metrics.inputHeight), nil, {
-			items = templates,
+	local templateMenu = UI.menu({
+		items = templates,
+		searchPlaceholder = "Search files to create…",
+		showSearch = true,
+		menuWidth = 180,
+		menuSide = "left",
+		itemBgTransparency = 1,
+		maxVisibleItems = #templates,
+		itemHeight = UI.metrics.inputHeight,
+		onChanged = function(value)
+			createEntry(value)
+		end,
+	})
 
-			searchPlaceholder = "Search files to create…",
-
-			icon = "builtin://global-icons/plus.svg",
+	UI.iconButton(
+		content,
+		"builtin://global-icons/plus.svg",
+		UDim2.new(1, -32, 0, 6),
+		UDim2.fromOffset(26, UI.metrics.inputHeight),
+		function()
+			local coordinates = UI.paneCoordinates("ExplorerCoordinates")
+			templateMenu:Open(UDim2.new(
+				coordinates.Position.X.Scale,
+				coordinates.Position.X.Offset - 174,
+				coordinates.Position.Y.Scale,
+				coordinates.Position.Y.Offset + 5 + UI.metrics.windowHeader + 6
+			))
+		end,
+		{
 			iconSize = 14,
-
 			color = tokens.color.input,
 			hoverColor = tokens.color.hover,
-			closeOnOutsideClick = false,
-			menuWidth = 180,
-			menuSide = "left",
-			itemBgTransparency = 1,
-			menuPosition = function()
-				local coordinates = UI.paneCoordinates("ExplorerCoordinates")
-
-				return UDim2.new(
-					coordinates.Position.X.Scale,
-					coordinates.Position.X.Offset - 174,
-					coordinates.Position.Y.Scale,
-					coordinates.Position.Y.Offset + 5 + UI.metrics.windowHeader + 6
-				)
-			end,
-
-			maxVisibleItems = #templates,
-			itemHeight = UI.metrics.inputHeight,
-
-			onChanged = function(value)
-				createEntry(value)
-			end,
-		})
+			accessibleLabel = "Create file",
+		}
+	)
 
 	if Sync.available then
 		local syncButton = UI.iconButton(
@@ -2656,7 +2680,8 @@ return function(content, windowControls)
 				local state = Sync.status()
 				syncMenu:SetItems({
 					{
-						label = state.paused and "Source sync paused"
+						label = state.disabled and "Source sync disabled"
+							or state.paused and "Source sync paused"
 							or state.error and "Source sync needs attention"
 							or state.active and "Source sync active"
 							or "No active project",
@@ -2669,11 +2694,23 @@ return function(content, windowControls)
 						icon = "builtin://global-icons/refresh.svg",
 						enabled = state.active and not state.paused,
 					},
-					{ label = state.paused and "Resume Sync" or "Pause Sync", value = "pause", enabled = state.ready },
+					{ label = state.paused and "Resume Sync" or "Pause Sync", value = "pause", enabled = state.ready and not state.disabled },
+					{
+						label = state.disabled and "Enable Source Sync" or "Disable Source Sync Entirely",
+						value = "toggle_disabled",
+						icon = "builtin://global-icons/x.svg",
+						enabled = state.active,
+					},
 					{
 						label = "Manage Mappings",
 						value = "mappings",
 						icon = "builtin://global-icons/settings.png",
+						enabled = state.active,
+					},
+					{
+						label = "Migrate Sync Format",
+						value = "migrate",
+						icon = "builtin://icons/FolderOpen.svg",
 						enabled = state.active,
 					},
 					{
@@ -2695,7 +2732,7 @@ return function(content, windowControls)
 		)
 		settings.Name = "SyncSettings"
 		UI.tooltip(settings, "Source Sync Settings")
-		syncMenu = UI.contextMenu(content, "", UDim2.fromOffset(-400, -400), UDim2.fromOffset(1, 1), nil, {
+		syncMenu = UI.menu({
 			items = {},
 			menuWidth = 208,
 			onChanged = function(action)
@@ -2703,16 +2740,20 @@ return function(content, windowControls)
 					SyncTools.syncNow()
 				elseif action == "pause" then
 					SyncTools.toggleSync()
+				elseif action == "toggle_disabled" then
+					SyncTools.toggleSyncDisabled()
 				elseif action == "mappings" then
 					SyncTools.mappings()
+				elseif action == "migrate" then
+					SyncTools.migrateSync()
 				elseif action == "conflicts" then
 					SyncTools.conflicts(1, true)
 				elseif action == "config" and rootPath then
-					local path = joinPath(rootPath, "default.project.json")
+					local path = joinPath(rootPath, Sync.activeManifestRelPath())
 					if filesystem:PathExists(path) then
 						openPath(path)
 					else
-						toastMessage("warning", "Source sync", "No default.project.json exists for this project.")
+						toastMessage("warning", "Source sync", "No scene manifest exists for this project yet.")
 					end
 				end
 			end,

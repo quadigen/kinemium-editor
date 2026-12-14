@@ -475,7 +475,7 @@ local function build(parent)
 		InputSink = true,
 	}, body)
 	historyView = History.new(scroll, INSET)
-	copyMenu = UI.contextMenu(UI.contextMenuOverlay(), "", UDim2.fromOffset(-400, -400), UDim2.fromOffset(1, 1), nil, {
+	copyMenu = UI.menu({
 		items = {
 			{label = "Copy", value = "copy", shortcut = "Ctrl+C", icon = "builtin://global-icons/copy.svg"},
 		},

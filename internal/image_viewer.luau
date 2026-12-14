@@ -109,10 +109,8 @@ local function createWindow(title, onGone)
 		title,
 		UDim2.new(0.5, -WINDOW_WIDTH / 2, 0.5, -WINDOW_HEIGHT / 2),
 		UDim2.fromOffset(WINDOW_WIDTH, WINDOW_HEIGHT),
-		"ImageViewer",
+		"Viewer",
 		{
-			tabs = { "Viewer" },
-			selectedTab = "Viewer",
 			closable = true,
 			panelTransparency = 0.5,
 			contentTransparencyWithoutImage = 1,

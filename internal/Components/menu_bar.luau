@@ -139,9 +139,7 @@ return function(ctx)
 			if UI.setAccessibleName then
 				UI.setAccessibleName(button, definition.name)
 			end
-			local focusStroke = UI.stroke(button, colors.focus, 2, 1)
-			button.SelectionGained:Connect(function() focusStroke.Transparency = 0 end)
-			button.SelectionLost:Connect(function() focusStroke.Transparency = 1 end)
+			local focusStroke = UI.focusRing(button, { color = colors.focus, thickness = UI.metrics.ringWidth or 2 })
 			UI.corner(button, triggerRadius)
 
 			local label = UI.label(

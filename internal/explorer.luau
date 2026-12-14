@@ -364,32 +364,28 @@ local function createInstance(className, parent)
 		requestModelRefresh()
 	end
 end
-local dropdown, label, ctrl = UI.dropdown(content, "", UDim2.fromOffset(-100, -100), UDim2.fromOffset(1, 1), nil, {
+local function addClassMenuPosition()
+	if newInstancePoint then
+		return UDim2.fromOffset(newInstancePoint.X, newInstancePoint.Y)
+	end
+	local coordinates = UI.paneCoordinates("ExplorerCoordinates")
+	return UDim2.new(
+		coordinates.Position.X.Scale,
+		coordinates.Position.X.Offset - 196,
+		coordinates.Position.Y.Scale,
+		coordinates.Position.Y.Offset + 5 + UI.metrics.windowHeader + 6
+	)
+end
+
+local addClassMenu = UI.menu({
 	items = classItems,
 	categories = categories,
 	searchPlaceholder = "Search classes…",
-	icon = "builtin://icons/Plus.svg",
-	iconSize = 14,
-	backdrop = true,
-	color = tokens.color.input,
-	hoverColor = tokens.color.hover,
-	closeOnOutsideClick = false,
+	showSearch = true,
 	menuWidth = 190,
 	menuSide = "left",
 	itemBgTransparency = 1,
 	BackgroundTransparency = 0.5,
-	menuPosition = function()
-		if newInstancePoint then
-			return UDim2.fromOffset(newInstancePoint.X, newInstancePoint.Y)
-		end
-		local coordinates = UI.paneCoordinates("ExplorerCoordinates")
-		return UDim2.new(
-			coordinates.Position.X.Scale,
-			coordinates.Position.X.Offset - 196,
-			coordinates.Position.Y.Scale,
-			coordinates.Position.Y.Offset + 5 + UI.metrics.windowHeader + 6
-		)
-	end,
 	maxVisibleItems = 10,
 	itemHeight = UI.metrics.inputHeight,
 	onChanged = function(className)
@@ -399,15 +395,6 @@ local dropdown, label, ctrl = UI.dropdown(content, "", UDim2.fromOffset(-100, -1
 		createInstance(className, parent)
 	end,
 })
-dropdown.Visible = false
-dropdown.Active = false
-dropdown.Activated:Connect(function()
-	newInstanceParent = nil
-	newInstancePoint = nil
-	if ctrl.SearchBox then
-		ctrl.SearchBox:CaptureFocus()
-	end
-end)
 local serviceOrder = {
 	Workspace = 1,
 	Players = 2,
@@ -1494,10 +1481,7 @@ openContextMenu = function(instance, screenPoint)
 				if action == "new_instance" then
 					newInstanceParent = target
 					newInstancePoint = UserInputService:GetMouseLocation()
-					ctrl:Open()
-					if ctrl.SearchBox then
-						ctrl.SearchBox:CaptureFocus()
-					end
+					addClassMenu:Open(addClassMenuPosition())
 				elseif action == "rename" then
 					local entry = rowRegistry[target]
 					if entry ~= nil then
@@ -1569,14 +1553,7 @@ openContextMenu = function(instance, screenPoint)
 				end
 			end,
 		}
-		local controller = UI.contextMenu(
-			UI.contextMenuOverlay(),
-			"",
-			UDim2.fromOffset(-400, -400),
-			UDim2.fromOffset(1, 1),
-			nil,
-			contextMenuOptions
-		)
+		local controller = UI.menu(contextMenuOptions)
 		contextMenu = controller
 	end
 	contextMenu:SetItems(remote and {

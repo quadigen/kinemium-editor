@@ -53,14 +53,30 @@ return function(ctx)
 		local button, _, record = UI.button(parent, "", position, size, callback, options)
 		UI.setAccessibleName(button, options.accessibleLabel or options.name or fallbackName(icon), options.accessibleHint)
 
-		local iconSize = options.iconSize or 16
+		local iconSizes = { ["icon-xs"] = 12, ["icon-sm"] = 14, icon = 16, ["icon-lg"] = 20 }
+		local iconSize = options.iconSize or (type(options.size) == "string" and iconSizes[options.size]) or 16
 
-		local image = UI.image(
-			button,
-			icon,
-			UDim2.new(0.5, -math.floor(iconSize / 2), 0.5, -math.floor(iconSize / 2)),
-			UDim2.fromOffset(iconSize, iconSize)
-		)
+		if record then
+			record.iconSize = iconSize
+		end
+
+		local image = nil
+		if not options.loading then
+			image = UI.image(
+				button,
+				icon,
+				UDim2.new(0.5, -math.floor(iconSize / 2), 0.5, -math.floor(iconSize / 2)),
+				UDim2.fromOffset(iconSize, iconSize)
+			)
+			if record then
+				record.iconFrame = image
+				if not record.enabled then
+					pcall(function()
+						image.ImageTransparency = 0.6
+					end)
+				end
+			end
+		end
 
 		return button, record, image
 	end

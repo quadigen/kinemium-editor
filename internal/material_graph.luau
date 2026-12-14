@@ -482,15 +482,18 @@ local function new(parent, graph, isVisible, onChange)
 			end,
 		})
 	UI.button(parent, "Frame all", UDim2.fromOffset(110, 0), UDim2.fromOffset(73, 25), fit)
-	local panRecord
-	local _, _, panButtonRecord = UI.button(parent, "Pan", UDim2.fromOffset(188, 0), UDim2.fromOffset(51, 25), function()
-		panMode = not panMode
-		clearPending()
-		UI.setButtonState(panRecord, panMode and "selected" or nil)
-		setStatus(if panMode then "Pan mode. Drag anywhere on the graph." else nil)
-	end)
-	panRecord = panButtonRecord
-	UI.tooltip(panRecord.gui, "Toggle pan mode", { placement = "below" })
+	local panGroup = UI.toggleGroup(parent, UDim2.fromOffset(188, 0), {
+		items = { { id = "pan", text = "Pan" } },
+		selected = panMode and "pan" or nil,
+		allowEmpty = true,
+		itemSize = UDim2.fromOffset(51, 25),
+		onChanged = function(id)
+			panMode = id ~= nil
+			clearPending()
+			setStatus(if panMode then "Pan mode. Drag anywhere on the graph." else nil)
+		end,
+	})
+	UI.tooltip(panGroup, "Toggle pan mode", { placement = "below" })
 	removeButton = UI.button(parent, "Delete node", UDim2.fromOffset(244, 0), UDim2.fromOffset(97, 25), function()
 		local target = selected and graph.nodes[selected]
 		local current = graph

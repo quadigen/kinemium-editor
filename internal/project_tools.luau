@@ -25,9 +25,51 @@ function Tools.toggleSync()
 	end
 end
 
+function Tools.toggleSyncDisabled()
+	local disabled = not Sync.isDisabled()
+	if Sync.setDisabled(disabled) then
+		notify(
+			"success",
+			disabled and "Source sync disabled" or "Source sync enabled",
+			disabled and "Sync will not read or write source folders for this project, even after reopening it."
+				or "Source sync is active again."
+		)
+	end
+end
+
 function Tools.syncNow()
 	local ok, message = Sync.syncNow()
 	notify(ok and "success" or "warning", ok and "Source sync completed" or "Source sync", message)
+end
+
+function Tools.migrateSync()
+	local summary, isError = Sync.migrationSummary()
+	if summary == nil then
+		notify("info", "Sync format", "This project already uses the per-scene sync format.")
+		return
+	end
+	if isError then
+		notify("error", "Sync format", summary)
+		return
+	end
+	UI.confirm(
+		"Migrate sync format?",
+		summary
+			.. "\n\nFolders move into scenes/<scene>/<service>. The project keeps its single .kine file, and source sync is paused while folders move.",
+		function()
+			local ok, message, report = Sync.migrateToSceneFormat()
+			notify(ok and "success" or "error", ok and "Sync format migrated" or "Sync format migration", message)
+			if report and #report > 0 then
+				UI.toast("project-tools", {
+					type = "info",
+					title = "Migration details",
+					message = table.concat(report, "\n"),
+					duration = 10,
+				})
+			end
+		end,
+		{ destructive = false }
+	)
 end
 
 local manager
@@ -63,7 +105,7 @@ function Tools.mappings()
 		UI.clear(scroll)
 		summary.Text = message
 			or (
-				(current.paused and "Paused" or current.error and "Needs attention" or "Active")
+				(current.disabled and "Disabled" or current.paused and "Paused" or current.error and "Needs attention" or "Active")
 				.. "  /  "
 				.. #mappings
 				.. " mappings  /  "
@@ -143,7 +185,8 @@ function Tools.mappings()
 							destination(entry) .. " will stop syncing. Existing files and instances will be kept.",
 							function()
 								apply(entry, nil)
-							end
+							end,
+							{ destructive = false }
 						)
 					end
 					return false
@@ -165,7 +208,8 @@ function Tools.mappings()
 								.. ". Existing files remain on disk; unmapped scripts may be exported to the new directory.",
 							function()
 								apply(entry, path)
-							end
+							end,
+							{ destructive = false }
 						)
 					elseif path == "" then
 						notify("warning", "Source directory", "Enter an existing project-relative folder.")

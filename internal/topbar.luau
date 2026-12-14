@@ -381,7 +381,7 @@ headerBottomFill = UI.frame(
 	initialColors.panel
 )
 
-headerLine = UI.frame(headerSurface, UDim2.new(0, 8, 1, -1), UDim2.new(1, -16, 0, 1), tokens.color.border)
+headerLine = UI.separator(headerSurface, UDim2.new(0, 8, 1, -1), UDim2.new(1, -16, 0, 1), tokens.color.border)
 
 logoPlate =
 	UI.frame(headerSurface, UDim2.fromOffset(5, 4), UDim2.fromOffset(25, 25), initialColors.surface, buttonRadius())

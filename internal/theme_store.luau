@@ -88,7 +88,7 @@ return function(UI)
 	local bounds = {
 		space = { 0, 48 },
 		radius = { 0, 64 },
-		type = { 10, 18 },
+		type = { 8, 32 },
 	}
 
 	local imageTypes = { png = true, jpg = true, jpeg = true, webp = true, gif = true, svg = true }
@@ -171,6 +171,28 @@ return function(UI)
 			local textColor = result.color.text
 			if selectionColor and textColor and contrastRatio(textColor, selectionColor) < 4.5 then
 				return nil, "Low contrast token: text on selection (needs 4.5:1)"
+			end
+
+			if not serialized then
+				local foregroundPairs = {
+					{ "primaryForeground", "accent" },
+					{ "destructiveForeground", "destructive" },
+					{ "cardForeground", "card" },
+					{ "popoverForeground", "popover" },
+				}
+				for _, pair in ipairs(foregroundPairs) do
+					local foreground = result.color[pair[1]]
+					local background = result.color[pair[2]]
+					if foreground and background and contrastRatio(foreground, background) < 4.5 then
+						return nil, "Low contrast token: " .. pair[1] .. " on " .. pair[2] .. " (needs 4.5:1)"
+					end
+				end
+			end
+		end
+
+		if not serialized and result.radius.xs ~= nil and result.radius.sm ~= nil and result.radius.md ~= nil then
+			if result.radius.xs > result.radius.sm or result.radius.sm > result.radius.md then
+				return nil, "Radius tokens must be ordered xs <= sm <= md"
 			end
 		end
 

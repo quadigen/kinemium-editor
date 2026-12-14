@@ -41,6 +41,8 @@ return function(ctx)
 			hovered = false,
 			pressed = false,
 			destroyed = false,
+			enabled = options.enabled ~= false and options.disabled ~= true,
+			invalid = options.invalid == true,
 		}
 
 		-- overshoot curve so the checkmark "pops" in
@@ -66,10 +68,14 @@ return function(ctx)
 			color = color:Lerp(Color3.new(0, 0, 0), 0.1 * state.press)
 
 			box.BackgroundColor3 = color
+			box.BackgroundTransparency = state.enabled and 0 or 0.4
 
-			-- border blends toward the accent as the box gets checked
 			if stroke then
-				stroke.Color = (options.borderColor or colors.border):Lerp(checkedColor, state.alpha)
+				if state.invalid then
+					stroke.Color = options.invalidColor or colors.error
+				else
+					stroke.Color = (options.borderColor or colors.border):Lerp(checkedColor, state.alpha)
+				end
 			end
 
 			-- checkmark: fade + scale in with overshoot, shrinks a little while pressed
@@ -81,7 +87,8 @@ return function(ctx)
 
 			mark.Visible = a > 0.001
 			mark.Size = UDim2.fromOffset(size, size)
-			mark.ImageTransparency = 1 - math.clamp(a * 1.6, 0, 1)
+			mark.ImageTransparency =
+				math.min(1, (1 - math.clamp(a * 1.6, 0, 1)) + (state.enabled and 0 or 0.5))
 		end
 
 		box, _, record = UI.button(
@@ -90,6 +97,9 @@ return function(ctx)
 			UDim2.fromOffset(0, math.floor((UI.metrics.propertyRow - boxSize) / 2)),
 			UDim2.fromOffset(boxSize, boxSize),
 			function()
+				if not state.enabled then
+					return
+				end
 				value = not value
 
 				wake()
@@ -112,6 +122,7 @@ return function(ctx)
 				paddingX = 0,
 
 				hoveringEnabled = false, -- hover/press colours are driven by the animation
+				enabled = state.enabled,
 				accessibleLabel = options.accessibleLabel or (text and text ~= "" and text) or options.name or "Checkbox",
 			}
 		)
@@ -134,6 +145,10 @@ return function(ctx)
 
 		textLabel.TextYAlignment = Enum.TextYAlignment.Center
 		textLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+		if not state.enabled then
+			textLabel.TextColor3 = colors.muted
+		end
 
 		local animation
 		local inputEnded
@@ -209,7 +224,7 @@ return function(ctx)
 		end
 
 		box.MouseEnter:Connect(function()
-			state.hovered = true
+			state.hovered = state.enabled
 			wake()
 		end)
 		box.MouseLeave:Connect(function()
@@ -217,7 +232,7 @@ return function(ctx)
 			wake()
 		end)
 		box.MouseButton1Down:Connect(function()
-			if state.destroyed then return end
+			if state.destroyed or not state.enabled then return end
 			state.pressed = true
 			if not inputEnded then
 				inputEnded = UserInputService.InputEnded:Connect(function(input)
@@ -238,6 +253,33 @@ return function(ctx)
 
 		function controller:GetValue()
 			return value
+		end
+
+		function controller:SetEnabled(enabled)
+			if state.destroyed then return end
+			state.enabled = enabled == true
+			if not state.enabled then
+				state.hovered = false
+				state.pressed = false
+			end
+			UI.setButtonEnabled(record, state.enabled)
+			textLabel.TextColor3 = state.enabled and (options.textColor or colors.text) or colors.muted
+			render()
+			wake()
+		end
+
+		function controller:SetInvalid(invalid)
+			if state.destroyed then return end
+			state.invalid = invalid == true
+			render()
+		end
+
+		function controller:GetEnabled()
+			return state.enabled
+		end
+
+		function controller:GetInvalid()
+			return state.invalid
 		end
 
 		function controller:SetValue(newValue, silent, instant)

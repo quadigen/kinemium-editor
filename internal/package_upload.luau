@@ -380,9 +380,7 @@ function PackageUpload.open(target)
 		}, frame)
 		if UI.registerFocusable then UI.registerFocusable(click) end
 		if UI.setAccessibleName then UI.setAccessibleName(click, placeholderText) end
-		local focusStroke = UI.stroke(click, colors.focus, 2, 1)
-		click.SelectionGained:Connect(function() focusStroke.Transparency = 0 end)
-		click.SelectionLost:Connect(function() focusStroke.Transparency = 1 end)
+		local focusStroke = UI.focusRing(click, { color = colors.focus, thickness = UI.metrics.ringWidth or 2 })
 
 		return image, placeholder, click, frame
 	end

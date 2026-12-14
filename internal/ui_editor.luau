@@ -2238,7 +2238,7 @@ function Editor:openMenu(items, point)
 
 	if controller == nil then
 		controller =
-			UI.contextMenu(UI.contextMenuOverlay(), "", UDim2.fromOffset(-400, -400), UDim2.fromOffset(1, 1), nil, {
+			UI.menu({
 				items = {},
 				menuWidth = MENU_W,
 				itemHeight = ROW_H,

@@ -140,6 +140,7 @@ local menu = {
 					gui.Enabled = true
 					UI.root().Enabled = false
 					UI.RootOverlay().Enabled = false
+					UI.tooltipRoot().Enabled = false
 					UI.widgetOverlay().Enabled = false
 					if shared.ScriptLayer then
 						shared.ScriptLayer.Enabled = false
@@ -159,7 +160,9 @@ if Sync.available then
 	local tools = {
 		{ name = "Sync Now", callback = Tools.syncNow },
 		{ name = "Manage Sync Mappings", callback = Tools.mappings },
+		{ name = "Migrate Sync Format", callback = Tools.migrateSync },
 		{ name = "Pause / Resume Source Sync", callback = Tools.toggleSync },
+		{ name = "Disable / Enable Source Sync", callback = Tools.toggleSyncDisabled },
 		{ name = "Sync Conflicts", callback = function() Tools.conflicts(1, true) end },
 	}
 	if Tools.backupsAvailable then

@@ -119,6 +119,7 @@ return function(page, windowControls, gui)
 		UI.root().Enabled = true
 		UI.widgetOverlay().Enabled = true
 		UI.RootOverlay().Enabled = true
+		UI.tooltipRoot().Enabled = true
 		if shared.ScriptLayer and UI.isAlive(shared.ScriptLayer) then
 			shared.ScriptLayer.Enabled = true
 		end
@@ -135,6 +136,7 @@ return function(page, windowControls, gui)
 		UI.root().Enabled = false
 		UI.widgetOverlay().Enabled = false
 		UI.RootOverlay().Enabled = false
+		UI.tooltipRoot().Enabled = false
 		if shared.ScriptLayer and UI.isAlive(shared.ScriptLayer) then
 			shared.ScriptLayer.Enabled = false
 		end
@@ -1038,7 +1040,28 @@ return function(page, windowControls, gui)
 		end
 		local ok, manifest = pcall(function()
 			local source = game.Filesystem:ReadFile(path .. "/default.project.json")
-			return game.HttpService:JSONDecode(source)
+			if type(source) == "string" then
+				return game.HttpService:JSONDecode(source)
+			end
+			for _, entry in ipairs(Project:GetProjectEntries(path .. "/scenes")) do
+				if entry.Type == "Directory" then
+					local sceneSource = game.Filesystem:ReadFile(path .. "/scenes/" .. entry.Name .. "/default.project.json")
+					if type(sceneSource) == "string" then
+						local manifest = game.HttpService:JSONDecode(sceneSource)
+						pcall(function()
+							game.Filesystem:WriteFileAtomic(
+								path .. "/default.project.json",
+								game.HttpService:JSONEncode({
+									name = manifest.name,
+									tree = { ["$className"] = "DataModel" },
+								})
+							)
+						end)
+						return manifest
+					end
+				end
+			end
+			return nil
 		end)
 		if
 			not ok
@@ -1050,7 +1073,7 @@ return function(page, windowControls, gui)
 			notify(
 				"error",
 				"Could not add project",
-				"Choose an unregistered folder containing default.project.json."
+				"Choose an unregistered folder containing a default.project.json or scenes folder."
 			)
 			return
 		end

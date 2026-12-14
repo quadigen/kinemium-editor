@@ -48,7 +48,7 @@ return function()
 			UDim2.fromScale(0.5, 0.5),
 			UDim2.fromOffset(560, supported and service and 480 or 120),
 			"Team",
-			{ tabs = { "Team" }, selectedTab = "Team", closable = true }
+			{ closable = true }
 		)
 		window = frame
 		frame.AnchorPoint = Vector2.new(0.5, 0.5)

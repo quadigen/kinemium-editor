@@ -163,6 +163,23 @@ local function clampColorContrast(colors)
 	if colors.text and colors.selection then
 		colors.text = ensureContrast(colors.text, colors.selection, 4.5)
 	end
+
+	local foregroundPairs = {
+		{ "primaryForeground", "accent" },
+		{ "secondaryForeground", "secondary" },
+		{ "cardForeground", "card" },
+		{ "popoverForeground", "popover" },
+		{ "accentForeground", "hover" },
+		{ "destructiveForeground", "destructive" },
+		{ "warningForeground", "warning" },
+		{ "successForeground", "success" },
+	}
+
+	for _, pair in ipairs(foregroundPairs) do
+		if colors[pair[1]] and colors[pair[2]] then
+			colors[pair[1]] = ensureContrast(colors[pair[1]], colors[pair[2]], 4.5)
+		end
+	end
 end
 
 UI.tokens = {
@@ -194,7 +211,7 @@ UI.tokens = {
 			StudioThemeService.SelectedTheme.SecondaryColor.R,
 			StudioThemeService.SelectedTheme.SecondaryColor.G,
 			StudioThemeService.SelectedTheme.SecondaryColor.B
-		),
+		):Lerp(Color3.new(1, 1, 1), 0.04),
 
 		rowEven = Color3.new(
 			StudioThemeService.SelectedTheme.AlternatingColor1.R,
@@ -212,7 +229,7 @@ UI.tokens = {
 			StudioThemeService.SelectedTheme.SecondaryColor.R,
 			StudioThemeService.SelectedTheme.SecondaryColor.G,
 			StudioThemeService.SelectedTheme.SecondaryColor.B
-		),
+		):Lerp(Color3.new(1, 1, 1), 0.08),
 
 		pressed = Color3.new(
 			StudioThemeService.SelectedTheme.ThirdColor.R,
@@ -230,7 +247,7 @@ UI.tokens = {
 			StudioThemeService.SelectedTheme.SecondaryColor.R,
 			StudioThemeService.SelectedTheme.SecondaryColor.G,
 			StudioThemeService.SelectedTheme.SecondaryColor.B
-		),
+		):Lerp(Color3.new(1, 1, 1), 0.14),
 
 		borderStrong = Color3.new(
 			StudioThemeService.SelectedTheme.InputFocusColor.R,
@@ -263,9 +280,16 @@ UI.tokens = {
 		),
 
 		accentSoft = Color3.new(
-			StudioThemeService.SelectedTheme.SecondaryColor.R,
-			StudioThemeService.SelectedTheme.SecondaryColor.G,
-			StudioThemeService.SelectedTheme.SecondaryColor.B
+			StudioThemeService.SelectedTheme.AccentColor.R,
+			StudioThemeService.SelectedTheme.AccentColor.G,
+			StudioThemeService.SelectedTheme.AccentColor.B
+		):Lerp(
+			Color3.new(
+				StudioThemeService.SelectedTheme.BgColor.R,
+				StudioThemeService.SelectedTheme.BgColor.G,
+				StudioThemeService.SelectedTheme.BgColor.B
+			),
+			0.78
 		),
 
 		selection = Color3.new(
@@ -278,7 +302,7 @@ UI.tokens = {
 			StudioThemeService.SelectedTheme.AccentColor.R,
 			StudioThemeService.SelectedTheme.AccentColor.G,
 			StudioThemeService.SelectedTheme.AccentColor.B
-		),
+		):Lerp(Color3.new(1, 1, 1), 0.1),
 
 		focus = Color3.new(
 			StudioThemeService.SelectedTheme.InputFocusColor.R,
@@ -291,6 +315,74 @@ UI.tokens = {
 		error = Color3.fromRGB(231, 91, 91),
 
 		success = Color3.fromRGB(81, 184, 122),
+
+		primaryForeground = Color3.fromRGB(250, 250, 250),
+
+		secondary = Color3.new(
+			StudioThemeService.SelectedTheme.SecondaryColor.R,
+			StudioThemeService.SelectedTheme.SecondaryColor.G,
+			StudioThemeService.SelectedTheme.SecondaryColor.B
+		),
+
+		secondaryForeground = Color3.new(
+			StudioThemeService.SelectedTheme.TextColor.R,
+			StudioThemeService.SelectedTheme.TextColor.G,
+			StudioThemeService.SelectedTheme.TextColor.B
+		),
+
+		card = Color3.new(
+			StudioThemeService.SelectedTheme.ThirdColor.R,
+			StudioThemeService.SelectedTheme.ThirdColor.G,
+			StudioThemeService.SelectedTheme.ThirdColor.B
+		),
+
+		cardForeground = Color3.new(
+			StudioThemeService.SelectedTheme.TextColor.R,
+			StudioThemeService.SelectedTheme.TextColor.G,
+			StudioThemeService.SelectedTheme.TextColor.B
+		),
+
+		popover = Color3.new(
+			StudioThemeService.SelectedTheme.SecondaryColor.R,
+			StudioThemeService.SelectedTheme.SecondaryColor.G,
+			StudioThemeService.SelectedTheme.SecondaryColor.B
+		),
+
+		popoverForeground = Color3.new(
+			StudioThemeService.SelectedTheme.TextColor.R,
+			StudioThemeService.SelectedTheme.TextColor.G,
+			StudioThemeService.SelectedTheme.TextColor.B
+		),
+
+		mutedSurface = Color3.new(
+			StudioThemeService.SelectedTheme.SecondaryColor.R,
+			StudioThemeService.SelectedTheme.SecondaryColor.G,
+			StudioThemeService.SelectedTheme.SecondaryColor.B
+		),
+
+		accentForeground = Color3.new(
+			StudioThemeService.SelectedTheme.TextColor.R,
+			StudioThemeService.SelectedTheme.TextColor.G,
+			StudioThemeService.SelectedTheme.TextColor.B
+		),
+
+		destructive = Color3.fromRGB(231, 91, 91),
+
+		destructiveForeground = Color3.fromRGB(250, 250, 250),
+
+		warningForeground = Color3.fromRGB(45, 32, 8),
+
+		successForeground = Color3.fromRGB(10, 38, 22),
+
+		shadow = Color3.fromRGB(0, 0, 0),
+
+		scrim = Color3.fromRGB(0, 0, 0),
+
+		ring = Color3.new(
+			StudioThemeService.SelectedTheme.InputFocusColor.R,
+			StudioThemeService.SelectedTheme.InputFocusColor.G,
+			StudioThemeService.SelectedTheme.InputFocusColor.B
+		),
 		chart1 = Color3.fromRGB(78, 121, 167),
 		chart2 = Color3.fromRGB(242, 142, 43),
 		chart3 = Color3.fromRGB(89, 161, 79),
@@ -306,7 +398,9 @@ UI.tokens = {
 	},
 
 	space = { xs = 3, sm = 5, md = 8, lg = 12 },
-	radius = { xs = 3, sm = 4, md = 6 },
+	radius = { xs = 3, sm = 4, md = 6, lg = 9, xl = 13 },
+
+	motion = { fast = 0.08, standard = 0.16, slow = 0.24 },
 	type = { caption = 11, small = 12, body = 13, title = 14 },
 	font = {
 		family = "builtin://fonts/Montserrat-Regular.ttf",
@@ -387,6 +481,10 @@ UI.metrics = {
 	sectionRow = 23,
 
 	panelInset = 6,
+
+	strokeWidth = 1,
+
+	ringWidth = 2,
 }
 
 UI.colors = {
@@ -512,12 +610,53 @@ function UI.refreshBackdrop(instance)
 	return true
 end
 
+local function syncBackdropCorner(parent)
+	local squircle = nil
+	local existing = nil
+
+	for _, child in ipairs(parent:GetChildren()) do
+		if child.ClassName == "UISquircle" then
+			squircle = child
+		elseif child.ClassName == "UICorner" and child.Name == "BackdropCorner" then
+			existing = child
+		end
+	end
+
+	if existing or not squircle then
+		return
+	end
+
+	local radiusOffset = 0
+	pcall(function()
+		radiusOffset = squircle.Radius.Offset
+	end)
+
+	if radiusOffset <= 0 then
+		return
+	end
+
+	local role = shared.themeCornerRoles[squircle]
+	squircle:Destroy()
+
+	local corner = UI.create("UICorner", {
+		Name = "BackdropCorner",
+		CornerRadius = UDim.new(0, radiusOffset),
+	}, parent)
+
+	local cornerRoles = { md = "xl", sm = "lg", xs = "sm" }
+	if role and cornerRoles[role] then
+		shared.themeCornerRoles[corner] = cornerRoles[role]
+	end
+end
+
 local function refreshBackdropSurface(parent, state)
 	if not parent or not state then return end
 
 	if not state.backdrop or state.backdrop.Parent ~= parent then
 		state.backdrop = UI.create("UIBackdrop", state.properties or {}, parent)
 	end
+
+	syncBackdropCorner(parent)
 
 	if state.widget then
 		shared.autoWidgetBackdrops[state.backdrop] = parent
@@ -701,6 +840,14 @@ end
 do
 	local function systemThemeSpec()
 		local theme = StudioThemeService.SelectedTheme
+		local secondaryColor =
+			Color3.new(theme.SecondaryColor.R, theme.SecondaryColor.G, theme.SecondaryColor.B)
+		local panelColor = Color3.new(theme.BgColor.R, theme.BgColor.G, theme.BgColor.B)
+		local accentColor = Color3.new(theme.AccentColor.R, theme.AccentColor.G, theme.AccentColor.B)
+		local textColor = Color3.new(theme.TextColor.R, theme.TextColor.G, theme.TextColor.B)
+		local surfaceColor = Color3.new(theme.ThirdColor.R, theme.ThirdColor.G, theme.ThirdColor.B)
+		local focusColor = Color3.new(theme.InputFocusColor.R, theme.InputFocusColor.G, theme.InputFocusColor.B)
+		local stateGoal = colorLuminance(panelColor) > 0.35 and Color3.new(0, 0, 0) or Color3.new(1, 1, 1)
 
 		return {
 			color = {
@@ -708,13 +855,13 @@ do
 				panel = Color3.new(theme.BgColor.R, theme.BgColor.G, theme.BgColor.B),
 				panelRaised = Color3.new(theme.SecondaryColor.R, theme.SecondaryColor.G, theme.SecondaryColor.B),
 				surface = Color3.new(theme.ThirdColor.R, theme.ThirdColor.G, theme.ThirdColor.B),
-				surfaceAlt = Color3.new(theme.SecondaryColor.R, theme.SecondaryColor.G, theme.SecondaryColor.B),
+				surfaceAlt = secondaryColor:Lerp(stateGoal, 0.04),
 				rowEven = Color3.new(theme.AlternatingColor1.R, theme.AlternatingColor1.G, theme.AlternatingColor1.B),
 				rowOdd = Color3.new(theme.AlternatingColor2.R, theme.AlternatingColor2.G, theme.AlternatingColor2.B),
-				hover = Color3.new(theme.SecondaryColor.R, theme.SecondaryColor.G, theme.SecondaryColor.B),
+				hover = secondaryColor:Lerp(stateGoal, 0.08),
 				pressed = Color3.new(theme.ThirdColor.R, theme.ThirdColor.G, theme.ThirdColor.B),
 				input = Color3.new(theme.InputColor.R, theme.InputColor.G, theme.InputColor.B),
-				border = Color3.new(theme.SecondaryColor.R, theme.SecondaryColor.G, theme.SecondaryColor.B),
+				border = secondaryColor:Lerp(stateGoal, 0.14),
 				borderStrong = Color3.new(theme.InputFocusColor.R, theme.InputFocusColor.G, theme.InputFocusColor.B),
 				text = Color3.new(theme.TextColor.R, theme.TextColor.G, theme.TextColor.B),
 				subtext = Color3.new(
@@ -724,13 +871,29 @@ do
 				),
 				muted = Color3.new(theme.TextColorDimmed.R, theme.TextColorDimmed.G, theme.TextColorDimmed.B),
 				accent = Color3.new(theme.AccentColor.R, theme.AccentColor.G, theme.AccentColor.B),
-				accentSoft = Color3.new(theme.SecondaryColor.R, theme.SecondaryColor.G, theme.SecondaryColor.B),
+				accentSoft = accentColor:Lerp(panelColor, 0.78),
 				selection = Color3.new(theme.AccentColor.R, theme.AccentColor.G, theme.AccentColor.B),
-				selectionHover = Color3.new(theme.AccentColor.R, theme.AccentColor.G, theme.AccentColor.B),
+				selectionHover = accentColor:Lerp(stateGoal, 0.1),
 				focus = Color3.new(theme.InputFocusColor.R, theme.InputFocusColor.G, theme.InputFocusColor.B),
 				warning = Color3.fromRGB(224, 168, 74),
 				error = Color3.fromRGB(231, 91, 91),
 				success = Color3.fromRGB(81, 184, 122),
+				primaryForeground = Color3.fromRGB(250, 250, 250),
+				secondary = secondaryColor,
+				secondaryForeground = textColor,
+				card = surfaceColor,
+				cardForeground = textColor,
+				popover = secondaryColor,
+				popoverForeground = textColor,
+				mutedSurface = secondaryColor:Lerp(stateGoal, 0.04),
+				accentForeground = textColor,
+				destructive = Color3.fromRGB(231, 91, 91),
+				destructiveForeground = Color3.fromRGB(250, 250, 250),
+				warningForeground = Color3.fromRGB(45, 32, 8),
+				successForeground = Color3.fromRGB(10, 38, 22),
+				shadow = Color3.fromRGB(0, 0, 0),
+				scrim = Color3.fromRGB(0, 0, 0),
+				ring = focusColor,
 				chart1 = Color3.fromRGB(78, 121, 167),
 				chart2 = Color3.fromRGB(242, 142, 43),
 				chart3 = Color3.fromRGB(89, 161, 79),
@@ -785,6 +948,19 @@ do
 		UI.colors.selection = tokens.selection
 		UI.colors.warning = tokens.warning
 		UI.colors.error = tokens.error
+		UI.colors.primary = tokens.accent
+		UI.colors.primaryForeground = tokens.primaryForeground
+		UI.colors.secondaryForeground = tokens.secondaryForeground
+		UI.colors.card = tokens.card
+		UI.colors.cardForeground = tokens.cardForeground
+		UI.colors.popover = tokens.popover
+		UI.colors.popoverForeground = tokens.popoverForeground
+		UI.colors.mutedSurface = tokens.mutedSurface
+		UI.colors.destructive = tokens.destructive
+		UI.colors.destructiveForeground = tokens.destructiveForeground
+		UI.colors.ring = tokens.ring
+		UI.colors.shadow = tokens.shadow
+		UI.colors.scrim = tokens.scrim
 	end
 
 	local function packColor(color)
@@ -816,13 +992,48 @@ do
 		"error",
 		"warning",
 		"success",
+		"card",
+		"popover",
+		"secondary",
+		"mutedSurface",
+		"destructive",
+		"shadow",
+		"scrim",
 	}
 
-	local TEXT_KEYS = { "text", "subtext", "muted", "accent", "error", "warning", "success", "selection" }
+	local TEXT_KEYS = {
+		"text",
+		"subtext",
+		"muted",
+		"accent",
+		"error",
+		"warning",
+		"success",
+		"selection",
+		"primaryForeground",
+		"secondaryForeground",
+		"cardForeground",
+		"popoverForeground",
+		"accentForeground",
+		"destructiveForeground",
+		"warningForeground",
+		"successForeground",
+	}
 
-	local STROKE_KEYS = { "border", "borderStrong", "focus", "accent", "selection", "muted" }
+	local STROKE_KEYS = { "border", "borderStrong", "focus", "accent", "selection", "muted", "ring", "destructive", "error" }
 
-	local IMAGE_KEYS = { "text", "subtext", "muted", "accent", "warning", "error", "success" }
+	local IMAGE_KEYS = {
+		"text",
+		"subtext",
+		"muted",
+		"accent",
+		"warning",
+		"error",
+		"success",
+		"primaryForeground",
+		"destructiveForeground",
+		"popoverForeground",
+	}
 
 	local PLACEHOLDER_KEYS = { "muted", "subtext" }
 
@@ -929,6 +1140,25 @@ do
 		end
 
 		local resolved = mergeSpec(base, theme)
+
+		local aliasSources = {
+			card = "surface",
+			cardForeground = "text",
+			popover = "panelRaised",
+			popoverForeground = "text",
+			secondary = "panelRaised",
+			secondaryForeground = "text",
+			mutedSurface = "surfaceAlt",
+			accentForeground = "text",
+			destructive = "error",
+			ring = "focus",
+		}
+		for token, source in pairs(aliasSources) do
+			if theme.color[token] == nil and resolved.color[source] then
+				resolved.color[token] = resolved.color[source]
+			end
+		end
+
 		clampColorContrast(resolved.color)
 
 		return resolved
@@ -1603,6 +1833,10 @@ do
 			UI.tokens.radius[key] = value
 		end
 
+		local baseRadius = UI.tokens.radius.md or 6
+		UI.tokens.radius.lg = math.floor(baseRadius * 1.5 + 0.5)
+		UI.tokens.radius.xl = math.floor(baseRadius * 2.2 + 0.5)
+
 		for key, value in pairs(spec.type) do
 			UI.tokens.type[key] = value
 		end
@@ -2208,8 +2442,6 @@ local componentModules = {
 	require("./Components/sequence_editor"),
 	require("./Components/separator"),
 	require("./Components/group"),
-	require("./Components/tab"),
-	require("./Components/tree"),
 	require("./Components/tree_view"),
 	require("./Components/window"),
 	require("./Components/input"),
@@ -2223,6 +2455,15 @@ local componentModules = {
 	require("./Components/section_header"),
 	require("./Components/badge"),
 	require("./Components/card"),
+	require("./Components/alert"),
+	require("./Components/empty"),
+	require("./Components/popover"),
+	require("./Components/skeleton"),
+	require("./Components/spinner"),
+	require("./Components/avatar"),
+	require("./Components/scroll_area"),
+	require("./Components/toggle_group"),
+	require("./Components/command"),
 	require("./Components/root"),
 	require("./Components/context_menu"),
 	require("./Components/widget_overlay"),
@@ -2261,15 +2502,23 @@ for _, install in ipairs(componentModules) do
 	install(components)
 end
 
-function UI.confirm(title, message, action)
+function UI.confirm(title, message, action, options)
+	options = options or {}
 	local _, _, controller = UI.prompt({
+		variant = options.variant or "alert",
 		title = title,
 		description = message,
 		modal = true,
 		destroyOnClose = true,
+		dismissible = options.dismissible,
 		buttons = {
-			{ id = "cancel", text = "Cancel" },
-			{ id = "confirm", text = "Confirm", role = "danger", callback = action },
+			{ id = "cancel", text = options.cancelText or "Cancel" },
+			{
+				id = "confirm",
+				text = options.confirmText or options.actionText or "Confirm",
+				role = options.destructive == false and "primary" or (options.role or "danger"),
+				callback = action,
+			},
 		},
 	})
 	controller:Open()

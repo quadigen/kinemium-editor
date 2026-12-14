@@ -24,6 +24,9 @@ return function(ctx)
 		local step = options.step or 0
 		local dragging = nil
 
+		local enabledState = options.enabled ~= false and options.disabled ~= true
+		local invalidState = options.invalid == true
+
 		local animate = options.animate ~= false
 		local animationSpeed = options.animationSpeed or 18
 
@@ -37,8 +40,8 @@ return function(ctx)
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 
-			Active = true,
-			Selectable = true,
+			Active = enabledState,
+			Selectable = enabledState,
 			InputSink = true,
 			AutoButtonColor = false,
 		}, parent)
@@ -46,9 +49,10 @@ return function(ctx)
 		if UI.setAccessibleName then
 			UI.setAccessibleName(container, options.accessibleLabel or options.label or "Value range", options.accessibleHint or "Use Left and Right to adjust the lower bound; Up and Down to adjust the upper bound")
 		end
-		local focusStroke = UI.stroke(container, colors.focus, 2, 1)
-		container.SelectionGained:Connect(function() focusStroke.Transparency = 0 end)
-		container.SelectionLost:Connect(function() focusStroke.Transparency = 1 end)
+		local focusStroke = UI.focusRing(container, {
+			color = invalidState and (options.invalidColor or colors.error) or colors.focus,
+			thickness = UI.metrics.ringWidth or 2,
+		})
 
 		local trackHeight = options.trackHeight or 4
 
@@ -86,8 +90,10 @@ return function(ctx)
 			math.floor(knobSize / 2)
 		)
 
-		UI.stroke(lowKnob, options.knobBorderColor or colors.borderStrong, 1, 0)
-		UI.stroke(highKnob, options.knobBorderColor or colors.borderStrong, 1, 0)
+		local lowKnobStroke =
+			UI.stroke(lowKnob, options.knobBorderColor or colors.borderStrong, 1, options.knobBorderTransparency or 0)
+		local highKnobStroke =
+			UI.stroke(highKnob, options.knobBorderColor or colors.borderStrong, 1, options.knobBorderTransparency or 0)
 
 		local function alpha(value)
 			if maximum == minimum then
@@ -103,6 +109,17 @@ return function(ctx)
 
 			fill.Position = UDim2.new(lowAlpha, 0, 0, 0)
 			fill.Size = UDim2.new(math.max(highAlpha - lowAlpha, 0), 0, 1, 0)
+			fill.BackgroundColor3 = invalidState and (options.invalidColor or colors.error)
+				or (options.fillColor or colors.accent)
+			local dimTransparency = enabledState and 0 or 0.45
+			fill.BackgroundTransparency = dimTransparency
+			track.BackgroundTransparency = dimTransparency
+			lowKnob.BackgroundTransparency = dimTransparency
+			highKnob.BackgroundTransparency = dimTransparency
+			local knobStrokeColor = invalidState and (options.invalidColor or colors.error)
+				or (options.knobBorderColor or colors.borderStrong)
+			lowKnobStroke.Color = knobStrokeColor
+			highKnobStroke.Color = knobStrokeColor
 
 			lowKnob.Position = UDim2.new(lowAlpha, -math.floor(knobSize / 2), 0.5, -math.floor(knobSize / 2))
 
@@ -181,6 +198,9 @@ return function(ctx)
 		end
 
 		local function updateFromPoint(x, silent)
+			if not enabledState then
+				return
+			end
 			local value = valueFromPoint(x)
 
 			if value == nil then
@@ -285,6 +305,9 @@ return function(ctx)
 		end)
 
 		local function adjustFromKeyboard(endpoint, direction)
+			if not enabledState then
+				return
+			end
 			local increment = step > 0 and step or (maximum - minimum) / 100
 			if increment <= 0 then return end
 			local current = endpoint == "low" and low or high
@@ -331,6 +354,30 @@ return function(ctx)
 
 		function controller:GetValues()
 			return low, high
+		end
+
+		function controller:SetEnabled(enabled)
+			enabledState = enabled == true
+			container.Active = enabledState
+			container.Selectable = enabledState
+			if not enabledState then
+				dragging = nil
+			end
+			redraw()
+		end
+
+		function controller:SetInvalid(invalid)
+			invalidState = invalid == true
+			focusStroke.Color = invalidState and (options.invalidColor or colors.error) or colors.focus
+			redraw()
+		end
+
+		function controller:GetEnabled()
+			return enabledState
+		end
+
+		function controller:GetInvalid()
+			return invalidState
 		end
 
 		function controller:SetValues(newLow, newHigh, silent, instant)

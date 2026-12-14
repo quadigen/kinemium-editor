@@ -260,13 +260,21 @@ return function(ctx)
 		local cascade = cascadeRect(position, size, options)
 		local effectivePosition = cascade and UDim2.fromOffset(cascade.x, cascade.y) or position
 
-		local panel = UI.frame(UI.root(), effectivePosition, size, colors.panel, radius, options.radius == nil and "md" or nil)
+		local panel = UI.frame(
+			options.parent or UI.root(),
+			effectivePosition,
+			size,
+			colors.panel,
+			radius,
+			options.radius == nil and "md" or nil
+		)
 
 		panel.Name = name
 		panel:SetAttribute("Dockable", draggable and options.dockable ~= false)
 		panel.ClipsDescendants = true
 
 		shared.windows[string.lower(name)] = panel
+		UI.bringWindowToFront(panel)
 
 		if cascade then
 			table.insert(
@@ -394,7 +402,7 @@ return function(ctx)
 		header.Name = "Header"
 		header.ClipsDescendants = true
 
-		UI.frame(header, UDim2.new(0, 8, 1, -1), UDim2.new(1, -16, 0, 1), colors.border)
+		UI.separator(header, UDim2.new(0, 8, 1, -1), UDim2.new(1, -16, 0, 1), colors.border)
 
 		local tabHeight = headerHeight - tabTop
 		local titleTab = nil
@@ -432,6 +440,19 @@ return function(ctx)
 
 			titleLabel.TextXAlignment = Enum.TextXAlignment.Center
 			titleLabel.TextYAlignment = Enum.TextYAlignment.Center
+
+			if options.description then
+				local descriptionX = titleX + titleWidth(titleText) + tabPaddingX
+				local descriptionLabel = UI.label(
+					header,
+					tostring(options.description),
+					UDim2.fromOffset(descriptionX, tabTop + 2),
+					UDim2.new(1, -(descriptionX + tabPaddingX + (options.closable and 40 or 8)), 0, tabHeight - 4),
+					options.descriptionSize or UI.tokens.type.small,
+					options.descriptionColor or colors.muted
+				)
+				descriptionLabel.Name = "Description"
+			end
 
 			titleLabel:GetPropertyChangedSignal("Text"):Connect(function()
 				titleTab.Size = UDim2.fromOffset(titleWidth(titleLabel.Text), tabHeight)
@@ -766,7 +787,7 @@ return function(ctx)
 
 		controls.tabBar = nil
 		controls.tabs = tabsController and tabsController.tabs or {}
-		controls.pages = tabsController and tabsController.pages or {}
+		controls.pages = tabsController and tabsController.pages or { [titleText] = content }
 
 		controls.selectTab = tabsController and tabsController.selectTab or function() end
 		controls.setTabDetached = tabsController and tabsController.setTabDetached
@@ -829,12 +850,23 @@ return function(ctx)
 		return panel, content, header, controls
 	end
 
+	function UI.bringWindowToFront(panel)
+		if not panel or not UI.isAlive(panel) then
+			return
+		end
+		shared.windowZIndex = (shared.windowZIndex or 0) + 1
+		panel.ZIndex = 1000 + shared.windowZIndex
+	end
+
 	function UI.toggleWindow(name)
 		local id = string.lower(name)
 		local window = shared.windows[id] or (id == "output" and shared.windows.console)
 		if window and UI.isAlive(window) then
 			local visible = not window.Visible
 			window.Visible = visible
+			if visible then
+				UI.bringWindowToFront(window)
+			end
 			local key = if id == "explorer" then "showExplorer" else if id == "output" or id == "console" then "showOutput" else nil
 			if key then
 				Preferences.set(key, visible)

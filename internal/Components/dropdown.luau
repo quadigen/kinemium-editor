@@ -1,5 +1,4 @@
 local UserInputService = game:GetService("UserInputService")
-local GuiService = game:GetService("GuiService")
 
 return function(ctx)
 	local UI = ctx.UI
@@ -8,14 +7,8 @@ return function(ctx)
 	local tooltipSmoothTowards = ctx.tooltipSmoothTowards
 	local closeActiveDropdown
 	local keyboardConnection
-	local previousSelectedObject = nil
 	local previousFocusedTextBox = nil
-
-	local function setSelectedObject(object)
-		pcall(function()
-			GuiService.SelectedObject = object
-		end)
-	end
+	local rowChoices = setmetatable({}, { __mode = "k" })
 
 	local function attachKeyboardNavigation(rows, searchField)
 		if keyboardConnection then
@@ -23,16 +16,41 @@ return function(ctx)
 			keyboardConnection = nil
 		end
 
-		if searchField then
-			searchField:CaptureFocus()
-		else
+		local navIndex = 1
+
+		local function availableRows()
+			local available = {}
 			for _, row in ipairs(rows) do
 				if UI.isAlive(row) and row.Visible and row.Active then
-					setSelectedObject(row)
-					break
+					table.insert(available, row)
 				end
 			end
+			return available
 		end
+
+		local function paintHighlight()
+			local available = availableRows()
+			if #available == 0 then
+				return nil
+			end
+			navIndex = math.clamp(navIndex, 1, #available)
+			local target = available[navIndex]
+			for _, row in ipairs(rows) do
+				if UI.isAlive(row) then
+					local info = rowChoices[row]
+					if info and info.record then
+						row.BackgroundColor3 = row == target and info.record.hoverColor or info.record.color
+					end
+				end
+			end
+			return target
+		end
+
+		if searchField then
+			searchField:CaptureFocus()
+		end
+
+		paintHighlight()
 
 		keyboardConnection = UserInputService.InputBegan:Connect(function(input)
 			if not shared.activeDropdown then
@@ -45,50 +63,41 @@ return function(ctx)
 				return
 			end
 
+			local focused = UserInputService:GetFocusedTextBox()
+			if focused and focused ~= searchField then
+				return
+			end
+
+			if key == Enum.KeyCode.Return or key == Enum.KeyCode.KeypadEnter then
+				local target = paintHighlight()
+				local info = target and rowChoices[target]
+				if info and info.choose then
+					info.choose()
+				end
+				return
+			end
+
 			if key ~= Enum.KeyCode.Down and key ~= Enum.KeyCode.Up
 				and key ~= Enum.KeyCode.Home and key ~= Enum.KeyCode.End then
 				return
 			end
 
-			local focused = UserInputService:GetFocusedTextBox()
-			if focused and focused ~= searchField then
-				return
-			end
-			if focused == searchField and searchField then
-				if key ~= Enum.KeyCode.Down and key ~= Enum.KeyCode.Up then
-					return
-				end
-				searchField:ReleaseFocus()
-			end
-
-			local available = {}
-			for _, row in ipairs(rows) do
-				if UI.isAlive(row) and row.Visible and row.Active then
-					table.insert(available, row)
-				end
-			end
+			local available = availableRows()
 			if #available == 0 then
 				return
 			end
 
-			local selected = nil
-			pcall(function()
-				selected = GuiService.SelectedObject
-			end)
-			local index = table.find(available, selected)
+			navIndex = math.clamp(navIndex, 1, #available)
 			if key == Enum.KeyCode.Home then
-				index = 1
+				navIndex = 1
 			elseif key == Enum.KeyCode.End then
-				index = #available
-			elseif index == nil then
-				index = key == Enum.KeyCode.Down and 0 or 2
-			end
-			if key == Enum.KeyCode.Down then
-				index = (index % #available) + 1
+				navIndex = #available
+			elseif key == Enum.KeyCode.Down then
+				navIndex = (navIndex % #available) + 1
 			elseif key == Enum.KeyCode.Up then
-				index = ((index - 2) % #available) + 1
+				navIndex = ((navIndex - 2) % #available) + 1
 			end
-			setSelectedObject(available[index])
+			paintHighlight()
 		end)
 	end
 
@@ -137,14 +146,9 @@ return function(ctx)
 			active.wake()
 		end
 		if not nextSelection and UI.isAlive(previousFocusedTextBox) and ctx.isVisible(previousFocusedTextBox) then
-			setSelectedObject(nil)
 			pcall(function() previousFocusedTextBox:CaptureFocus() end)
-		else
-			local restoreSelection = UI.isAlive(nextSelection) and nextSelection or previousSelectedObject
-			setSelectedObject(UI.isAlive(restoreSelection) and restoreSelection or nil)
 		end
 		previousFocusedTextBox = nil
-		previousSelectedObject = nil
 	end
 
 	function UI.closeDropdown(instant, nextSelection)
@@ -176,7 +180,7 @@ return function(ctx)
 		local rowStagger = config.rowStagger or 0
 		local maxStagger = config.maxStagger or 0.2
 		local rowSlide = config.rowSlide or 0
-		local slideDistance = config.slideDistance or 6
+		local slideDistance = config.slideDistance or 10
 
 		local anchorBottom = config.anchorBottom == true
 		local dynamicRoot = config.dynamicRoot -- container whose children get rebuilt (search results)
@@ -198,6 +202,26 @@ return function(ctx)
 		local animator = {}
 
 		menu.AnchorPoint = Vector2.new(0, anchorBottom and 1 or 0)
+
+		local dimBase = config.dimTransparency or 0.55
+		local backdropCatcher = nil
+
+		if config.dimBackdrop ~= false and menu.Parent then
+			backdropCatcher = UI.create("TextButton", {
+				Name = "DropdownBackdrop",
+				Text = "",
+				AutoButtonColor = false,
+				Position = UDim2.fromOffset(0, 0),
+				Size = UDim2.fromScale(1, 1),
+				BackgroundColor3 = UI.tokens.color.scrim or Color3.new(0, 0, 0),
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				ZIndex = (menu.ZIndex or 0) - 1,
+			}, menu.Parent)
+			backdropCatcher.Activated:Connect(function()
+				closeActiveDropdown()
+			end)
+		end
 
 		local function addFades(list, obj)
 			if obj:IsA("GuiObject") then
@@ -261,6 +285,10 @@ return function(ctx)
 
 			applyList(staticFades, a)
 			applyList(dynamicFades, a)
+
+			if backdropCatcher and UI.isAlive(backdropCatcher) then
+				backdropCatcher.BackgroundTransparency = 1 - (1 - dimBase) * a
+			end
 		end
 
 		local function place()
@@ -290,6 +318,10 @@ return function(ctx)
 			UI.forgetButtons(menu)
 
 			menu:Destroy()
+
+			if backdropCatcher and UI.isAlive(backdropCatcher) then
+				backdropCatcher:Destroy()
+			end
 		end
 
 		local function updateRows(dt)
@@ -444,6 +476,10 @@ return function(ctx)
 
 			state.closing = true
 
+			if backdropCatcher and UI.isAlive(backdropCatcher) then
+				backdropCatcher.Active = false
+			end
+
 			-- stop the fading menu from receiving clicks
 			for _, descendant in ipairs(menu:GetDescendants()) do
 				if descendant:IsA("TextButton") or descendant:IsA("ImageButton") or descendant:IsA("TextBox") then
@@ -532,6 +568,8 @@ return function(ctx)
 				slideDistance = options.menuSlide,
 				rowSlide = options.rowSlide,
 				rowStagger = options.rowStagger,
+				dimBackdrop = options.dimBackdrop,
+				dimTransparency = options.dimTransparency,
 			}
 
 			for key, configValue in pairs(extra) do
@@ -570,6 +608,13 @@ return function(ctx)
 				}
 			)
 
+			rowChoices[row] = {
+				choose = function()
+					choose(itemValue, itemText, item)
+				end,
+				record = rowRecord,
+			}
+
 			row.BackgroundTransparency = options.itemBgTransparency
 				or options.BackgroundTransparency
 				or (options.backdrop ~= false and UI.tokens.backdrop.surfaceTransparency or 0)
@@ -589,7 +634,6 @@ return function(ctx)
 			if shared.activeDropdown then
 				closeActiveDropdown()
 			end
-			pcall(function() previousSelectedObject = GuiService.SelectedObject end)
 			previousFocusedTextBox = UserInputService:GetFocusedTextBox()
 			if previousFocusedTextBox then
 				previousFocusedTextBox:ReleaseFocus()
@@ -1227,5 +1271,65 @@ return function(ctx)
 		renderButton()
 
 		return button, label, controller
+	end
+
+	local function copyDropdownOptions(source)
+		local result = {}
+		for key, value in pairs(source or {}) do
+			result[key] = value
+		end
+		return result
+	end
+
+	function UI.select(parent, value, position, size, chevronIcon, options)
+		local selectOptions = copyDropdownOptions(options)
+		selectOptions.keepLabel = false
+		return UI.dropdown(parent, value, position, size, chevronIcon, selectOptions)
+	end
+
+	function UI.combobox(parent, value, position, size, chevronIcon, options)
+		local comboboxOptions = copyDropdownOptions(options)
+		local comboboxButton = nil
+		if comboboxOptions.menuPosition == nil then
+			comboboxOptions.menuPosition = function()
+				if comboboxButton and UI.isAlive(comboboxButton) then
+					local anchorPosition = comboboxButton.AbsolutePosition
+					local anchorSize = comboboxButton.AbsoluteSize
+					return UDim2.fromOffset(anchorPosition.X, anchorPosition.Y + anchorSize.Y)
+				end
+				return UDim2.fromOffset(0, 0)
+			end
+		end
+		local button, label, controller =
+			UI.dropdown(parent, value, position, size, chevronIcon, comboboxOptions)
+		comboboxButton = button
+		return button, label, controller
+	end
+
+	function UI.dropdownMenu(trigger, items, options)
+		options = options or {}
+		local menuOptions = copyDropdownOptions(options)
+		menuOptions.items = items or options.items
+
+		local controller = UI.contextMenu(menuOptions)
+		local gap = options.offset or UI.tokens.space.xs
+
+		local function triggerPosition()
+			local anchorPosition = trigger.AbsolutePosition
+			local anchorSize = trigger.AbsoluteSize
+			return UDim2.fromOffset(anchorPosition.X, anchorPosition.Y + anchorSize.Y + gap)
+		end
+
+		function controller:OpenAtTrigger()
+			return self:Open(triggerPosition(), options.context)
+		end
+
+		if options.trigger ~= false and trigger:IsA("GuiButton") then
+			trigger.Activated:Connect(function()
+				controller:Toggle(triggerPosition(), options.context)
+			end)
+		end
+
+		return controller
 	end
 end

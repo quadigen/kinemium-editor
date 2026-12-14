@@ -1,5 +1,6 @@
 local UI = require("@internal/editor_ui")
 local viewport = require("@internal/viewport")
+local Sync = require("@internal/project_sync")
 
 local Selection = game:GetService("Selection")
 
@@ -13,7 +14,8 @@ local KINDS = {
 		label = "Server",
 		className = "Script",
 		suffix = ".server.luau",
-		folder = "scripts/server",
+		folder = "server",
+		pathChain = { "ServerScriptService" },
 		hint = "Runs on the server. Use it for game rules, spawning, and anything players must not control.",
 		root = function()
 			return game:GetService("ServerScriptService")
@@ -24,7 +26,8 @@ local KINDS = {
 		label = "Client",
 		className = "LocalScript",
 		suffix = ".client.luau",
-		folder = "scripts/client",
+		folder = "client",
+		pathChain = { "StarterPlayer", "StarterPlayerScripts" },
 		hint = "Runs on each player's device. Use it for input, cameras, and interface.",
 		root = function()
 			local player = game:GetService("StarterPlayer")
@@ -36,13 +39,18 @@ local KINDS = {
 		label = "Module",
 		className = "ModuleScript",
 		suffix = ".luau",
-		folder = "scripts/shared",
+		folder = "replicated",
+		pathChain = { "ReplicatedStorage" },
 		hint = "Shared code that other scripts load with require(). Both sides can use it.",
 		root = function()
 			return game:GetService("ReplicatedStorage")
 		end,
 	},
 }
+
+local function folderFor(kind)
+	return Sync.mappedPath(kind.pathChain) or kind.folder
+end
 
 local function kindFor(object)
 	for _, kind in ipairs(KINDS) do
@@ -115,7 +123,7 @@ function NewScript.open()
 	local kind, container = initialChoice()
 	local nameBox, whereLabel, errorLabel
 	local suggested
-	local kindButtons = {}
+	local kindGroup = nil
 
 	local function parentFor()
 		if container and container.Parent and kindFor(container) == kind then
@@ -125,8 +133,8 @@ function NewScript.open()
 	end
 
 	local function refresh(controller)
-		for id, record in pairs(kindButtons) do
-			UI.setButtonState(record, id == kind.id and "selected" or nil)
+		if kindGroup then
+			kindGroup:SetSelected(kind.id)
 		end
 		local parent = parentFor()
 		local name = nameBox and string.match(nameBox.Text, "^%s*(.-)%s*$") or ""
@@ -144,7 +152,7 @@ function NewScript.open()
 				.. ", saved as "
 				.. fileName
 				.. " under "
-				.. kind.folder
+				.. folderFor(kind)
 				.. " when the folder is synced."
 		end
 		if errorLabel then
@@ -179,23 +187,30 @@ function NewScript.open()
 			dialog = controller
 			local tokens = UI.tokens
 			local width = 136
-			for index, option in ipairs(KINDS) do
-				local _, _, record = UI.button(
-					parent,
-					option.label,
-					UDim2.fromOffset((index - 1) * (width + 6), 0),
-					UDim2.fromOffset(width, UI.metrics.buttonHeight),
-					function()
-						kind = option
-						if nameBox and (nameBox.Text == "" or nameBox.Text == suggested) then
-							suggested = uniqueName(parentFor(), option.className)
-							nameBox.Text = suggested
-						end
-						refresh(controller)
-					end
-				)
-				kindButtons[option.id] = record
+			local kindItems = {}
+			for _, option in ipairs(KINDS) do
+				kindItems[#kindItems + 1] = { id = option.id, text = option.label }
 			end
+			local _, kindController = UI.toggleGroup(parent, UDim2.fromOffset(0, 0), {
+				items = kindItems,
+				selected = kind.id,
+				gap = 6,
+				itemSize = UDim2.fromOffset(width, UI.metrics.buttonHeight),
+				onChanged = function(id)
+					for _, option in ipairs(KINDS) do
+						if option.id == id then
+							kind = option
+							break
+						end
+					end
+					if nameBox and (nameBox.Text == "" or nameBox.Text == suggested) then
+						suggested = uniqueName(parentFor(), kind.className)
+						nameBox.Text = suggested
+					end
+					refresh(controller)
+				end,
+			})
+			kindGroup = kindController
 
 			local top = UI.metrics.buttonHeight + 12
 			nameBox = UI.input(

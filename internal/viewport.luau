@@ -12,6 +12,7 @@ local material_editor = require("@internal/material_editor")
 local MultiTransform = require("@internal/multi_transform")
 local ClothSelection = require("@internal/cloth_selection")
 local SelectionActions = require("@internal/viewport_selection_actions")
+local PathTracer = require("@internal/path_tracer")
 local picker = require("@internal/picker")
 
 local StudioThemeService = game:GetService("StudioThemeService")
@@ -79,6 +80,15 @@ local viewportOverlay = UI.frame(rootOverlay, getViewportPosition(), getViewport
 viewportOverlay.Name = "ViewportOverlay"
 viewportOverlay.BackgroundTransparency = 1
 viewportOverlay.ClipsDescendants = true
+
+local pathTracerLayer = UI.create("Frame", {
+	Name = "PathTracerLayer",
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	ClipsDescendants = true,
+	Visible = false,
+	ZIndex = 0,
+}, viewportOverlay)
 
 local dropHighlight = UI.frame(viewportOverlay, UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1), colors.accent)
 
@@ -254,10 +264,6 @@ local function updateGizmos()
 	end
 end
 
-local disable_server_bool = false
-local disable_client_bool = false
-local startSinglePlayer = Preferences.get("playtestSingleplayer")
-local client_count = 1
 local playGroup, playControls = UI.iconButtonGroup(header, UDim2.fromScale(0.5, 0.5), {
 	{
 		name = "Play",
@@ -265,14 +271,7 @@ local playGroup, playControls = UI.iconButtonGroup(header, UDim2.fromScale(0.5, 
 		tooltip = "Play",
 		key = Enum.KeyCode.F5,
 		onClick = function()
-			if disable_server_bool and disable_client_bool and not startSinglePlayer then
-				UI.toast("playtest", { type = "warning", title = "Enable a server or client to playtest" })
-				return
-			end
-			Playtest.start(
-				disable_server_bool and "Client" or disable_client_bool and "Server" or nil,
-				startSinglePlayer
-			)
+			Playtest.start()
 		end,
 	},
 	{ separator = true },
@@ -293,69 +292,298 @@ local playGroup, playControls = UI.iconButtonGroup(header, UDim2.fromScale(0.5, 
 		toggle = true,
 		onClick = function(open) end,
 	},
-}, { anchorPoint = Vector2.new(0.5, 0.5), color = tokens.color.surfaceAlt })
+}, {
+	anchorPoint = Vector2.new(0.5, 0.5),
+	color = tokens.color.surfaceAlt,
+	buttonRadius = tokens.radius.xl,
+})
 
 local settingsBtn = playControls:GetButton("Settings")
 
-local frame = Instance.new("ScrollingFrame")
-frame.Position =
-	UDim2.fromOffset(settingsBtn.AbsolutePosition.X, settingsBtn.AbsolutePosition.Y + settingsBtn.AbsoluteSize.Y)
-frame.AnchorPoint = Vector2.new(0.5, -0.02)
-frame.BackgroundTransparency = 0.5
-frame.Name = "PlaytestSettings"
-frame.Size = UDim2.new(0, 140, 0, 200)
-frame.BackgroundColor3 = colors.input
-frame.Visible = false
-frame.Parent = rootOverlay
+local frame = UI.create("Frame", {
+	Name = "PlaytestSettings",
+	Position = UDim2.fromOffset(
+		settingsBtn.AbsolutePosition.X,
+		settingsBtn.AbsolutePosition.Y + settingsBtn.AbsoluteSize.Y + tokens.space.sm
+	),
+	AnchorPoint = Vector2.new(0.5, 0),
+	Size = UDim2.fromOffset(240, 403),
+	BackgroundColor3 = tokens.color.popover,
+	BorderSizePixel = 0,
+	ClipsDescendants = true,
+	ZIndex = 40,
+	Visible = false,
+}, rootOverlay)
 
-settingsBtn.Activated:Connect(function()
-	frame.Visible = not frame.Visible
-end)
-
-UI.corner(frame, tokens.radius.sm)
+local playtestCorner = UI.create("UICorner", {
+	CornerRadius = UDim.new(0, tokens.radius.lg or tokens.radius.md),
+}, frame)
+UI.shared().themeCornerRoles[playtestCorner] = "lg"
 UI.backdrop(frame)
+
+local playtestPadding = tokens.space.lg
+UI.create("UIPadding", {
+	PaddingLeft = UDim.new(0, playtestPadding),
+	PaddingRight = UDim.new(0, playtestPadding),
+	PaddingTop = UDim.new(0, playtestPadding),
+	PaddingBottom = UDim.new(0, playtestPadding),
+}, frame)
 
 local settings_layout = Instance.new("UIListLayout")
 settings_layout.FillDirection = Enum.FillDirection.Vertical
 settings_layout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 settings_layout.VerticalAlignment = Enum.VerticalAlignment.Top
-settings_layout.PaddingLeft = UDim.new(0, 10)
-settings_layout.PaddingTop = UDim.new(0, 8)
-settings_layout.Padding = UDim.new(0, 4)
+settings_layout.SortOrder = Enum.SortOrder.LayoutOrder
+settings_layout.Padding = UDim.new(0, tokens.space.xs)
 settings_layout.Parent = frame
 
-local _, disable_server = UI.checkbox(frame, "Disable Server", UDim2.fromOffset(8, 8), false, function(value)
-	disable_server_bool = value
+local playtestRowOrder = 0
+
+local function playtestCheckbox(label, key)
+	playtestRowOrder += 1
+
+	local container, controller = UI.checkbox(
+		frame,
+		label,
+		UDim2.fromOffset(0, 0),
+		Preferences.get(key) == true,
+		function(value)
+			Preferences.set(key, value)
+		end,
+		{ size = UDim2.new(1, 0, 0, UI.metrics.propertyRow) }
+	)
+	container.LayoutOrder = playtestRowOrder
+
+	Preferences.observe(key, function(value)
+		controller:SetValue(value == true, true)
+	end)
+
+	return controller
+end
+
+playtestRowOrder += 1
+
+local modeLabel = UI.label(
+	frame,
+	"Mode",
+	UDim2.fromOffset(0, 0),
+	UDim2.new(1, 0, 0, 16),
+	tokens.type.caption,
+	tokens.color.muted
+)
+modeLabel.LayoutOrder = playtestRowOrder
+
+playtestRowOrder += 1
+
+local modeButton, _, modeController = UI.dropdown(
+	frame,
+	Preferences.get("playtestMode"),
+	UDim2.fromOffset(0, 0),
+	UDim2.new(1, 0, 0, UI.metrics.inputHeight),
+	nil,
+	{
+		items = { "Local Server", "Server", "Client" },
+		onChanged = function(value)
+			Preferences.set("playtestMode", value)
+		end,
+	}
+)
+modeButton.LayoutOrder = playtestRowOrder
+
+Preferences.observe("playtestMode", function(value)
+	modeController:SetValue(value, true)
 end)
 
-local _, disable_client = UI.checkbox(frame, "Disable Client", UDim2.fromOffset(8, 8), false, function(value)
-	disable_client_bool = value
-end)
+playtestCheckbox("Single Player", "playtestSingleplayer")
+playtestCheckbox("Headless Server", "playtestHeadlessServer")
+playtestCheckbox("Headless Client", "playtestHeadlessClient")
+playtestCheckbox("Pause on Error", "playtestPauseOnError")
+playtestCheckbox("Clear Output on Start", "playtestClearOutput")
+playtestCheckbox("Show Playtest Output", "playtestOutput")
 
-local _, singlePlayer = UI.checkbox(frame, "Single Player", UDim2.fromOffset(8, 8), startSinglePlayer, function(value)
-	Preferences.set("playtestSingleplayer", value)
-end)
-Preferences.observe("playtestSingleplayer", function(value)
-	startSinglePlayer = value
-	singlePlayer:SetValue(value, true)
-end)
+local function playtestTextRow(label, key, placeholder, validate)
+	playtestRowOrder += 1
 
-local field, _, stroke = UI.input(frame, "Client Count", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 24), {
-	placeholder = "Client Count",
-	text = tostring(client_count),
-	maxLength = 30,
-	borderColor = Color3.new(0.2, 0.2, 0.2),
-})
+	local labelObject = UI.label(
+		frame,
+		label,
+		UDim2.fromOffset(0, 0),
+		UDim2.new(1, 0, 0, 16),
+		tokens.type.caption,
+		tokens.color.muted
+	)
+	labelObject.LayoutOrder = playtestRowOrder
 
-field.FocusLost:Connect(function()
-	local text = field.Text
-	local num = tonumber(text)
-	if num then
-		client_count = math.max(0, math.floor(num))
-		field.Text = tostring(client_count)
-	else
-		field.Text = tostring(client_count)
+	playtestRowOrder += 1
+
+	local field = UI.input(
+		frame,
+		placeholder,
+		UDim2.fromOffset(0, 0),
+		UDim2.new(1, 0, 0, UI.metrics.inputHeight),
+		{ text = tostring(Preferences.get(key) or "") }
+	)
+	field.LayoutOrder = playtestRowOrder
+
+	field.FocusLost:Connect(function()
+		local value = field.Text
+		if validate then
+			local valid, parsed = validate(value)
+			if not valid then
+				UI.toast("playtest-settings", { type = "error", title = parsed, duration = 4 })
+				field.Text = tostring(Preferences.get(key) or "")
+				return
+			end
+			value = parsed
+		end
+		Preferences.set(key, value)
+	end)
+
+	Preferences.observe(key, function(value)
+		if UI.isAlive(field) and not field:IsFocused() then
+			field.Text = tostring(value or "")
+		end
+	end)
+
+	return field
+end
+
+playtestTextRow("Address (Client mode)", "playtestAddress", "127.0.0.1", function(value)
+	value = string.match(value, "^%s*(.-)%s*$") or ""
+	if value == "" then
+		return false, "Enter a client address."
 	end
+	return true, value
+end)
+
+playtestTextRow("Port (Client mode)", "playtestPort", "1234", function(value)
+	local port = tonumber(value)
+	if port == nil or port < 1 or port > 65535 or port % 1 ~= 0 then
+		return false, "Port must be between 1 and 65535."
+	end
+	return true, port
+end)
+
+playtestTextRow("Map Path (blank = current scene)", "playtestMapPath", "Optional map path")
+
+playtestTextRow("Client Count (max 8)", "playtestClientCount", "1", function(value)
+	local count = tonumber(value)
+	if count == nil or count < 1 or count > 8 or count % 1 ~= 0 then
+		return false, "Client count must be between 1 and 8."
+	end
+	return true, count
+end)
+
+local playtestFadeAlpha = 0
+local playtestFadeTarget = 0
+local playtestFadeFrom = 0
+local playtestFadeStart = 0
+local playtestFades = {}
+
+local function capturePlaytestFades()
+	playtestFades = {}
+
+	local function add(obj)
+		if obj:IsA("GuiObject") then
+			table.insert(
+				playtestFades,
+				{ obj = obj, prop = "BackgroundTransparency", base = obj.BackgroundTransparency }
+			)
+		end
+		if obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
+			table.insert(playtestFades, { obj = obj, prop = "TextTransparency", base = obj.TextTransparency })
+		end
+		if obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
+			table.insert(playtestFades, { obj = obj, prop = "ImageTransparency", base = obj.ImageTransparency })
+		end
+		if obj:IsA("ScrollingFrame") then
+			table.insert(
+				playtestFades,
+				{ obj = obj, prop = "ScrollBarImageTransparency", base = obj.ScrollBarImageTransparency }
+			)
+		end
+		if obj:IsA("UIStroke") then
+			table.insert(playtestFades, { obj = obj, prop = "Transparency", base = obj.Transparency })
+		end
+		if obj:IsA("UIBackdrop") then
+			local okBlur, blur = pcall(function()
+				return obj.BlurRadius
+			end)
+			local okTint, tint = pcall(function()
+				return obj.TintTransparency
+			end)
+			if okBlur and type(blur) == "number" then
+				table.insert(playtestFades, { obj = obj, prop = "BlurRadius", base = blur, blur = true })
+			end
+			if okTint and type(tint) == "number" then
+				table.insert(playtestFades, { obj = obj, prop = "TintTransparency", base = tint })
+			end
+		end
+	end
+
+	add(frame)
+	for _, descendant in ipairs(frame:GetDescendants()) do
+		add(descendant)
+	end
+end
+
+local function applyPlaytestFade(value)
+	local eased = value * value * (3 - 2 * value)
+
+	for _, fade in ipairs(playtestFades) do
+		if UI.isAlive(fade.obj) then
+			pcall(function()
+				if fade.blur then
+					fade.obj[fade.prop] = fade.base * eased
+				else
+					fade.obj[fade.prop] = 1 - (1 - fade.base) * eased
+				end
+			end)
+		end
+	end
+end
+
+capturePlaytestFades()
+applyPlaytestFade(0)
+
+local playtestFadeTask = UI.animations.newTask(function()
+	if not UI.isAlive(frame) then
+		return false
+	end
+
+	local reduced = UI.shared and UI.shared().reduceMotion
+	local duration = reduced and 0 or (playtestFadeTarget > 0 and 0.22 or 0.15)
+	local t = 1
+	if duration > 0 then
+		t = math.clamp((os.clock() - playtestFadeStart) / duration, 0, 1)
+	end
+
+	playtestFadeAlpha = playtestFadeFrom + (playtestFadeTarget - playtestFadeFrom) * t
+	applyPlaytestFade(playtestFadeAlpha)
+
+	if t >= 1 and playtestFadeTarget <= 0 then
+		frame.Visible = false
+		return false
+	end
+
+	return t < 1
+end)
+
+local function setPlaytestSettingsOpen(open)
+	playtestFadeTarget = open and 1 or 0
+	playtestFadeFrom = playtestFadeAlpha
+	playtestFadeStart = os.clock()
+
+	if open then
+		frame.Visible = true
+		applyPlaytestFade(playtestFadeAlpha)
+	end
+
+	playtestFadeTask:Wake()
+end
+
+settingsBtn.Activated:Connect(function()
+	setPlaytestSettingsOpen(playtestFadeTarget <= 0)
 end)
 
 local worldToScreen2D, screenToWorld2D, getZoom2D, isPanning2D
@@ -449,6 +677,14 @@ if renderer.Dimension == "2D" then
 	})
 end
 
+table.insert(toolItems, { separator = true })
+table.insert(toolItems, {
+	name = "Settings",
+	icon = iconRoot .. "Settings.svg",
+	tooltip = "Rendering and viewport settings",
+	toggle = true,
+})
+
 local toolbar, toolControls =
 	UI.iconButtonGroup(viewportOverlay, UDim2.fromOffset(renderer.Dimension == "2D" and 22 or 8, 8), toolItems, {
 		name = "TransformToolbar",
@@ -457,6 +693,7 @@ local toolbar, toolControls =
 		selected = activeTool,
 		buttonSize = toolButtonSize,
 		iconSize = 18,
+		buttonRadius = tokens.radius.xl,
 		paddingToken = "xs",
 		gapToken = "xs",
 		animateResize = false,
@@ -466,16 +703,34 @@ local toolbar, toolControls =
 
 toolbar.BackgroundTransparency = 0.5
 
-local toolbarBackdrop = UI.widgetBackdrop(toolbar)
+local toolbarBackdrop = UI.backdrop(toolbar)
 
 local styleBar, styleControls
 local materialMenu
+local viewportSettingsPanel
+local qualityDropdownController
+local appliedQualityName
+local setViewportSettingsOpen
+local viewportSettingsAmount = 0
+local viewportSettingsTargetAmount = 0
+local viewportSettingsFromAmount = 0
+local viewportSettingsAnimStart = 0
+local VIEWPORT_SETTINGS_WIDTH = 268
+local VIEWPORT_SETTINGS_SLIDE_DURATION = 0.32
 
 local function closeMenus()
 	colorPicker.Visible = false
 
 	if materialMenu then
 		materialMenu.Visible = false
+	end
+
+	if setViewportSettingsOpen then
+		setViewportSettingsOpen(false)
+	end
+
+	if toolControls then
+		toolControls:SetActive("Settings", false, true)
 	end
 
 	if styleControls then
@@ -487,6 +742,25 @@ end
 toolControls.Changed:Connect(function(name, value)
 	if name == "Snap" then
 		snapEnabled = value
+		return
+	end
+
+	if name == "Settings" then
+		if value then
+			colorPicker.Visible = false
+			if materialMenu then
+				materialMenu.Visible = false
+			end
+			if styleControls then
+				styleControls:SetActive("Material", false, true)
+				styleControls:SetActive("Color", false, true)
+			end
+			if setViewportSettingsOpen then
+				setViewportSettingsOpen(true)
+			end
+		elseif setViewportSettingsOpen then
+			setViewportSettingsOpen(false)
+		end
 		return
 	end
 
@@ -521,6 +795,7 @@ if renderer.Dimension == "3D" then
 		orientation = "vertical",
 		buttonSize = toolButtonSize,
 		iconSize = 18,
+		buttonRadius = tokens.radius.xl,
 		paddingToken = "xs",
 		gapToken = "xs",
 		animateResize = false,
@@ -530,7 +805,7 @@ if renderer.Dimension == "3D" then
 
 	styleBar.BackgroundTransparency = 0.5
 
-	local styleBackdrop = UI.widgetBackdrop(styleBar)
+	local styleBackdrop = UI.backdrop(styleBar)
 
 	local materialNames = Enum.Material:GetEnumItems()
 	local columns, cellWidth, cellHeight, cellGap = 3, 66, 78, 4
@@ -669,6 +944,10 @@ if renderer.Dimension == "3D" then
 			if open then
 				colorPicker.Visible = false
 				styleControls:SetActive("Color", false, true)
+				if setViewportSettingsOpen then
+					setViewportSettingsOpen(false)
+				end
+				toolControls:SetActive("Settings", false, true)
 			end
 		elseif name == "Color" then
 			colorPicker.Visible = open
@@ -676,6 +955,10 @@ if renderer.Dimension == "3D" then
 				colorPickerController:SetColor(selectedColor(), true)
 				materialMenu.Visible = false
 				styleControls:SetActive("Material", false, true)
+				if setViewportSettingsOpen then
+					setViewportSettingsOpen(false)
+				end
+				toolControls:SetActive("Settings", false, true)
 			end
 		end
 	end)
@@ -695,6 +978,696 @@ local function placeMenu(menu, buttonName)
 
 	menu.Position = UDim2.fromOffset(x, math.max(8, math.min(y, maxY)))
 end
+
+local function placeViewportSettingsPanel()
+	if not viewportSettingsPanel or viewportSettingsAmount <= 0 then
+		return
+	end
+
+	if qualityDropdownController then
+		local currentName = nil
+		pcall(function()
+			currentName = game:GetService("Lighting").QualityPreset.Name
+		end)
+		if currentName and currentName ~= appliedQualityName then
+			appliedQualityName = currentName
+			qualityDropdownController:SetValue(currentName, true)
+		end
+	end
+end
+
+setViewportSettingsOpen = function(open)
+	viewportSettingsTargetAmount = open and 1 or 0
+	viewportSettingsFromAmount = viewportSettingsAmount
+	viewportSettingsAnimStart = os.clock()
+
+	if open and viewportSettingsPanel then
+		viewportSettingsPanel.Visible = true
+	end
+end
+
+viewportSettingsPanel = UI.create("Frame", {
+	Name = "ViewportSettingsPanel",
+	Position = UDim2.fromOffset(46, 8),
+	Size = UDim2.fromOffset(VIEWPORT_SETTINGS_WIDTH, 404),
+	BackgroundColor3 = tokens.color.popover,
+	BorderSizePixel = 0,
+	ClipsDescendants = true,
+	ZIndex = 0,
+	Visible = false,
+}, viewportOverlay)
+
+local settingsCorner = UI.create("UICorner", {
+	CornerRadius = UDim.new(0, tokens.radius.lg or tokens.radius.md),
+}, viewportSettingsPanel)
+UI.shared().themeCornerRoles[settingsCorner] = "lg"
+UI.backdrop(viewportSettingsPanel)
+
+local settingsPadding = tokens.space.lg
+UI.create("UIPadding", {
+	PaddingLeft = UDim.new(0, settingsPadding),
+	PaddingRight = UDim.new(0, settingsPadding),
+	PaddingTop = UDim.new(0, settingsPadding),
+	PaddingBottom = UDim.new(0, settingsPadding),
+}, viewportSettingsPanel)
+
+local settingsScroll = UI.scrollArea(
+	viewportSettingsPanel,
+	UDim2.fromOffset(0, 0),
+	UDim2.new(1, 0, 1, 0),
+	{
+		padding = false,
+		bgTransparency = 1,
+		automaticCanvasSize = Enum.AutomaticSize.None,
+		scrollingEnabled = true,
+		canvasSize = UDim2.new(1, 0, 0, 404),
+	}
+)
+settingsScroll.ZIndex = 31
+
+local settingsContent = UI.create("Frame", {
+	Name = "Content",
+	Size = UDim2.new(1, 0, 0, 404),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ZIndex = 31,
+}, settingsScroll)
+
+local settingsPanelLayout = Instance.new("UIListLayout")
+settingsPanelLayout.FillDirection = Enum.FillDirection.Vertical
+settingsPanelLayout.SortOrder = Enum.SortOrder.LayoutOrder
+settingsPanelLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+settingsPanelLayout.Padding = UDim.new(0, tokens.space.sm)
+settingsPanelLayout.Parent = settingsContent
+
+local settingsRowOrder = 0
+local settingsContentHeight = 0
+
+local function settingsSection(text)
+	settingsRowOrder += 1
+	settingsContentHeight += 18
+
+	local label = UI.label(
+		settingsContent,
+		text,
+		UDim2.fromOffset(0, 0),
+		UDim2.new(1, 0, 0, 18),
+		tokens.type.caption,
+		tokens.color.muted
+	)
+	label.LayoutOrder = settingsRowOrder
+	pcall(function()
+		local font = UI.tokens.font
+		label.FontFace = Font.new(font.family, Enum.FontWeight.SemiBold, font.style)
+	end)
+
+	return label
+end
+
+local function syncRenderSetting(key, value)
+	local renderSettings = nil
+	pcall(function()
+		renderSettings = game:GetService("RenderSettings")
+	end)
+	if not renderSettings then
+		return
+	end
+
+	pcall(function()
+		if key == "vsync" then
+			renderSettings.VSync = value == true
+		elseif key == "potato" then
+			renderSettings.Potato = value == true
+		elseif key == "maxFPS" then
+			if value == "Unlimited" then
+				renderSettings.MaxFPS = 0
+			else
+				local fps = tonumber(string.match(tostring(value), "%d+"))
+				if fps ~= nil then
+					renderSettings.MaxFPS = fps
+				end
+			end
+		end
+	end)
+end
+
+local function settingsCheckbox(label, key)
+	settingsRowOrder += 1
+	settingsContentHeight += UI.metrics.propertyRow
+
+	local container, controller = UI.checkbox(
+		settingsContent,
+		label,
+		UDim2.fromOffset(0, 0),
+		Preferences.get(key) == true,
+		function(value)
+			Preferences.set(key, value)
+			syncRenderSetting(key, value)
+		end,
+		{ size = UDim2.new(1, 0, 0, UI.metrics.propertyRow) }
+	)
+	container.LayoutOrder = settingsRowOrder
+
+	Preferences.observe(key, function(value)
+		controller:SetValue(value == true, true)
+	end)
+
+	return controller
+end
+
+local function settingsDropdown(label, items, key)
+	settingsSection(label)
+	settingsRowOrder += 1
+	settingsContentHeight += UI.metrics.inputHeight
+
+	local button, _, controller = UI.dropdown(
+		settingsContent,
+		Preferences.get(key),
+		UDim2.fromOffset(0, 0),
+		UDim2.new(1, 0, 0, UI.metrics.inputHeight),
+		nil,
+		{
+			items = items,
+			onChanged = function(value)
+				Preferences.set(key, value)
+				syncRenderSetting(key, value)
+			end,
+		}
+	)
+	button.LayoutOrder = settingsRowOrder
+
+	Preferences.observe(key, function(value)
+		controller:SetValue(value, true)
+	end)
+
+	return controller
+end
+
+settingsSection("Rendering")
+
+local qualityPresets = nil
+pcall(function()
+	qualityPresets = {
+		Low = Enum.QualityPreset.Low,
+		Medium = Enum.QualityPreset.Medium,
+		High = Enum.QualityPreset.High,
+		Ultra = Enum.QualityPreset.Ultra,
+	}
+end)
+
+if qualityPresets then
+	settingsSection("Quality Preset")
+	settingsRowOrder += 1
+	settingsContentHeight += UI.metrics.inputHeight
+
+	local currentQuality = "Medium"
+	pcall(function()
+		currentQuality = game:GetService("Lighting").QualityPreset.Name
+	end)
+
+	local qualityButton, _, createdQualityController = UI.dropdown(
+		settingsContent,
+		currentQuality,
+		UDim2.fromOffset(0, 0),
+		UDim2.new(1, 0, 0, UI.metrics.inputHeight),
+		nil,
+		{
+			items = { "Low", "Medium", "High", "Ultra" },
+			onChanged = function(value)
+				local preset = qualityPresets[value]
+				local ok = preset ~= nil
+					and pcall(function()
+						game:GetService("Lighting").QualityPreset = preset
+					end)
+				if not ok then
+					UI.toast("viewport-quality", { type = "error", title = "Could not apply quality preset" })
+				else
+					appliedQualityName = value
+				end
+			end,
+		}
+	)
+	qualityButton.LayoutOrder = settingsRowOrder
+	qualityDropdownController = createdQualityController
+	appliedQualityName = currentQuality
+end
+
+settingsDropdown("Renderer Backend", { "Vulkan", "OpenGL" }, "rendererBackend")
+settingsDropdown("Max Frame Rate", { "30 FPS", "60 FPS", "120 FPS", "240 FPS", "Unlimited" }, "maxFPS")
+settingsDropdown(
+	"Unfocused Frame Rate",
+	{ "5 FPS", "10 FPS", "15 FPS", "30 FPS", "60 FPS", "120 FPS", "Unlimited" },
+	"unfocusedFPS"
+)
+settingsCheckbox("VSync", "vsync")
+settingsCheckbox("Potato Mode", "potato")
+
+syncRenderSetting("vsync", Preferences.get("vsync"))
+syncRenderSetting("potato", Preferences.get("potato"))
+syncRenderSetting("maxFPS", Preferences.get("maxFPS"))
+
+local function lightingPropertyExists(property)
+	local ok, value = pcall(function()
+		return game:GetService("Lighting")[property]
+	end)
+	return ok and value ~= nil
+end
+
+local function lightingTextValue(value)
+	if type(value) == "string" then
+		return value
+	end
+	if type(value) == "boolean" then
+		return value and "On" or "Off"
+	end
+	if type(value) == "number" then
+		return tostring(value)
+	end
+
+	local name = nil
+	pcall(function()
+		name = value.Name
+	end)
+	return name
+end
+
+local function setLightingProperty(property, value)
+	local lighting = game:GetService("Lighting")
+	local ok = pcall(function()
+		lighting[property] = value
+	end)
+	if ok then
+		return true
+	end
+
+	if type(value) == "string" and (value == "On" or value == "Off") then
+		ok = pcall(function()
+			lighting[property] = value == "On"
+		end)
+		if ok then
+			return true
+		end
+	end
+
+	local enumValue = nil
+	pcall(function()
+		enumValue = Enum[property][value]
+	end)
+	if enumValue ~= nil then
+		ok = pcall(function()
+			lighting[property] = enumValue
+		end)
+		if ok then
+			return true
+		end
+	end
+
+	return false
+end
+
+local function lightingDropdown(label, property, items)
+	if not lightingPropertyExists(property) then
+		return nil
+	end
+
+	settingsSection(label)
+	settingsRowOrder += 1
+	settingsContentHeight += UI.metrics.inputHeight
+
+	local current = nil
+	pcall(function()
+		current = lightingTextValue(game:GetService("Lighting")[property])
+	end)
+	if current == nil or not table.find(items, current) then
+		current = items[1]
+	end
+
+	local button = UI.dropdown(
+		settingsContent,
+		current,
+		UDim2.fromOffset(0, 0),
+		UDim2.new(1, 0, 0, UI.metrics.inputHeight),
+		nil,
+		{
+			items = items,
+			onChanged = function(value)
+				local toWrite = value
+				local numeric = tonumber(value)
+				if numeric ~= nil then
+					local isNumber = false
+					pcall(function()
+						isNumber = type(game:GetService("Lighting")[property]) == "number"
+					end)
+					if isNumber then
+						toWrite = numeric
+					end
+				end
+
+				if not setLightingProperty(property, toWrite) then
+					UI.toast("viewport-lighting", { type = "error", title = "Could not apply " .. label })
+				end
+			end,
+		}
+	)
+	button.LayoutOrder = settingsRowOrder
+
+	return button
+end
+
+local function lightingBoolCheckbox(label, property)
+	if not lightingPropertyExists(property) then
+		return nil
+	end
+
+	settingsRowOrder += 1
+	settingsContentHeight += UI.metrics.propertyRow
+
+	local current = false
+	pcall(function()
+		current = game:GetService("Lighting")[property] == true
+	end)
+
+	local container, controller = UI.checkbox(
+		settingsContent,
+		label,
+		UDim2.fromOffset(0, 0),
+		current,
+		function(value)
+			if not setLightingProperty(property, value) then
+				UI.toast("viewport-lighting", { type = "error", title = "Could not apply " .. label })
+				controller:SetValue(not value, true)
+			end
+		end,
+		{ size = UDim2.new(1, 0, 0, UI.metrics.propertyRow) }
+	)
+	container.LayoutOrder = settingsRowOrder
+
+	return controller
+end
+
+local function findLightingEffect(className)
+	local found = nil
+	pcall(function()
+		found = game:GetService("Lighting"):FindFirstChild(className)
+	end)
+	return found
+end
+
+local function ensureLightingEffect(className)
+	local found = findLightingEffect(className)
+	if found then
+		return found
+	end
+
+	local created = nil
+	local ok = pcall(function()
+		created = Instance.new(className)
+		created.Parent = game:GetService("Lighting")
+	end)
+	if not ok then
+		return nil
+	end
+	return created
+end
+
+local function lightingEffectCheckbox(label, className)
+	settingsRowOrder += 1
+	settingsContentHeight += UI.metrics.propertyRow
+
+	local effect = findLightingEffect(className)
+	local current = false
+	if effect then
+		pcall(function()
+			current = effect.Enabled ~= false
+		end)
+	end
+
+	local container, controller = UI.checkbox(
+		settingsContent,
+		label,
+		UDim2.fromOffset(0, 0),
+		current,
+		function(value)
+			local instance = ensureLightingEffect(className)
+			if not instance then
+				UI.toast("viewport-lighting", { type = "error", title = "Could not apply " .. label })
+				controller:SetValue(not value, true)
+				return
+			end
+
+			local ok = pcall(function()
+				instance.Enabled = value
+			end)
+			if not ok then
+				UI.toast("viewport-lighting", { type = "error", title = "Could not apply " .. label })
+				controller:SetValue(not value, true)
+			end
+		end,
+		{ size = UDim2.new(1, 0, 0, UI.metrics.propertyRow) }
+	)
+	container.LayoutOrder = settingsRowOrder
+
+	return controller
+end
+
+local function antiAliasingRow()
+	settingsSection("Anti-Aliasing")
+	settingsRowOrder += 1
+	settingsContentHeight += UI.metrics.inputHeight
+
+	local current = "Off"
+	local effect = findLightingEffect("AntiAliasingEffect")
+	if effect then
+		local fxaa, taa, msaa, enabled = false, false, false, true
+		pcall(function()
+			fxaa = effect.FXAA == true
+			taa = effect.TAA == true
+			msaa = effect.MSAA == true
+			enabled = effect.Enabled ~= false
+		end)
+		if enabled then
+			if fxaa then
+				current = "FXAA"
+			elseif taa then
+				current = "TAA"
+			elseif msaa then
+				current = "MSAA"
+			end
+		end
+	end
+
+	local button = UI.dropdown(
+		settingsContent,
+		current,
+		UDim2.fromOffset(0, 0),
+		UDim2.new(1, 0, 0, UI.metrics.inputHeight),
+		nil,
+		{
+			items = { "Off", "FXAA", "TAA", "MSAA" },
+			onChanged = function(value)
+				local instance = ensureLightingEffect("AntiAliasingEffect")
+				if not instance then
+					UI.toast("viewport-lighting", { type = "error", title = "Could not apply Anti-Aliasing" })
+					return
+				end
+
+				local ok = pcall(function()
+					instance.FXAA = value == "FXAA"
+					instance.TAA = value == "TAA"
+					instance.MSAA = value == "MSAA"
+					instance.Enabled = value ~= "Off"
+				end)
+				if not ok then
+					UI.toast("viewport-lighting", { type = "error", title = "Could not apply Anti-Aliasing" })
+				end
+			end,
+		}
+	)
+	button.LayoutOrder = settingsRowOrder
+
+	return button
+end
+
+local function presentModeRow()
+	local renderSettings = nil
+	pcall(function()
+		renderSettings = game:GetService("RenderSettings")
+	end)
+	if not renderSettings then
+		return nil
+	end
+
+	settingsSection("Present Mode")
+	settingsRowOrder += 1
+	settingsContentHeight += UI.metrics.inputHeight
+
+	local current = "Default"
+	pcall(function()
+		local value = renderSettings.PresentMode
+		if type(value) == "string" and value ~= "" then
+			current = value
+		end
+	end)
+
+	local button = UI.dropdown(
+		settingsContent,
+		current,
+		UDim2.fromOffset(0, 0),
+		UDim2.new(1, 0, 0, UI.metrics.inputHeight),
+		nil,
+		{
+			items = { "Default", "Fast", "FIFO", "Mailbox", "Immediate", "Relaxed" },
+			onChanged = function(value)
+				local ok = pcall(function()
+					renderSettings.PresentMode = value
+				end)
+				if not ok then
+					UI.toast("viewport-lighting", { type = "error", title = "Could not apply Present Mode" })
+				end
+			end,
+		}
+	)
+	button.LayoutOrder = settingsRowOrder
+
+	return button
+end
+
+lightingDropdown("Render Scale", "ResolutionScale", { "0.25", "0.5", "0.75", "1" })
+lightingBoolCheckbox("Dynamic Resolution", "DynamicResolution")
+presentModeRow()
+lightingBoolCheckbox("Global Shadows", "GlobalShadows")
+lightingBoolCheckbox("Adaptive Shadow Resolution", "AdaptiveShadowResolution")
+lightingDropdown("Shadow Type", "ShadowType", { "Auto", "PCF", "DPCF", "VSM", "PCSS" })
+lightingDropdown("Shadow Map Size", "ShadowMapSize", { "256", "512", "1024", "2048", "4096", "8192" })
+lightingDropdown("Shadow Cascades", "ShadowCascades", { "1", "2", "3", "4" })
+antiAliasingRow()
+lightingEffectCheckbox("Bloom", "BloomEffect")
+lightingEffectCheckbox("Ambient Occlusion", "SSAOEffect")
+lightingEffectCheckbox("Screen Reflections", "ScreenSpaceReflectionsEffect")
+
+local function lightingSlider(label, property, minimum, maximum, step)
+	if not lightingPropertyExists(property) then
+		return nil
+	end
+
+	local current = nil
+	pcall(function()
+		current = game:GetService("Lighting")[property]
+	end)
+	if type(current) ~= "number" then
+		return nil
+	end
+
+	settingsSection(label)
+	settingsRowOrder += 1
+	settingsContentHeight += UI.metrics.inputHeight
+
+	local sliderMaximum = maximum or math.max(1000, current * 2)
+	local slider, sliderController = UI.slider(
+		settingsContent,
+		UDim2.fromOffset(0, 0),
+		UDim2.new(1, 0, 0, UI.metrics.inputHeight),
+		minimum,
+		sliderMaximum,
+		math.clamp(current, minimum, sliderMaximum),
+		function(value)
+			if not setLightingProperty(property, value) then
+				UI.toast("viewport-lighting", { type = "error", title = "Could not apply " .. label })
+			end
+		end,
+		{ step = step }
+	)
+	slider.LayoutOrder = settingsRowOrder
+
+	return sliderController
+end
+
+lightingSlider("Exposure", "ExposureCompensation", -2, 2, 0.05)
+lightingSlider("Brightness", "Brightness", 0, 3, 0.1)
+lightingSlider("Clock Time", "ClockTime", 0, 24, 0.25)
+lightingSlider("Shadow Softness", "ShadowSoftness", 0, 1, 0.05)
+lightingSlider("Shadow Distance", "ShadowDistance", 0, 4096, 50)
+
+settingsSection("Path Tracing")
+settingsRowOrder += 1
+settingsContentHeight += UI.metrics.propertyRow
+
+local pathTracingEnabled = false
+local pathTracingActive = false
+local pathTracingPaused = false
+
+local function stopPathTracing()
+	PathTracer.Stop()
+	pathTracingActive = false
+	pathTracingPaused = false
+	pathTracerLayer.Visible = false
+end
+
+local function startPathTracing()
+	if renderer.Dimension ~= "3D" then
+		UI.toast("viewport-pathtracer", {
+			type = "warning",
+			title = "Path tracing needs the 3D viewport",
+		})
+		return false
+	end
+
+	local callOk, started, reason = pcall(PathTracer.Start, pathTracerLayer)
+	if not callOk then
+		started, reason = false, started
+	end
+	if not started then
+		PathTracer.Stop()
+		pathTracingActive = false
+		pathTracingPaused = false
+		pathTracerLayer.Visible = false
+		UI.toast("viewport-pathtracer", {
+			type = "error",
+			title = "Could not start path tracing",
+			message = tostring(reason),
+		})
+		return false
+	end
+
+	pathTracingActive = true
+	pathTracingPaused = false
+	pathTracerLayer.Visible = true
+	return true
+end
+
+local pathContainer, pathTracerController
+pathContainer, pathTracerController = UI.checkbox(
+	settingsContent,
+	"Path Tracing",
+	UDim2.fromOffset(0, 0),
+	pathTracingEnabled,
+	function(value)
+		if value then
+			if startPathTracing() then
+				pathTracingEnabled = true
+			else
+				pathTracingEnabled = false
+				pathTracerController:SetValue(false, true)
+			end
+		else
+			pathTracingEnabled = false
+			stopPathTracing()
+		end
+	end,
+	{ size = UDim2.new(1, 0, 0, UI.metrics.propertyRow) }
+)
+pathContainer.LayoutOrder = settingsRowOrder
+
+settingsSection("Viewport")
+settingsCheckbox("Grid", "viewportGrid")
+settingsCheckbox("Axes", "viewportAxes")
+settingsCheckbox("Gizmos", "viewportGizmos")
+settingsCheckbox("Selection Outline", "viewportSelectionOutline")
+settingsCheckbox("Camera Controls", "viewportCameraControls")
+
+local settingsTotalHeight = settingsContentHeight + math.max(0, settingsRowOrder - 1) * tokens.space.sm
+settingsContent.Size = UDim2.new(1, 0, 0, settingsTotalHeight)
+settingsScroll.CanvasSize = UDim2.new(1, 0, 0, settingsTotalHeight)
 
 local fpsText = UI.label(
 	viewportOverlay,
@@ -1051,6 +2024,24 @@ renderer.Pool.new("2d", function()
 		end
 
 		breadcrumb.Visible = not hasDocument and renderer.Dimension == "3D"
+		if pathTracingActive and not PathTracer.IsActive() then
+			pathTracingActive = false
+			pathTracingEnabled = false
+			pathTracerLayer.Visible = false
+			pathTracerController:SetValue(false, true)
+		end
+		local pathTracerVisible = pathTracingActive
+			and not hasDocument
+			and panel.Visible
+			and rootOverlay.Enabled
+		pathTracerLayer.Visible = pathTracerVisible
+		if pathTracingActive then
+			local shouldPause = not pathTracerVisible
+			if shouldPause ~= pathTracingPaused then
+				pathTracingPaused = shouldPause
+				PathTracer.SetPaused(shouldPause)
+			end
+		end
 		if gizmoFrame then
 			gizmoFrame.Visible = not hasDocument and viewportSettings.viewportAxes
 		end
@@ -1372,8 +2363,10 @@ renderer.Pool.new("2da", function()
 	end
 	updateGrid()
 
-	frame.Position =
-		UDim2.fromOffset(settingsBtn.AbsolutePosition.X, settingsBtn.AbsolutePosition.Y + settingsBtn.AbsoluteSize.Y)
+	frame.Position = UDim2.fromOffset(
+		settingsBtn.AbsolutePosition.X,
+		settingsBtn.AbsolutePosition.Y + settingsBtn.AbsoluteSize.Y + tokens.space.sm
+	)
 
 	local absolutePosition = viewportRoot.AbsolutePosition
 	local absoluteSize = viewportRoot.AbsoluteSize
@@ -1403,6 +2396,9 @@ renderer.Pool.new("2da", function()
 		return
 	end
 
+	pathTracerLayer.Position = UDim2.fromOffset(0, renderTop - absoluteY)
+	pathTracerLayer.Size = UDim2.fromOffset(absoluteWidth, renderHeight)
+
 	if absoluteX ~= lastX or renderTop ~= lastY or absoluteWidth ~= lastWidth or renderHeight ~= lastHeight then
 		lastX = absoluteX
 		lastY = renderTop
@@ -1422,7 +2418,28 @@ renderer.Pool.new("2da", function()
 
 	local overlayInset = math.max(0, renderTop - absoluteY)
 
-	toolbar.Position = UDim2.fromOffset(renderer.Dimension == "2D" and 22 or 8, 8 + overlayInset)
+	local settingsBaseX = renderer.Dimension == "2D" and 22 or 8
+	local slideDuration = (UI.shared and UI.shared().reduceMotion) and 0 or VIEWPORT_SETTINGS_SLIDE_DURATION
+	local slideT = 1
+	if slideDuration > 0 then
+		slideT = math.clamp((os.clock() - viewportSettingsAnimStart) / slideDuration, 0, 1)
+	end
+	local slideEased = slideT * slideT * (3 - 2 * slideT)
+	viewportSettingsAmount = viewportSettingsFromAmount
+		+ (viewportSettingsTargetAmount - viewportSettingsFromAmount) * slideEased
+
+	local toolX = settingsBaseX + (VIEWPORT_SETTINGS_WIDTH + MENU_GAP) * viewportSettingsAmount
+
+	if viewportSettingsPanel then
+		local panelTop = 8 + overlayInset
+		local panelHeight = math.max(120, viewportOverlay.AbsoluteSize.Y - panelTop - 8)
+		viewportSettingsPanel.Size = UDim2.fromOffset(VIEWPORT_SETTINGS_WIDTH, panelHeight)
+		viewportSettingsPanel.Position =
+			UDim2.fromOffset(toolX - VIEWPORT_SETTINGS_WIDTH - MENU_GAP, panelTop)
+		viewportSettingsPanel.Visible = viewportSettingsAmount > 0 or viewportSettingsTargetAmount > 0
+	end
+
+	toolbar.Position = UDim2.fromOffset(toolX, 8 + overlayInset)
 
 	if styleBar then
 		styleBar.Position = UDim2.fromOffset(
@@ -1433,6 +2450,8 @@ renderer.Pool.new("2da", function()
 		placeMenu(colorPicker, "Color")
 		placeMenu(materialMenu, "Material")
 	end
+
+	placeViewportSettingsPanel()
 
 	for _, object in ipairs(game.StarterGui:GetChildren()) do
 		if object:IsA("ScreenGui") then
@@ -1553,8 +2572,7 @@ local function openViewportContext(point, part)
 	local items = SelectionActions.items(viewportActionSelection)
 	if #items == 0 then return end
 	if not viewportActionMenu then
-		viewportActionMenu = UI.contextMenu(UI.contextMenuOverlay(), "", UDim2.fromOffset(-400, -400),
-			UDim2.fromOffset(1, 1), nil, {
+		viewportActionMenu = UI.menu({
 				menuWidth = 235,
 				itemHeight = UI.metrics.inputHeight,
 				maxVisibleItems = 11,

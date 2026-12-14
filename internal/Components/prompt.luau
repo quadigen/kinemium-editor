@@ -14,6 +14,44 @@ return function(ctx)
 		return value
 	end
 
+	shared.promptStack = shared.promptStack or {}
+
+	local function restackPrompts()
+		for index = #shared.promptStack, 1, -1 do
+			local prompt = shared.promptStack[index]
+			if not prompt.screenGui or not UI.isAlive(prompt.screenGui) then
+				table.remove(shared.promptStack, index)
+			end
+		end
+		for index, prompt in ipairs(shared.promptStack) do
+			if prompt.screenGui and UI.isAlive(prompt.screenGui) then
+				prompt.screenGui.DisplayOrder = (prompt._displayOrderBase or 4000) + index * 10
+			end
+		end
+		shared.activePrompt = shared.promptStack[#shared.promptStack] or nil
+	end
+
+	local function pushPrompt(prompt)
+		for index, existing in ipairs(shared.promptStack) do
+			if existing == prompt then
+				table.remove(shared.promptStack, index)
+				break
+			end
+		end
+		table.insert(shared.promptStack, prompt)
+		restackPrompts()
+	end
+
+	local function removePrompt(prompt)
+		for index, existing in ipairs(shared.promptStack) do
+			if existing == prompt then
+				table.remove(shared.promptStack, index)
+				break
+			end
+		end
+		restackPrompts()
+	end
+
 	local function textLines(value, charsPerLine)
 		local text = tostring(value or "")
 		if text == "" then
@@ -40,8 +78,15 @@ return function(ctx)
 	function UI.prompt(options)
 		options = options or {}
 
-		local title = tostring(options.title or "Prompt")
+		local variant = options.variant or "dialog"
+		local isAlert = variant == "alert"
+		local title = tostring(options.title or (isAlert and "" or "Prompt"))
 		local description = tostring(options.description or "")
+		local closeOnBackdrop = options.closeOnBackdrop == true and not isAlert
+
+		if isAlert and title == "" then
+			warn("AlertDialog requires a title")
+		end
 		local modal = options.modal ~= false
 		local dim = options.dim ~= false
 		local closable = options.closable == true
@@ -113,25 +158,26 @@ return function(ctx)
 			buttons = {},
 			buttonConfigs = initialButtons or {},
 			open = options.startVisible ~= false,
+			_displayOrderBase = options.displayOrder or 4000,
 			promptDestroyPending = false,
 			busy = false,
 			destroyed = false,
 		}
 
-		local needsBackdrop = modal or dim or options.closeOnBackdrop == true
+		local needsBackdrop = modal or dim or closeOnBackdrop
 			or (options.blur ~= nil and options.blur ~= false)
 		local backdrop
 		if needsBackdrop then
-			backdrop = UI.create(options.closeOnBackdrop == true and "TextButton" or "Frame", {
+			backdrop = UI.create(closeOnBackdrop and "TextButton" or "Frame", {
 				Name = "Backdrop",
-				Text = options.closeOnBackdrop == true and "" or nil,
-				AutoButtonColor = options.closeOnBackdrop == true and false or nil,
+				Text = closeOnBackdrop and "" or nil,
+				AutoButtonColor = closeOnBackdrop and false or nil,
 				Position = UDim2.fromOffset(0, 0),
 				Size = UDim2.fromScale(1, 1),
-				BackgroundColor3 = options.dimColor or Color3.new(0, 0, 0),
+				BackgroundColor3 = options.dimColor or colors.scrim or Color3.new(0, 0, 0),
 				BackgroundTransparency = dim and option(options.dimTransparency, 0.70) or 1,
 				BorderSizePixel = 0,
-				Active = modal or options.closeOnBackdrop == true,
+				Active = modal or closeOnBackdrop,
 				Selectable = false,
 				InputSink = modal,
 				ZIndex = baseZIndex,
@@ -147,7 +193,7 @@ return function(ctx)
 				}, backdrop)
 			end
 
-			if options.closeOnBackdrop == true then
+			if closeOnBackdrop then
 				backdrop.Activated:Connect(function()
 					controller:Close("backdrop")
 				end)
@@ -177,7 +223,7 @@ return function(ctx)
 				BlurRadius = UDim.new(0, options.shadowBlur or 32),
 				Offset = UDim2.fromOffset(options.shadowOffsetX or 0, options.shadowOffsetY or 12),
 				Spread = UDim2.fromOffset(options.shadowSpread or 0, options.shadowSpread or 0),
-				Color3 = options.shadowColor or Color3.new(0, 0, 0),
+				Color3 = options.shadowColor or colors.shadow or Color3.new(0, 0, 0),
 				Transparency = option(options.shadowTransparency, 0.65),
 				Enabled = true,
 			}, panel)
@@ -324,14 +370,20 @@ return function(ctx)
 		}
 
 		if options.scrollable == true then
-			contentProperties.CanvasPosition = options.canvasPosition or Vector2.new(0, 0)
-			contentProperties.CanvasSize = options.canvasSize or UDim2.fromOffset(0, 0)
-			contentProperties.ScrollingEnabled = options.scrollingEnabled ~= false
-			contentProperties.ScrollBarThickness = options.scrollBarThickness or 5
-			contentProperties.ScrollBarImageColor3 = options.scrollBarColor or colors.subtext
-			contentProperties.ScrollBarImageTransparency = option(options.scrollBarTransparency, 0.4)
-			contentProperties.ScrollBarAutoHide = options.scrollBarAutoHide ~= false
-			content = UI.create("ScrollingFrame", contentProperties, contentArea)
+			content = UI.scrollArea(contentArea, contentProperties.Position, contentProperties.Size, {
+				name = "Content",
+				canvasSize = options.canvasSize or UDim2.fromOffset(0, 0),
+				canvasPosition = options.canvasPosition or Vector2.new(0, 0),
+				scrollingEnabled = options.scrollingEnabled ~= false,
+				scrollBarThickness = options.scrollBarThickness or 5,
+				scrollBarColor = options.scrollBarColor or colors.subtext,
+				scrollBarTransparency = option(options.scrollBarTransparency, 0.4),
+				scrollBarAutoHide = options.scrollBarAutoHide ~= false,
+				bgTransparency = 1,
+				padding = false,
+			})
+			content.ClipsDescendants = options.clipContent == true
+			content.ZIndex = baseZIndex + 3
 		else
 			content = UI.create("Frame", contentProperties, contentArea)
 		end
@@ -538,9 +590,16 @@ return function(ctx)
 		end
 
 		local escapeConnection = UserInputService.InputBegan:Connect(function(input)
-			if input.KeyCode == Enum.KeyCode.Escape and controller.open and not controller.destroyed then
-				controller:Close("escape")
+			if input.KeyCode ~= Enum.KeyCode.Escape or not controller.open or controller.destroyed then
+				return
 			end
+			if shared.promptStack[#shared.promptStack] ~= controller then
+				return
+			end
+			if isAlert and options.dismissible ~= true then
+				return
+			end
+			controller:Close("escape")
 		end)
 
 		panel.Destroying:Connect(function()
@@ -557,13 +616,14 @@ return function(ctx)
 				return config.color or colors.accent,
 					config.hoverColor or colors.selectionHover or colors.accent,
 					config.pressedColor or colors.pressed or colors.accent,
-					config.textColor or Color3.fromRGB(255, 255, 255),
+					config.textColor or colors.primaryForeground or Color3.fromRGB(255, 255, 255),
 					option(config.backgroundTransparency, 0)
-			elseif role == "danger" then
-				return config.color or colors.error,
-					config.hoverColor or colors.error,
+			elseif role == "danger" or role == "destructive" then
+				local destructiveColor = colors.destructive or colors.error
+				return config.color or destructiveColor,
+					config.hoverColor or destructiveColor:Lerp(Color3.new(1, 1, 1), 0.08),
 					config.pressedColor or colors.pressed,
-					config.textColor or Color3.fromRGB(255, 255, 255),
+					config.textColor or colors.destructiveForeground or Color3.fromRGB(255, 255, 255),
 					option(config.backgroundTransparency, 0)
 			elseif role == "ghost" then
 				return config.color or colors.panelRaised,
@@ -738,7 +798,7 @@ return function(ctx)
 			end
 
 			self.open = true
-			shared.activePrompt = self
+			pushPrompt(self)
 			self.promptDestroyPending = false
 			promptVisualActive = animatePrompt
 			self.screenGui.Enabled = true
@@ -761,9 +821,7 @@ return function(ctx)
 			end
 
 			self.open = false
-			if shared.activePrompt == self then
-				shared.activePrompt = nil
-			end
+			removePrompt(self)
 			self.promptDestroyPending = options.destroyOnClose == true
 			promptVisualActive = animatePrompt
 
@@ -780,9 +838,7 @@ return function(ctx)
 			end
 			self.destroyed = true
 			self.open = false
-			if shared.activePrompt == self then
-				shared.activePrompt = nil
-			end
+			removePrompt(self)
 			self.promptDestroyPending = false
 			stopAnimation()
 			escapeConnection:Disconnect()
@@ -822,7 +878,7 @@ return function(ctx)
 		function controller:SetModal(value)
 			modal = value == true
 			if backdrop then
-				backdrop.Active = modal or options.closeOnBackdrop == true
+				backdrop.Active = modal or closeOnBackdrop
 				backdrop.InputSink = modal
 			end
 		end
@@ -964,7 +1020,7 @@ return function(ctx)
 
 		if controller.open then
 			promptVisualActive = animatePrompt
-			shared.activePrompt = controller
+			pushPrompt(controller)
 			screenGui.Enabled = true
 			if animatePrompt then
 				applyPrompt(0)

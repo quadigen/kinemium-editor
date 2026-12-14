@@ -15,6 +15,12 @@ function Playtest.start(mode, singleplayer)
 	local headlessClient = Preferences.get("playtestHeadlessClient")
 	local headlessServer = Preferences.get("playtestHeadlessServer")
 	local pauseOnError = Preferences.get("playtestPauseOnError")
+	local mapPath = Preferences.get("playtestMapPath")
+	if type(mapPath) ~= "string" or string.match(mapPath, "^%s*$") then
+		mapPath = nil
+	end
+	local clientCount = math.floor(tonumber(Preferences.get("playtestClientCount")) or 1)
+	clientCount = math.clamp(clientCount, 1, 8)
 	local dependencyOk, nativeExtensions = pcall(NativeExtensionDependencies.GetRequiredArchivePaths)
 	if not dependencyOk then
 		UI.toast("playtest", { type = "error", title = "Could not resolve native extensions", message = tostring(nativeExtensions) })
@@ -22,13 +28,29 @@ function Playtest.start(mode, singleplayer)
 	end
 	local ok
 	if singleplayer then
-		ok = service:StartSinglePlayer(nil, headlessClient, pauseOnError, nativeExtensions)
+		ok = service:StartSinglePlayer(mapPath, headlessClient, pauseOnError, nativeExtensions)
 	elseif mode == "Server" then
-		ok = service:StartServer(nil, headlessServer, pauseOnError, nativeExtensions)
+		ok = service:StartServer(mapPath, headlessServer, pauseOnError, nativeExtensions)
 	elseif mode == "Client" then
-		ok = service:StartClient(nil, nil, headlessClient, pauseOnError, nativeExtensions)
+		local address = Preferences.get("playtestAddress")
+		if type(address) ~= "string" or address == "" then
+			address = nil
+		end
+		local port = tonumber(Preferences.get("playtestPort"))
+		if port == nil or port < 1 or port > 65535 then
+			port = nil
+		end
+		ok = service:StartClient(address, port, headlessClient, pauseOnError, nativeExtensions, clientCount)
 	else
-		ok = service:Start(nil, false, headlessServer, headlessClient, pauseOnError, nativeExtensions)
+		ok = service:Start(
+			mapPath,
+			false,
+			headlessServer,
+			headlessClient,
+			pauseOnError,
+			nativeExtensions,
+			clientCount
+		)
 	end
 	if not ok then
 		UI.toast("playtest", { type = "error", title = "Could not start playtest", message = service.LastError })

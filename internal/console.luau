@@ -566,9 +566,7 @@ local function createConsole()
 		)
 		if UI.registerFocusable then UI.registerFocusable(row) end
 		if UI.setAccessibleName then UI.setAccessibleName(row, "Console entry") end
-		local focusStroke = UI.stroke(row, colors.focus, 2, 1)
-		row.SelectionGained:Connect(function() focusStroke.Transparency = 0 end)
-		row.SelectionLost:Connect(function() focusStroke.Transparency = 1 end)
+		local focusStroke = UI.focusRing(row, { color = colors.focus, thickness = UI.metrics.ringWidth or 2 })
 		local slot = {
 			row = row,
 			arrow = arrow,

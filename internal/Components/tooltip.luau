@@ -4,6 +4,22 @@ return function(ctx)
 	local colors = UI.tokens.color
 	local tooltipSmoothTowards = ctx.tooltipSmoothTowards
 
+	function UI.tooltipRoot()
+		if shared.tooltipRoot and UI.isAlive(shared.tooltipRoot) then
+			return shared.tooltipRoot
+		end
+
+		local root = UI.create(
+			"ScreenGui",
+			{ Name = "Tooltips", DisplayOrder = 4700, IgnoreGuiInset = true, RenderOnTop = true, Enabled = true },
+			game.CoreGui
+		)
+
+		shared.tooltipRoot = root
+
+		return root
+	end
+
 	function UI.tooltip(target, text, options)
 		options = options or {}
 
@@ -47,7 +63,7 @@ return function(ctx)
 
 		local textTransparency = options.textTransparency or 0
 
-		local root = UI.RootOverlay()
+		local root = UI.tooltipRoot()
 
 		local tooltip = UI.create("Frame", {
 
@@ -57,7 +73,7 @@ return function(ctx)
 
 			Size = UDim2.fromOffset(1, 1),
 
-			BackgroundColor3 = options.backgroundColor or colors.surface,
+			BackgroundColor3 = options.backgroundColor or colors.popover or colors.surface,
 
 			BackgroundTransparency = 1,
 
