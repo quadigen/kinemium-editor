@@ -58,10 +58,10 @@ function History.new(parent, inset)
 	}, History)
 end
 
-function History:setText(raw, times, offset, shell)
-	if self.raw ~= raw or self.offset ~= offset or self.times ~= times or self.shell ~= shell then
+function History:setText(raw, times, offset, shell, noWrap)
+	if self.raw ~= raw or self.offset ~= offset or self.times ~= times or self.shell ~= shell or self.noWrap ~= noWrap then
 		if self.offset ~= offset then self:clearSelection() end
-		self.raw, self.times, self.offset, self.shell = raw, times, offset, shell
+		self.raw, self.times, self.offset, self.shell, self.noWrap = raw, times, offset, shell, noWrap
 		self.dirty = true
 	end
 end
@@ -94,6 +94,10 @@ function History:layout(width, lineHeight)
 	end
 	local function wrap(text, code)
 		text = text:gsub("\t", "    "):gsub("\r", "")
+		if self.noWrap and code == nil then
+			add({text = text, prefix = 0, breakAfter = true})
+			return
+		end
 		local positions = boundaries(text)
 		local count = #positions - 1
 		local start = 1

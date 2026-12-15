@@ -50,6 +50,23 @@ for _, entry in ipairs(MATERIAL_LIST) do
 	table.insert(materialNames, entry[1])
 end
 
+do
+	local extra = {}
+	for _, item in ipairs(Enum.Material:GetEnumItems()) do
+		if item.Name ~= "Air" and item.Name ~= "debug" and not materialByName[item.Name] then
+			table.insert(extra, item)
+		end
+	end
+	table.sort(extra, function(a, b)
+		return a.Name < b.Name
+	end)
+	for _, item in ipairs(extra) do
+		materialByName[item.Name] = item
+		table.insert(materialNames, item.Name)
+		table.insert(MATERIAL_LIST, { item.Name, item })
+	end
+end
+
 local sourceNames = { "Any" }
 for _, name in ipairs(materialNames) do
 	table.insert(sourceNames, name)
@@ -59,6 +76,7 @@ local cfg = {
 	mode = "Add", -- Add | Subtract | Paint
 	shape = "Ball", -- Ball | Block | Cylinder | Wedge
 	material = Enum.Material.Grass,
+	variant = 0, -- 1 = voxels use the terrain variant texture
 	source = nil, -- Paint only: nil = any material
 	radius = 4, -- Ball / Cylinder
 	height = 8, -- Cylinder
@@ -301,7 +319,8 @@ end
 local function pushHistory(cf, dims)
 	local region = brushRegion(cf, dims)
 	local mats, occs = terrain:ReadVoxels(region, VOXEL)
-	local entry = { region = region, mats = mats, occs = occs }
+	local vars = terrain:ReadVoxelVariants(region, VOXEL)
+	local entry = { region = region, mats = mats, occs = occs, vars = vars }
 	table.insert(strokeEntries, entry)
 	return entry
 end
@@ -316,11 +335,11 @@ local function commitStroke()
 	UI.history.record("Terrain brush stroke", function()
 		for index = #steps, 1, -1 do
 			local entry = steps[index]
-			terrain:WriteVoxels(entry.region, VOXEL, entry.mats, entry.occs)
+			terrain:WriteVoxels(entry.region, VOXEL, entry.mats, entry.occs, entry.vars)
 		end
 	end, function()
 		for _, entry in ipairs(steps) do
-			terrain:WriteVoxels(entry.region, VOXEL, entry.afterMats, entry.afterOccs)
+			terrain:WriteVoxels(entry.region, VOXEL, entry.afterMats, entry.afterOccs, entry.afterVars)
 		end
 	end)
 end
@@ -330,6 +349,7 @@ end
 local function paintBrush(cf, dims)
 	local region = brushRegion(cf, dims)
 	local mats, occs = terrain:ReadVoxels(region, VOXEL)
+	local vars = terrain:ReadVoxelVariants(region, VOXEL)
 
 	local sz = mats.Size
 	local origin = region.CFrame.Position - region.Size / 2
@@ -345,6 +365,7 @@ local function paintBrush(cf, dims)
 
 						if insideBrush(cf:PointToObjectSpace(p), dims) then
 							mats[x][y][z] = cfg.material
+							vars[x][y][z] = cfg.variant
 						end
 					end
 				end
@@ -352,7 +373,7 @@ local function paintBrush(cf, dims)
 		end
 	end
 
-	terrain:WriteVoxels(region, VOXEL, mats, occs)
+	terrain:WriteVoxels(region, VOXEL, mats, occs, vars)
 end
 
 local function applyBrush(cf)
@@ -363,17 +384,19 @@ local function applyBrush(cf)
 		paintBrush(cf, dims)
 	else
 		local material = cfg.mode == "Subtract" and Enum.Material.Air or cfg.material
+		local variant = cfg.mode == "Subtract" and 0 or cfg.variant
 		if cfg.shape == "Ball" then
-			terrain:FillBall(cf.Position, cfg.radius, material)
+			terrain:FillBall(cf.Position, cfg.radius, material, variant)
 		elseif cfg.shape == "Block" then
-			terrain:FillBlock(cf, dims, material)
+			terrain:FillBlock(cf, dims, material, variant)
 		elseif cfg.shape == "Cylinder" then
-			terrain:FillCylinder(cf, cfg.height, cfg.radius, material)
+			terrain:FillCylinder(cf, cfg.height, cfg.radius, material, variant)
 		else
-			terrain:FillWedge(cf, dims, material)
+			terrain:FillWedge(cf, dims, material, variant)
 		end
 	end
 	entry.afterMats, entry.afterOccs = terrain:ReadVoxels(entry.region, VOXEL)
+	entry.afterVars = terrain:ReadVoxelVariants(entry.region, VOXEL)
 	-- Bound one transaction's snapshots during extremely long brush drags.
 	-- Such drags become multiple individually undoable contiguous segments.
 	if #strokeEntries >= MAX_HISTORY then
@@ -413,6 +436,27 @@ end)
 rows.source = dropdownRow("Replace", sourceNames, "Any", function(v)
 	cfg.source = v ~= "Any" and materialByName[v] or nil
 end)
+
+section("Variant")
+
+local variantChoices = { "None" }
+for _, object in ipairs(game:GetDescendants()) do
+	if object:IsA("MaterialVariant") then
+		table.insert(variantChoices, object.Name)
+	end
+end
+
+local currentVariant = terrain:GetVariant()
+rows.variant = dropdownRow("Variant material", variantChoices, currentVariant ~= "" and currentVariant or "None", function(v)
+	terrain:SetVariant(v ~= "None" and v or "")
+end)
+
+do
+	local box = UI.checkbox(scroller, "Apply variant to voxels", nil, cfg.variant ~= 0, function(v)
+		cfg.variant = v and 1 or 0
+	end, { size = UDim2.new(1, 0, 0, UI.metrics.propertyRow) })
+	place(box)
+end
 
 section("Brush")
 

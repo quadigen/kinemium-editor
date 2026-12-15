@@ -4,6 +4,7 @@ end
 
 local UI = require("@internal/editor_ui")
 local History = require("@internal/terminal_history")
+local Emulator = require("@internal/terminal_emulator")
 local RunService = game:GetService("RunService")
 local TextService = game:GetService("TextService")
 local UserInputService = game:GetService("UserInputService")
@@ -82,55 +83,21 @@ local function connect(signal, callback)
 end
 
 local function appendOutput(session, chunk)
-	local parts = {}
-	local state = session.escape or "text"
-	for i = 1, #chunk do
-		local b = chunk:byte(i)
-		if state == "text" then
-			if b == 27 then
-				state = "escape"
-			elseif b == 13 then
-				table.insert(parts, "\r")
-			elseif b == 10 or b == 9 or (b >= 32 and b ~= 127) then
-				table.insert(parts, chunk:sub(i, i))
-			end
-		elseif state == "escape" then
-			if b == 91 then
-				state = "csi"
-			elseif b == 93 or b == 80 or b == 95 or b == 94 then
-				state = "string"
-			else
-				state = "text"
-			end
-		elseif state == "csi" then
-			if b >= 64 and b <= 126 then
-				state = "text"
-			end
-		elseif state == "string" then
-			if b == 7 then
-				state = "text"
-			elseif b == 27 then
-				state = "stringEscape"
-			end
-		elseif state == "stringEscape" then
-			state = b == 92 and "text" or "string"
-		end
+	if not session.term then
+		session.term = Emulator.new()
 	end
-	session.escape = state
-	local raw = (session.text .. table.concat(parts)):gsub("\r\n", "\n")
-	raw = raw:gsub("\r([^\n])", "\n%1")
-	if #raw > MAX_OUTPUT then
-		local start = #raw - MAX_OUTPUT + 1
-		while start <= #raw and raw:byte(start) >= 128 and raw:byte(start) < 192 do
-			start += 1
-		end
-		session.offset = (session.offset or 0) + start - 1
+	if session.drained then
+		Emulator.leaveAlt(session.term)
+	end
+	Emulator.feed(session.term, chunk)
+	local dropped = Emulator.trim(session.term, MAX_OUTPUT)
+	if dropped > 0 then
+		session.offset = (session.offset or 0) + dropped
 		for key in session.promptTimes do
 			if key <= session.offset then session.promptTimes[key] = nil end
 		end
-		raw = raw:sub(start)
 	end
-	session.text = raw
+	session.text = Emulator.text(session.term)
 end
 
 local function setStatus(message, failed)
@@ -146,7 +113,8 @@ local function repaint()
 	if not path and session and session.shell == "cmd" then
 		path = lastLine:match("^([%a]:[^\n]*)>%s*$")
 	end
-	local styled = session ~= nil and session.running and path ~= nil
+	local alt = session ~= nil and session.term ~= nil and Emulator.isAlt(session.term)
+	local styled = session ~= nil and session.running and path ~= nil and not alt
 	promptStrip.Visible = styled
 	promptArrow.Visible = styled
 	if styled then
@@ -154,7 +122,10 @@ local function repaint()
 		timeLabel.Text = string.format("%.1fs", session.duration or 0)
 		promptArrow.ImageColor3 = code and tonumber(code) ~= 0 and colors.error or colors.accent
 	end
-	if session and session.running then
+	if session and session.running and alt then
+		historyView:setText(text, session.promptTimes, session.offset, session.shell, true)
+		prompt.Text = ""
+	elseif session and session.running then
 		local history = text:sub(1, #text - #lastLine)
 		historyView:setText(history:sub(1, -2), session.promptTimes, session.offset, session.shell)
 		prompt.Text = styled and "" or plainHistory(lastLine)
@@ -188,7 +159,7 @@ local function fitOutput(follow)
 		measuredPromptSize = tokens.type.body
 		measuredPromptWidth = TextService:GetTextWidth(measuredPrompt, measuredPromptSize, FONT)
 	end
-	local promptWidth = measuredPromptWidth
+	local promptWidth = prompt.Text == "" and 0 or measuredPromptWidth
 	local available = width - promptWidth
 	if promptStrip.Visible then
 		local badgeHeight = lineHeight
