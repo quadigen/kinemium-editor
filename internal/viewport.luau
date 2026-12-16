@@ -1672,6 +1672,77 @@ pathContainer, pathTracerController = UI.checkbox(
 )
 pathContainer.LayoutOrder = settingsRowOrder
 
+local ptSettings = PathTracer.GetSettings()
+
+local function pathTracerSlider(label, key, minimum, maximum, step)
+	local current = ptSettings[key]
+	if type(current) ~= "number" then
+		return
+	end
+	settingsSection(label)
+	settingsRowOrder += 1
+	settingsContentHeight += UI.metrics.inputHeight
+
+	local slider = UI.slider(
+		settingsContent,
+		UDim2.fromOffset(0, 0),
+		UDim2.new(1, 0, 0, UI.metrics.inputHeight),
+		minimum,
+		maximum,
+		math.clamp(current, minimum, maximum),
+		function(value)
+			PathTracer.Configure({ [key] = value })
+		end,
+		{ step = step }
+	)
+	slider.LayoutOrder = settingsRowOrder
+end
+
+local function pathTracerCheckbox(label, key)
+	settingsRowOrder += 1
+	settingsContentHeight += UI.metrics.propertyRow
+
+	local container = UI.checkbox(
+		settingsContent,
+		label,
+		UDim2.fromOffset(0, 0),
+		ptSettings[key] == true,
+		function(value)
+			PathTracer.Configure({ [key] = value })
+		end,
+		{ size = UDim2.new(1, 0, 0, UI.metrics.propertyRow) }
+	)
+	container.LayoutOrder = settingsRowOrder
+end
+
+settingsSection("PT Resolution Scale")
+settingsRowOrder += 1
+settingsContentHeight += UI.metrics.inputHeight
+local ptResDropdown = UI.dropdown(
+	settingsContent,
+	tostring(ptSettings.ResolutionScale or 0.35),
+	UDim2.fromOffset(0, 0),
+	UDim2.new(1, 0, 0, UI.metrics.inputHeight),
+	nil,
+	{
+		items = { "0.25", "0.35", "0.5", "0.75", "1" },
+		onChanged = function(value)
+			local num = tonumber(value)
+			if num then
+				PathTracer.Configure({ ResolutionScale = num })
+			end
+		end,
+	}
+)
+ptResDropdown.LayoutOrder = settingsRowOrder
+
+pathTracerSlider("PT Max Samples", "MaxSamples", 16, 512, 16)
+pathTracerSlider("PT Max Bounces", "MaxBounces", 1, 8, 1)
+pathTracerSlider("PT Samples / Frame", "SamplesPerDispatch", 1, 16, 1)
+pathTracerSlider("PT Exposure", "Exposure", 0.2, 3.0, 0.1)
+pathTracerCheckbox("PT Denoise", "Denoise")
+pathTracerCheckbox("PT Adaptive Quality", "Adaptive")
+
 settingsSection("Viewport")
 settingsCheckbox("Grid", "viewportGrid")
 settingsCheckbox("Axes", "viewportAxes")

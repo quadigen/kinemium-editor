@@ -125,96 +125,115 @@ return function(scroller)
         scroller.CanvasSize = UDim2.new(0, 0, 0, height + 20)
     end
 
-    local function measureSection(meta)
-        local outerHeight = 24
-
+    local function sectionBodyHeight(meta)
+        local height = UI.tokens.space.md * 2 + meta.cardHeight
         if meta.description then
-            outerHeight += UI.tokens.space.sm + 18
+            height += 18 + rowGap
         end
+        return height
+    end
 
-        if meta.collapsed then
-            meta.card.Visible = false
-        else
-            meta.card.Visible = true
-            outerHeight += UI.tokens.space.sm + meta.cardHeight
-        end
-
+    local function measureSection(meta)
         meta.card.Size = UDim2.new(1, 0, 0, meta.cardHeight)
-        meta.frame.Size = UDim2.new(1, 0, 0, outerHeight)
+
+        local bodyHeight = sectionBodyHeight(meta)
+        if bodyHeight ~= meta.bodyHeight then
+            meta.bodyHeight = bodyHeight
+            meta.controller:SetBodyHeight(bodyHeight)
+        end
+
+        updateCanvas()
     end
 
     local function section(title, description)
-        local frame = UI.frame(root, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 0), colors.panel)
-        frame.BackgroundTransparency = 1
-        UI.create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, UI.tokens.space.sm) }, frame)
-
         local meta = {
-            frame = frame,
             description = description ~= nil,
             cardHeight = UI.tokens.space.sm * 2,
             count = 0,
             collapsed = collapsedSections[title] == true,
         }
+        meta.bodyHeight = sectionBodyHeight(meta)
 
-        local heading
-        local headingLabel
-        heading, headingLabel = UI.button(
-            frame,
-            (meta.collapsed and "▸  " or "▾  ") .. title,
+        local ready = false
+        local frame, controller = UI.collapsible(
+            root,
+            title,
             UDim2.new(),
             UDim2.new(1, 0, 0, 24),
-            function()
-                meta.collapsed = not meta.collapsed
-                collapsedSections[title] = meta.collapsed
-                if meta.collapsed and picker then
-                    picker:Destroy()
-                    picker = nil
-                end
-                if headingLabel then
-                    headingLabel.Text = (meta.collapsed and "▸  " or "▾  ") .. title
-                end
-                measureSection(meta)
-                updateCanvas()
-            end,
             {
+                headerHeight = 24,
+                bodyHeight = meta.bodyHeight,
+                expanded = not meta.collapsed,
                 color = colors.panel,
-                hoverColor = colors.hover,
-                textColor = colors.text,
-                textSize = UI.tokens.type.title,
-                radius = UI.tokens.radius.xs,
-                border = false,
-                paddingX = 4,
-                textY = 1,
+                headerColor = colors.panel,
+                radius = UI.tokens.radius.md,
+                onToggle = function(expanded)
+                    meta.collapsed = not expanded
+                    collapsedSections[title] = meta.collapsed
+                    if meta.collapsed and picker then
+                        picker:Destroy()
+                        picker = nil
+                    end
+                end,
+                onHeightChanged = function()
+                    if ready and not disposed then
+                        updateCanvas()
+                    end
+                end,
+                build = function(body)
+                    meta.body = body
+                    UI.create("UIPadding", {
+                        PaddingTop = UDim.new(0, UI.tokens.space.md),
+                        PaddingBottom = UDim.new(0, UI.tokens.space.md),
+                    }, body)
+                    UI.create("UIListLayout", {
+                        SortOrder = Enum.SortOrder.LayoutOrder,
+                        Padding = UDim.new(0, rowGap),
+                    }, body)
+
+                    if description then
+                        local hint = UI.label(
+                            body,
+                            description,
+                            UDim2.new(),
+                            UDim2.new(1, 0, 0, 18),
+                            UI.tokens.type.caption,
+                            colors.subtext
+                        )
+                        hint.LayoutOrder = 1
+                        hint.TextWrapped = false
+                    end
+
+                    local card = UI.card(body, UDim2.new(), UDim2.new(1, 0, 0, meta.cardHeight), {
+                        color = colors.surface,
+                        radius = UI.tokens.radius.md,
+                        border = true,
+                        borderColor = colors.border,
+                        borderTransparency = 0.6,
+                    })
+                    card.LayoutOrder = description and 2 or 1
+                    UI.create("UIPadding", {
+                        PaddingTop = UDim.new(0, UI.tokens.space.sm),
+                        PaddingBottom = UDim.new(0, UI.tokens.space.sm),
+                        PaddingLeft = UDim.new(0, UI.tokens.space.md),
+                        PaddingRight = UDim.new(0, UI.tokens.space.md),
+                    }, card)
+                    UI.create("UIListLayout", {
+                        SortOrder = Enum.SortOrder.LayoutOrder,
+                        Padding = UDim.new(0, rowGap),
+                    }, card)
+                    meta.card = card
+                end,
             }
         )
-        heading.LayoutOrder = 1
-        if headingLabel then
-            headingLabel.TextXAlignment = Enum.TextXAlignment.Left
-            headingLabel.TextWrapped = false
-        end
 
-        if description then
-            local hint = UI.label(frame, description, UDim2.new(), UDim2.new(1, 0, 0, 18), UI.tokens.type.caption, colors.subtext)
-            hint.LayoutOrder = 2
-            hint.TextWrapped = false
-        end
-
-        local card = UI.card(frame, UDim2.new(), UDim2.new(1, 0, 0, 0), {
-            color = colors.surface, radius = UI.tokens.radius.md, border = true,
-            borderColor = colors.border, borderTransparency = 0.6,
-        })
-        card.LayoutOrder = 3
-        UI.create("UIPadding", {
-            PaddingTop = UDim.new(0, UI.tokens.space.sm), PaddingBottom = UDim.new(0, UI.tokens.space.sm),
-            PaddingLeft = UDim.new(0, UI.tokens.space.md), PaddingRight = UDim.new(0, UI.tokens.space.md),
-        }, card)
-        UI.create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, rowGap) }, card)
-
-        meta.card = card
+        meta.frame = frame
+        meta.controller = controller
+        ready = true
         table.insert(sections, meta)
-        sectionByCard[card] = meta
-        measureSection(meta)
-        return card
+        sectionByCard[meta.card] = meta
+        updateCanvas()
+        return meta.card
     end
 
     local function row(parent, label, order, height)

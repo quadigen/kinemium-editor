@@ -9,16 +9,18 @@ local PRESET_NAME = "Live"
 
 local PRESETS = {
 	Live = {
-		WIDTH = 320,
-		HEIGHT = 180,
-		MAX_BOUNCES = 3,
-		MAX_SAMPLES = 64,
-		TILE_COLS = 2,
-		TILE_ROWS = 2,
+		WIDTH = 400,
+		HEIGHT = 225,
+		MAX_BOUNCES = 4,
+		MAX_SAMPLES = 128,
+		TILE_COLS = 1,
+		TILE_ROWS = 1,
+		MAX_TILE_COLS = 1,
+		MAX_TILE_ROWS = 1,
 		MAX_DISPLAY_INTERVAL = 8,
 		DISPLAY_START_ROUND = 1,
-		DUTY_CYCLE = 0.35,
-		SUN_SHADOW_FIRST_ONLY = true,
+		DUTY_CYCLE = 1,
+		SUN_SHADOW_FIRST_ONLY = false,
 		ADAPTIVE = true,
 	},
 	Still = {
@@ -28,6 +30,8 @@ local PRESETS = {
 		MAX_SAMPLES = 512,
 		TILE_COLS = 1,
 		TILE_ROWS = 1,
+		MAX_TILE_COLS = 1,
+		MAX_TILE_ROWS = 1,
 		MAX_DISPLAY_INTERVAL = 2,
 		DISPLAY_START_ROUND = 1,
 		DUTY_CYCLE = 1,
@@ -44,6 +48,8 @@ local MAX_SAMPLES = PRESET.MAX_SAMPLES
 local TILE_COLS = PRESET.TILE_COLS
 local TILE_ROWS = PRESET.TILE_ROWS
 local TILE_COUNT = TILE_COLS * TILE_ROWS
+local MAX_TILE_COLS = PRESET.MAX_TILE_COLS or TILE_COLS
+local MAX_TILE_ROWS = PRESET.MAX_TILE_ROWS or TILE_ROWS
 local MAX_DISPLAY_INTERVAL = PRESET.MAX_DISPLAY_INTERVAL
 local DISPLAY_START_ROUND = PRESET.DISPLAY_START_ROUND
 local DUTY_CYCLE = PRESET.DUTY_CYCLE
@@ -51,32 +57,22 @@ local SUN_SHADOW_MODE = PRESET.SUN_SHADOW_FIRST_ONLY and 1 or 0
 local ADAPTIVE = PRESET.ADAPTIVE
 local MIN_BOUNCES = 2
 local EXPOSURE = 1.1
+local RESOLUTION_SCALE = 0.35
+local DENOISE_ENABLED = true
+local CONFIGURED_SPP = 4
 local MAX_TRIANGLES = 450000
+local MATERIAL_STRIDE = 12
+local LIGHT_STRIDE = 16
+local MAX_LIGHTS = 48
 local BALL_RINGS = 12
 local BALL_SECTORS = 20
 local CYLINDER_SECTORS = 20
-
-local MATERIAL_NEON = nil
-local MATERIAL_METAL = nil
-do
-	local ok, value = pcall(function()
-		return Enum.Material.Neon
-	end)
-	if ok then
-		MATERIAL_NEON = value
-	end
-	ok, value = pcall(function()
-		return Enum.Material.Metal
-	end)
-	if ok then
-		MATERIAL_METAL = value
-	end
-end
 
 local active = false
 local host = nil
 local lastError = nil
 local pending = false
+local pendingDenoise = false
 local paused = false
 local samples = 0
 local dispatchCounter = 0
@@ -85,6 +81,8 @@ local dispatchEmaMs = 0
 local emaReady = false
 local cooldownFrames = 0
 local currentBounces = MAX_BOUNCES
+local currentSpp = 4
+local lastDispatchedSpp = 1
 local nextDisplayAt = DISPLAY_START_ROUND
 local frameEmaMs = 0
 local frameEmaReady = false
@@ -105,8 +103,12 @@ local lastLightingExposure = nil
 local sceneTriangleCount = 0
 local sceneUseBVH = 0
 local scenePartCount = 0
+local sceneLightCount = 0
+local sceneLightDataOffset = 0
 
 local compute = nil
+local tracePipeline = nil
+local denoisePipeline = nil
 local accumulation = nil
 local display = nil
 local verticesBuffer = nil
@@ -191,10 +193,14 @@ layout(push_constant) uniform Params {
 	uint tileMaxY;
 	uint tileSamples;
 	uint sunShadowFirstOnly;
+	uint lightCount;
+	uint lightDataOffset;
 } p;
 
 const float EPSILON = 0.002;
 const float FAR_DISTANCE = 1000000.0;
+const float PI = 3.14159265359;
+const float SUN_ANGULAR_RADIUS = 0.012;
 
 uint nextRandom(inout uint state) {
 	state = state * 747796405u + 2891336453u;
@@ -204,6 +210,18 @@ uint nextRandom(inout uint state) {
 
 float nextFloat(inout uint state) {
 	return float(nextRandom(state)) * (1.0 / 4294967296.0);
+}
+
+float maxComponent(vec3 value) {
+	return max(value.r, max(value.g, value.b));
+}
+
+vec3 safeInverse(vec3 d) {
+	return vec3(
+		abs(d.x) > 1e-8 ? 1.0 / d.x : (d.x >= 0.0 ? 1e8 : -1e8),
+		abs(d.y) > 1e-8 ? 1.0 / d.y : (d.y >= 0.0 ? 1e8 : -1e8),
+		abs(d.z) > 1e-8 ? 1.0 / d.z : (d.z >= 0.0 ? 1e8 : -1e8)
+	);
 }
 
 vec3 vertexPosition(uint index) {
@@ -217,9 +235,10 @@ vec3 vertexNormal(uint index) {
 }
 
 bool intersectTriangle(vec3 origin, vec3 direction, uint triangle, float maxDistance, inout float hitT, inout float hitU, inout float hitV) {
-	uint i0 = indexData[triangle * 3u];
-	uint i1 = indexData[triangle * 3u + 1u];
-	uint i2 = indexData[triangle * 3u + 2u];
+	uint triBase = triangle * 3u;
+	uint i0 = indexData[triBase];
+	uint i1 = indexData[triBase + 1u];
+	uint i2 = indexData[triBase + 2u];
 	vec3 p0 = vertexPosition(i0);
 	vec3 p1 = vertexPosition(i1);
 	vec3 p2 = vertexPosition(i2);
@@ -227,7 +246,7 @@ bool intersectTriangle(vec3 origin, vec3 direction, uint triangle, float maxDist
 	vec3 edge2 = p2 - p0;
 	vec3 pvec = cross(direction, edge2);
 	float determinant = dot(edge1, pvec);
-	if (abs(determinant) < 0.0000001) {
+	if (abs(determinant) < 1e-7) {
 		return false;
 	}
 	float invDet = 1.0 / determinant;
@@ -251,14 +270,15 @@ bool intersectTriangle(vec3 origin, vec3 direction, uint triangle, float maxDist
 	return true;
 }
 
-bool intersectsBox(vec3 origin, vec3 inverseDirection, vec3 boundsMin, vec3 boundsMax, float maxDistance) {
+bool intersectsBoxDist(vec3 origin, vec3 inverseDirection, vec3 boundsMin, vec3 boundsMax, float maxDistance, out float tNearOut) {
 	vec3 a = (boundsMin - origin) * inverseDirection;
 	vec3 b = (boundsMax - origin) * inverseDirection;
 	vec3 lo = min(a, b);
 	vec3 hi = max(a, b);
 	float tNear = max(lo.x, max(lo.y, lo.z));
 	float tFar = min(hi.x, min(hi.y, hi.z));
-	return tFar >= max(tNear, 0.0) && tNear < maxDistance;
+	tNearOut = max(tNear, 0.0);
+	return tFar >= tNearOut && tNear < maxDistance;
 }
 
 bool traceScene(vec3 origin, vec3 direction, float maxDistance, inout float hitT, inout uint hitTriangle, inout float hitU, inout float hitV) {
@@ -282,28 +302,28 @@ bool traceScene(vec3 origin, vec3 direction, float maxDistance, inout float hitT
 		}
 		return found;
 	}
-	vec3 inverseDirection = vec3(1.0) / direction;
+	vec3 inverseDirection = safeInverse(direction);
 	uint stack[64];
+	float stackT[64];
 	uint sp = 0u;
+	float rootT = 0.0;
+	{
+		vec3 rootMin = vec3(uintBitsToFloat(nodeData[0u]), uintBitsToFloat(nodeData[1u]), uintBitsToFloat(nodeData[2u]));
+		vec3 rootMax = vec3(uintBitsToFloat(nodeData[4u]), uintBitsToFloat(nodeData[5u]), uintBitsToFloat(nodeData[6u]));
+		if (!intersectsBoxDist(origin, inverseDirection, rootMin, rootMax, hitT, rootT)) {
+			return false;
+		}
+	}
 	stack[sp] = 0u;
-	sp = sp + 1u;
+	stackT[sp] = rootT;
+	sp = 1u;
 	while (sp > 0u) {
 		sp = sp - 1u;
-		uint node = stack[sp];
-		uint base = node * 8u;
-		vec3 boundsMin = vec3(
-			uintBitsToFloat(nodeData[base]),
-			uintBitsToFloat(nodeData[base + 1u]),
-			uintBitsToFloat(nodeData[base + 2u])
-		);
-		vec3 boundsMax = vec3(
-			uintBitsToFloat(nodeData[base + 4u]),
-			uintBitsToFloat(nodeData[base + 5u]),
-			uintBitsToFloat(nodeData[base + 6u])
-		);
-		if (!intersectsBox(origin, inverseDirection, boundsMin, boundsMax, hitT)) {
+		if (stackT[sp] >= hitT) {
 			continue;
 		}
+		uint node = stack[sp];
+		uint base = node * 8u;
 		uint first = nodeData[base + 3u];
 		uint count = nodeData[base + 7u];
 		if (count > 0u) {
@@ -320,35 +340,380 @@ bool traceScene(vec3 origin, vec3 direction, float maxDistance, inout float hitT
 					hitV = candidateV;
 				}
 			}
-		} else if (sp + 2u < 64u) {
-			stack[sp] = first + 1u;
-			sp = sp + 1u;
-			stack[sp] = first;
-			sp = sp + 1u;
+		} else {
+			uint leftNode = first;
+			uint rightNode = first + 1u;
+			uint leftBase = leftNode * 8u;
+			uint rightBase = rightNode * 8u;
+			float tLeft = 0.0;
+			float tRight = 0.0;
+			bool hitLeft = intersectsBoxDist(
+				origin, inverseDirection,
+				vec3(uintBitsToFloat(nodeData[leftBase]), uintBitsToFloat(nodeData[leftBase + 1u]), uintBitsToFloat(nodeData[leftBase + 2u])),
+				vec3(uintBitsToFloat(nodeData[leftBase + 4u]), uintBitsToFloat(nodeData[leftBase + 5u]), uintBitsToFloat(nodeData[leftBase + 6u])),
+				hitT, tLeft
+			);
+			bool hitRight = intersectsBoxDist(
+				origin, inverseDirection,
+				vec3(uintBitsToFloat(nodeData[rightBase]), uintBitsToFloat(nodeData[rightBase + 1u]), uintBitsToFloat(nodeData[rightBase + 2u])),
+				vec3(uintBitsToFloat(nodeData[rightBase + 4u]), uintBitsToFloat(nodeData[rightBase + 5u]), uintBitsToFloat(nodeData[rightBase + 6u])),
+				hitT, tRight
+			);
+			if (hitLeft && hitRight) {
+				if (tLeft < tRight) {
+					if (sp < 64u) { stack[sp] = rightNode; stackT[sp] = tRight; sp++; }
+					if (sp < 64u) { stack[sp] = leftNode; stackT[sp] = tLeft; sp++; }
+				} else {
+					if (sp < 64u) { stack[sp] = leftNode; stackT[sp] = tLeft; sp++; }
+					if (sp < 64u) { stack[sp] = rightNode; stackT[sp] = tRight; sp++; }
+				}
+			} else if (hitLeft && sp < 64u) {
+				stack[sp] = leftNode; stackT[sp] = tLeft; sp++;
+			} else if (hitRight && sp < 64u) {
+				stack[sp] = rightNode; stackT[sp] = tRight; sp++;
+			}
 		}
 	}
 	return found;
 }
 
+vec3 traceShadow(vec3 origin, vec3 direction, float maxDistance) {
+	vec3 transmittance = vec3(1.0);
+	if (p.triangleCount == 0u) {
+		return transmittance;
+	}
+	if (p.useBVH == 0u) {
+		for (uint t = 0u; t < p.triangleCount; t++) {
+			uint matBase = materialOf[t] * 12u;
+			uint flags = uint(materialData[matBase + 11u] + 0.5);
+			if ((flags & 1u) == 0u) {
+				continue;
+			}
+			float candidateT = 0.0;
+			float candidateU = 0.0;
+			float candidateV = 0.0;
+			if (intersectTriangle(origin, direction, t, maxDistance, candidateT, candidateU, candidateV)) {
+				float opacity = clamp(materialData[matBase + 9u], 0.0, 1.0);
+				float transmission = clamp(materialData[matBase + 10u], 0.0, 1.0);
+				if (opacity >= 0.999 && transmission <= 0.001) {
+					return vec3(0.0);
+				}
+				vec3 albedo = vec3(materialData[matBase], materialData[matBase + 1u], materialData[matBase + 2u]);
+				vec3 tint = mix(vec3(1.0), albedo * 0.88, transmission);
+				float passThrough = max(1.0 - opacity, transmission * 0.72);
+				transmittance *= tint * passThrough;
+				if (maxComponent(transmittance) < 0.01) {
+					return vec3(0.0);
+				}
+			}
+		}
+		return transmittance;
+	}
+
+	vec3 inverseDirection = safeInverse(direction);
+	uint stack[64];
+	uint sp = 0u;
+	{
+		float rootT = 0.0;
+		vec3 rootMin = vec3(uintBitsToFloat(nodeData[0u]), uintBitsToFloat(nodeData[1u]), uintBitsToFloat(nodeData[2u]));
+		vec3 rootMax = vec3(uintBitsToFloat(nodeData[4u]), uintBitsToFloat(nodeData[5u]), uintBitsToFloat(nodeData[6u]));
+		if (!intersectsBoxDist(origin, inverseDirection, rootMin, rootMax, maxDistance, rootT)) {
+			return transmittance;
+		}
+	}
+	stack[sp++] = 0u;
+	while (sp > 0u) {
+		uint node = stack[--sp];
+		uint base = node * 8u;
+		uint first = nodeData[base + 3u];
+		uint count = nodeData[base + 7u];
+		if (count > 0u) {
+			for (uint k = 0u; k < count; k++) {
+				uint triangle = orderedData[first + k];
+				float candidateT = 0.0;
+				float candidateU = 0.0;
+				float candidateV = 0.0;
+				if (intersectTriangle(origin, direction, triangle, maxDistance, candidateT, candidateU, candidateV)) {
+					uint matBase = materialOf[triangle] * 12u;
+					uint flags = uint(materialData[matBase + 11u] + 0.5);
+					if ((flags & 1u) == 0u) {
+						continue;
+					}
+					float opacity = clamp(materialData[matBase + 9u], 0.0, 1.0);
+					float transmission = clamp(materialData[matBase + 10u], 0.0, 1.0);
+					if (opacity >= 0.999 && transmission <= 0.001) {
+						return vec3(0.0);
+					}
+					vec3 albedo = vec3(materialData[matBase], materialData[matBase + 1u], materialData[matBase + 2u]);
+					vec3 tint = mix(vec3(1.0), albedo * 0.88, transmission);
+					float passThrough = max(1.0 - opacity, transmission * 0.72);
+					transmittance *= tint * passThrough;
+					if (maxComponent(transmittance) < 0.01) {
+						return vec3(0.0);
+					}
+				}
+			}
+		} else {
+			uint leftNode = first;
+			uint rightNode = first + 1u;
+			uint leftBase = leftNode * 8u;
+			uint rightBase = rightNode * 8u;
+			float tDummy = 0.0;
+			if (intersectsBoxDist(
+				origin, inverseDirection,
+				vec3(uintBitsToFloat(nodeData[rightBase]), uintBitsToFloat(nodeData[rightBase + 1u]), uintBitsToFloat(nodeData[rightBase + 2u])),
+				vec3(uintBitsToFloat(nodeData[rightBase + 4u]), uintBitsToFloat(nodeData[rightBase + 5u]), uintBitsToFloat(nodeData[rightBase + 6u])),
+				maxDistance, tDummy
+			) && sp < 64u) {
+				stack[sp++] = rightNode;
+			}
+			if (intersectsBoxDist(
+				origin, inverseDirection,
+				vec3(uintBitsToFloat(nodeData[leftBase]), uintBitsToFloat(nodeData[leftBase + 1u]), uintBitsToFloat(nodeData[leftBase + 2u])),
+				vec3(uintBitsToFloat(nodeData[leftBase + 4u]), uintBitsToFloat(nodeData[leftBase + 5u]), uintBitsToFloat(nodeData[leftBase + 6u])),
+				maxDistance, tDummy
+			) && sp < 64u) {
+				stack[sp++] = leftNode;
+			}
+		}
+	}
+	return transmittance;
+}
+
+void buildOrthonormalBasis(vec3 n, out vec3 t, out vec3 b) {
+	vec3 helper = abs(n.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+	t = normalize(cross(helper, n));
+	b = cross(n, t);
+}
+
 vec3 cosineDirection(vec3 normal, inout uint state) {
-	vec3 helper = abs(normal.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
-	vec3 tangent = normalize(cross(helper, normal));
-	vec3 bitangent = cross(normal, tangent);
+	vec3 tangent;
+	vec3 bitangent;
+	buildOrthonormalBasis(normal, tangent, bitangent);
 	float z = sqrt(nextFloat(state));
-	float phi = 6.28318530718 * nextFloat(state);
+	float phi = 2.0 * PI * nextFloat(state);
 	float radius = sqrt(max(0.0, 1.0 - z * z));
 	return normalize(tangent * (radius * cos(phi)) + bitangent * (radius * sin(phi)) + normal * z);
 }
 
-vec3 skyColor(vec3 direction, vec3 sunDirection) {
-	float horizonMix = pow(clamp(direction.y, 0.0, 1.0), 0.55);
-	vec3 color = mix(vec3(0.52, 0.58, 0.66), vec3(0.16, 0.30, 0.60), horizonMix);
-	if (direction.y < 0.0) {
-		color = mix(color, vec3(0.30, 0.28, 0.26), clamp(-direction.y * 3.0, 0.0, 1.0));
+vec3 sampleConeDirection(vec3 axis, float sinThetaMax, inout uint state) {
+	vec3 tangent;
+	vec3 bitangent;
+	buildOrthonormalBasis(axis, tangent, bitangent);
+	float r1 = nextFloat(state);
+	float r2 = nextFloat(state);
+	float cosThetaMax = sqrt(max(0.0, 1.0 - sinThetaMax * sinThetaMax));
+	float cosTheta = mix(1.0, cosThetaMax, r1);
+	float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
+	float phi = 2.0 * PI * r2;
+	return normalize(tangent * (cos(phi) * sinTheta) + bitangent * (sin(phi) * sinTheta) + axis * cosTheta);
+}
+
+float hash31(vec3 p3) {
+	p3 = fract(p3 * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float valueNoise3D(vec3 x) {
+	vec3 i = floor(x);
+	vec3 f = fract(x);
+	f = f * f * (3.0 - 2.0 * f);
+	float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+	float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+	float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+	float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+	float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+	float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+	float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+	float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+	return mix(
+		mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+		mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
+		f.z
+	);
+}
+
+float fbm3D(vec3 p3) {
+	float v = 0.0;
+	v += 0.55 * valueNoise3D(p3);
+	v += 0.30 * valueNoise3D(p3 * 2.13 + 7.1);
+	v += 0.15 * valueNoise3D(p3 * 4.41 + 13.7);
+	return v;
+}
+
+void applyProceduralMaterial(uint patternId, vec3 hitPoint, vec3 geoNormal, inout vec3 normal, inout vec3 albedo, inout float roughness, inout float metallic, inout vec3 emission) {
+	if (patternId == 0u) {
+		return;
 	}
-	float sunAmount = pow(max(dot(direction, sunDirection), 0.0), 90.0);
-	color += vec3(1.0, 0.85, 0.62) * sunAmount * 0.45;
+	vec3 absN = abs(geoNormal);
+	vec2 uv = absN.y > 0.6 ? hitPoint.xz : (absN.x > 0.6 ? hitPoint.zy : hitPoint.xy);
+
+	if (patternId == 1u) {
+		// Wood / WoodPlanks
+		float grain = sin(uv.x * 18.0 + fbm3D(hitPoint * 2.5) * 6.0) * 0.5 + 0.5;
+		float plank = step(0.04, fract(uv.y * 1.25));
+		float shade = mix(0.78, 1.08, grain) * mix(0.62, 1.0, plank);
+		albedo *= shade;
+		roughness = clamp(roughness + (0.5 - grain) * 0.12 + (1.0 - plank) * 0.18, 0.05, 1.0);
+	} else if (patternId == 2u) {
+		// Brick / Cobblestone / Tiles
+		vec2 scaled = uv * vec2(0.8, 1.6);
+		float row = floor(scaled.y);
+		scaled.x += mod(row, 2.0) * 0.5;
+		vec2 cell = fract(scaled);
+		float mortar = step(0.06, cell.x) * step(0.08, cell.y);
+		float tileVar = mix(0.84, 1.08, hash31(vec3(floor(scaled), row)));
+		albedo = mix(albedo * 0.48, albedo * tileVar, mortar);
+		roughness = mix(0.95, roughness, mortar);
+	} else if (patternId == 3u) {
+		// Marble / Granite / Concrete / Slate / Stone
+		float n = fbm3D(hitPoint * 1.8);
+		float vein = pow(1.0 - abs(sin(hitPoint.x * 2.0 + n * 5.0)), 3.0);
+		albedo *= mix(0.82, 1.12, n) * mix(1.0, 0.72, vein * 0.45);
+		roughness = clamp(roughness + (n - 0.5) * 0.14, 0.05, 1.0);
+	} else if (patternId == 4u) {
+		// DiamondPlate
+		vec2 cell = fract(uv * 5.0) - 0.5;
+		float d1 = smoothstep(0.18, 0.08, abs(cell.x + cell.y)) * step(abs(cell.x - cell.y), 0.32);
+		float d2 = smoothstep(0.18, 0.08, abs(cell.x - cell.y)) * step(abs(cell.x + cell.y), 0.32);
+		float tread = max(d1, d2);
+		albedo *= mix(0.92, 1.12, tread);
+		roughness = mix(roughness, max(roughness * 0.55, 0.12), tread);
+	} else if (patternId == 5u) {
+		// CorrodedMetal
+		float rust = smoothstep(0.42, 0.68, fbm3D(hitPoint * 2.2));
+		albedo = mix(albedo, vec3(0.28, 0.11, 0.05), rust * 0.75);
+		metallic = mix(metallic, 0.12, rust);
+		roughness = mix(roughness, 0.92, rust);
+	} else if (patternId == 6u) {
+		// Fabric / Carpet / Leather
+		float weave = sin(uv.x * 45.0) * sin(uv.y * 45.0) * 0.5 + 0.5;
+		albedo *= mix(0.90, 1.06, weave);
+		roughness = clamp(roughness + (0.5 - weave) * 0.08, 0.2, 1.0);
+	} else if (patternId == 7u) {
+		// Grass / Sand / Snow / Ground
+		float n = fbm3D(hitPoint * 4.5);
+		albedo *= mix(0.84, 1.12, n);
+		roughness = clamp(roughness + (n - 0.5) * 0.08, 0.3, 1.0);
+	} else if (patternId == 8u) {
+		// CrackedLava
+		float n = fbm3D(hitPoint * 2.4);
+		float crack = 1.0 - smoothstep(0.0, 0.12, abs(n - 0.5));
+		albedo = mix(albedo * 0.25, albedo, crack);
+		emission += albedo * crack * 4.5;
+		roughness = mix(0.92, 0.35, crack);
+	}
+}
+
+vec3 fresnelSchlick(float cosine, vec3 f0) {
+	return f0 + (1.0 - f0) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0);
+}
+
+float distributionGGX(vec3 normal, vec3 halfway, float roughness) {
+	float alpha = max(roughness * roughness, 0.0025);
+	float alphaSquared = alpha * alpha;
+	float nDotH = max(dot(normal, halfway), 0.0);
+	float denominator = nDotH * nDotH * (alphaSquared - 1.0) + 1.0;
+	return alphaSquared / max(PI * denominator * denominator, 0.000001);
+}
+
+float geometrySchlickGGX(float nDotDirection, float roughness) {
+	float value = roughness + 1.0;
+	float k = value * value * 0.125;
+	return nDotDirection / max(nDotDirection * (1.0 - k) + k, 0.000001);
+}
+
+float geometrySmithGGX_VNDF(float nDotDirection, float alpha) {
+	float alpha2 = alpha * alpha;
+	float cos2 = nDotDirection * nDotDirection;
+	float tan2 = max(1.0 - cos2, 0.0) / max(cos2, 1e-6);
+	return 2.0 / (1.0 + sqrt(1.0 + alpha2 * tan2));
+}
+
+vec3 evaluateBRDF(vec3 normal, vec3 viewDirection, vec3 lightDirection, vec3 albedo, float metallic, float roughness, float reflectance, float transmission) {
+	float nDotL = max(dot(normal, lightDirection), 0.0);
+	float nDotV = max(dot(normal, viewDirection), 0.0);
+	if (nDotL <= 0.0 || nDotV <= 0.0) {
+		return vec3(0.0);
+	}
+
+	vec3 halfway = normalize(viewDirection + lightDirection);
+	float vDotH = max(dot(viewDirection, halfway), 0.0);
+	vec3 f0 = mix(vec3(0.04 + reflectance * 0.96), albedo, metallic);
+	vec3 fresnel = fresnelSchlick(vDotH, f0);
+	float distribution = distributionGGX(normal, halfway, roughness);
+	float geometry = geometrySchlickGGX(nDotV, roughness) * geometrySchlickGGX(nDotL, roughness);
+	vec3 specular = distribution * geometry * fresnel / max(4.0 * nDotV * nDotL, 0.0001);
+	vec3 diffuseWeight = (1.0 - fresnel) * (1.0 - metallic) * (1.0 - transmission);
+	vec3 diffuse = diffuseWeight * albedo / PI;
+	return diffuse + specular;
+}
+
+vec3 sampleGGXVNDF(vec3 normal, vec3 viewDirection, float roughness, inout uint state) {
+	float alpha = max(roughness * roughness, 0.0025);
+	vec3 tangent;
+	vec3 bitangent;
+	buildOrthonormalBasis(normal, tangent, bitangent);
+
+	vec3 Ve = vec3(dot(viewDirection, tangent), dot(viewDirection, bitangent), dot(viewDirection, normal));
+	vec3 Vh = normalize(vec3(alpha * Ve.x, alpha * Ve.y, max(Ve.z, 0.001)));
+
+	float lensq = Vh.x * Vh.x + Vh.y * Vh.y;
+	vec3 T1 = lensq > 0.0 ? vec3(-Vh.y, Vh.x, 0.0) / sqrt(lensq) : vec3(1.0, 0.0, 0.0);
+	vec3 T2 = cross(Vh, T1);
+
+	float r = sqrt(nextFloat(state));
+	float phi = 2.0 * PI * nextFloat(state);
+	float t1 = r * cos(phi);
+	float t2 = r * sin(phi);
+	float s = 0.5 * (1.0 + Vh.z);
+	t2 = (1.0 - s) * sqrt(max(0.0, 1.0 - t1 * t1)) + s * t2;
+
+	vec3 Nh = t1 * T1 + t2 * T2 + sqrt(max(0.0, 1.0 - t1 * t1 - t2 * t2)) * Vh;
+	vec3 Ne = normalize(vec3(alpha * Nh.x, alpha * Nh.y, max(0.0, Nh.z)));
+	return normalize(tangent * Ne.x + bitangent * Ne.y + normal * Ne.z);
+}
+
+vec2 r2Sequence(uint idx, vec2 seed) {
+	const vec2 alpha = vec2(0.7548776662466927, 0.5698402909980532);
+	return fract(seed + alpha * float(idx));
+}
+
+vec3 skyColor(vec3 direction, vec3 sunDirection) {
+	float sunElev = clamp(sunDirection.y, -0.35, 1.0);
+	float dayFactor = smoothstep(-0.04, 0.24, sunElev);
+	float sunsetFactor = exp(-pow((sunElev - 0.05) * 8.0, 2.0)) * smoothstep(-0.06, 0.02, sunElev);
+
+	vec3 dayHorizon = vec3(0.54, 0.64, 0.78);
+	vec3 dayZenith = vec3(0.14, 0.30, 0.64);
+	vec3 sunsetHorizon = vec3(0.85, 0.42, 0.20);
+	vec3 nightHorizon = vec3(0.0025, 0.0035, 0.0075);
+	vec3 nightZenith = vec3(0.0006, 0.0010, 0.0025);
+
+	vec3 horizon = mix(nightHorizon, dayHorizon, dayFactor);
+	horizon = mix(horizon, sunsetHorizon, sunsetFactor * 0.75);
+	vec3 zenith = mix(nightZenith, dayZenith, dayFactor);
+
+	float horizonMix = pow(clamp(direction.y, 0.0, 1.0), 0.55);
+	vec3 color = mix(horizon, zenith, horizonMix);
+	if (direction.y < 0.0) {
+		vec3 ground = mix(vec3(0.002, 0.002, 0.003), vec3(0.24, 0.22, 0.20), dayFactor);
+		color = mix(color, ground, clamp(-direction.y * 3.0, 0.0, 1.0));
+	}
+	float sunDisk = smoothstep(0.9994, 0.99985, dot(direction, sunDirection));
+	float sunGlow = pow(max(dot(direction, sunDirection), 0.0), 64.0);
+	vec3 sunTint = mix(vec3(1.0, 0.52, 0.22), vec3(1.0, 0.92, 0.78), smoothstep(0.0, 0.35, sunElev));
+	color += sunTint * (sunGlow * 0.42 + sunDisk * 6.0) * smoothstep(-0.03, 0.08, sunElev);
 	return color;
+}
+
+vec3 getSunRadiance(vec3 sunDirection) {
+	float sunElev = sunDirection.y;
+	float visibility = smoothstep(-0.02, 0.08, sunElev);
+	vec3 warm = vec3(1.0, 0.50, 0.22);
+	vec3 noon = vec3(1.0, 0.92, 0.80);
+	return mix(warm, noon, smoothstep(0.0, 0.38, sunElev)) * (2.8 * visibility);
 }
 
 vec3 toneMap(vec3 color) {
@@ -370,9 +735,10 @@ void main() {
 		return;
 	}
 	uint pixelIndex = xy.y * p.width + xy.x;
-	uint state = (pixelIndex + 1u) * 2654435761u ^ (p.sampleIndex + 1u) * 1597334677u;
-	nextRandom(state);
-	nextRandom(state);
+	uint pixelHash = (xy.x * 1973u + xy.y * 9277u + 1u) * 2654435761u;
+	vec2 pixelSeed = vec2(float(pixelHash & 0xffffu), float(pixelHash >> 16u)) / 65536.0;
+	uint spp = max(p.sunShadowFirstOnly >> 8u, 1u);
+	uint sunShadowFirst = p.sunShadowFirstOnly & 1u;
 
 	vec3 cameraPosition = vec3(p.cameraX, p.cameraY, p.cameraZ);
 	vec3 cameraRight = normalize(vec3(p.rightX, p.rightY, p.rightZ));
@@ -380,71 +746,208 @@ void main() {
 	vec3 cameraForward = normalize(vec3(p.forwardX, p.forwardY, p.forwardZ));
 	vec3 sunDirection = normalize(vec3(p.sunX, p.sunY, p.sunZ));
 	float aspect = float(p.width) / float(p.height);
-	vec2 jitter = vec2(nextFloat(state), nextFloat(state)) - 0.5;
-	vec2 uv = vec2(
-		(2.0 * (float(xy.x) + 0.5 + jitter.x) / float(p.width) - 1.0) * aspect * p.tanHalfFov,
-		(1.0 - 2.0 * (float(xy.y) + 0.5 + jitter.y) / float(p.height)) * p.tanHalfFov
-	);
-	vec3 origin = cameraPosition;
-	vec3 direction = normalize(cameraForward + cameraRight * uv.x + cameraUp * uv.y);
 
-	vec3 throughput = vec3(1.0);
-	vec3 radiance = vec3(0.0);
+	vec3 totalRadiance = vec3(0.0);
+	for (uint sampleIter = 0u; sampleIter < spp; sampleIter++) {
+		uint sampleSeq = p.tileSamples + sampleIter;
+		uint state = (pixelIndex + 1u) * 2654435761u ^ (p.sampleIndex + sampleIter * 747796405u + 1u) * 1597334677u;
+		nextRandom(state);
+		nextRandom(state);
+
+		vec2 jitter = r2Sequence(sampleSeq, pixelSeed) - 0.5;
+		vec2 uv = vec2(
+			(2.0 * (float(xy.x) + 0.5 + jitter.x) / float(p.width) - 1.0) * aspect * p.tanHalfFov,
+			(1.0 - 2.0 * (float(xy.y) + 0.5 + jitter.y) / float(p.height)) * p.tanHalfFov
+		);
+		vec3 origin = cameraPosition;
+		vec3 direction = normalize(cameraForward + cameraRight * uv.x + cameraUp * uv.y);
+
+		vec3 throughput = vec3(1.0);
+		vec3 radiance = vec3(0.0);
 	for (uint bounce = 0u; bounce < p.maxBounces; bounce++) {
 		float hitT = 0.0;
 		uint hitTriangle = 0u;
 		float hitU = 0.0;
 		float hitV = 0.0;
 		if (!traceScene(origin, direction, p.farPlane, hitT, hitTriangle, hitU, hitV)) {
-			radiance += throughput * skyColor(direction, sunDirection);
+			vec3 sky = skyColor(direction, sunDirection);
+			if (bounce > 0u) {
+				sky = min(sky, vec3(8.0));
+			}
+			radiance += throughput * sky;
 			break;
 		}
 
 		uint materialIndex = materialOf[hitTriangle];
-		uint materialBase = materialIndex * 8u;
+		uint materialBase = materialIndex * 12u;
 		vec3 albedo = vec3(materialData[materialBase], materialData[materialBase + 1u], materialData[materialBase + 2u]);
-		float metallic = materialData[materialBase + 3u];
+		float metallic = clamp(materialData[materialBase + 3u], 0.0, 1.0);
 		vec3 emission = vec3(materialData[materialBase + 4u], materialData[materialBase + 5u], materialData[materialBase + 6u]);
+		float roughness = clamp(materialData[materialBase + 7u], 0.035, 1.0);
+		float reflectance = clamp(materialData[materialBase + 8u], 0.0, 1.0);
+		float opacity = clamp(materialData[materialBase + 9u], 0.0, 1.0);
+		float transmission = clamp(materialData[materialBase + 10u], 0.0, 1.0);
+		uint flags = uint(materialData[materialBase + 11u] + 0.5);
+		uint patternId = flags >> 1u;
 
-		uint i0 = indexData[hitTriangle * 3u];
-		uint i1 = indexData[hitTriangle * 3u + 1u];
-		uint i2 = indexData[hitTriangle * 3u + 2u];
-		vec3 normal = vertexNormal(i0) * (1.0 - hitU - hitV) + vertexNormal(i1) * hitU + vertexNormal(i2) * hitV;
-		if (dot(normal, normal) > 0.000000000001) {
-			normal = normalize(normal);
+		uint triBase = hitTriangle * 3u;
+		uint i0 = indexData[triBase];
+		uint i1 = indexData[triBase + 1u];
+		uint i2 = indexData[triBase + 2u];
+		vec3 p0 = vertexPosition(i0);
+		vec3 p1 = vertexPosition(i1);
+		vec3 p2 = vertexPosition(i2);
+		vec3 geoNormal = cross(p1 - p0, p2 - p0);
+		if (dot(geoNormal, geoNormal) > 1e-12) {
+			geoNormal = normalize(geoNormal);
 		} else {
-			normal = normalize(cross(vertexPosition(i1) - vertexPosition(i0), vertexPosition(i2) - vertexPosition(i0)));
+			geoNormal = -direction;
 		}
-		if (dot(normal, direction) > 0.0) {
-			normal = -normal;
+		bool frontFace = dot(geoNormal, direction) < 0.0;
+		if (!frontFace) {
+			geoNormal = -geoNormal;
+		}
+
+		vec3 normal = vertexNormal(i0) * (1.0 - hitU - hitV) + vertexNormal(i1) * hitU + vertexNormal(i2) * hitV;
+		if (dot(normal, normal) > 1e-12) {
+			normal = normalize(normal);
+			if (dot(normal, geoNormal) < 0.0) {
+				normal = -normal;
+			}
+		} else {
+			normal = geoNormal;
 		}
 
 		vec3 hitPoint = origin + direction * hitT;
-		radiance += throughput * emission;
+		float rayOffset = max(EPSILON, hitT * 0.00025);
 
-		if (metallic > 0.5) {
-			throughput *= albedo;
-			direction = reflect(direction, normal);
-			origin = hitPoint + direction * EPSILON;
-		} else {
-			float sunDot = dot(normal, sunDirection);
-			if (sunDot > 0.0 && (p.sunShadowFirstOnly == 0u || bounce == 0u)) {
-				float shadowT = 0.0;
-				uint shadowTriangle = 0u;
-				float shadowU = 0.0;
-				float shadowV = 0.0;
-				bool shadowed = traceScene(hitPoint + normal * EPSILON, sunDirection, FAR_DISTANCE, shadowT, shadowTriangle, shadowU, shadowV);
-				if (!shadowed) {
-					radiance += throughput * albedo * vec3(1.0, 0.88, 0.70) * (sunDot * 2.4);
-				}
-			}
-			throughput *= albedo;
-			direction = cosineDirection(normal, state);
-			origin = hitPoint + normal * EPSILON;
+		if (opacity < 0.999 && nextFloat(state) > opacity) {
+			origin = hitPoint + direction * rayOffset;
+			continue;
 		}
 
-		if (bounce > 2u) {
-			float survival = clamp(max(max(throughput.r, throughput.g), throughput.b), 0.05, 0.95);
+		applyProceduralMaterial(patternId, hitPoint, geoNormal, normal, albedo, roughness, metallic, emission);
+
+		if (patternId == 9u) {
+			// ForceField: Fresnel rim emission
+			float rim = pow(1.0 - abs(dot(normal, -direction)), 2.5);
+			emission += albedo * (rim * 1.8);
+		}
+
+		radiance += throughput * emission;
+
+		vec3 viewDirection = -direction;
+		vec3 f0 = mix(vec3(0.04 + reflectance * 0.96), albedo, metallic);
+		vec3 surfaceFresnel = fresnelSchlick(max(dot(normal, viewDirection), 0.0), f0);
+
+		if (transmission > 0.001) {
+			float nDotV = max(dot(normal, viewDirection), 0.0);
+			float glassF = 0.04 + 0.96 * pow(clamp(1.0 - nDotV, 0.0, 1.0), 5.0);
+			float reflectProb = clamp(mix(glassF, 1.0, 1.0 - transmission), 0.02, 0.98);
+			if (nextFloat(state) < reflectProb) {
+				vec3 halfway = sampleGGXVNDF(normal, viewDirection, roughness, state);
+				direction = normalize(reflect(direction, halfway));
+				if (dot(direction, geoNormal) <= 0.0) {
+					direction = normalize(reflect(-viewDirection, geoNormal));
+				}
+				origin = hitPoint + geoNormal * rayOffset;
+			} else {
+				float eta = frontFace ? (1.0 / 1.5) : 1.5;
+				vec3 refracted = refract(direction, normal, eta);
+				if (dot(refracted, refracted) > 1e-6) {
+					direction = normalize(refracted);
+					if (frontFace) {
+						throughput *= mix(vec3(1.0), albedo, 0.85);
+					}
+					origin = hitPoint - geoNormal * rayOffset;
+				} else {
+					direction = normalize(reflect(direction, normal));
+					origin = hitPoint + geoNormal * rayOffset;
+				}
+			}
+			continue;
+		}
+
+		vec3 sunRad = getSunRadiance(sunDirection);
+		if (maxComponent(sunRad) > 0.0 && (sunShadowFirst == 0u || bounce == 0u)) {
+			vec3 jitteredSun = sampleConeDirection(sunDirection, SUN_ANGULAR_RADIUS, state);
+			float sunDot = max(dot(normal, jitteredSun), 0.0);
+			if (sunDot > 0.0 && dot(geoNormal, jitteredSun) > 0.0) {
+				vec3 shadowTransmittance = traceShadow(hitPoint + geoNormal * rayOffset, jitteredSun, FAR_DISTANCE);
+				if (maxComponent(shadowTransmittance) > 0.0) {
+					vec3 direct = throughput * evaluateBRDF(normal, viewDirection, jitteredSun, albedo, metallic, roughness, reflectance, transmission) * sunRad * shadowTransmittance * sunDot;
+					radiance += bounce > 0u ? min(direct, vec3(16.0)) : direct;
+				}
+			}
+		}
+
+		if (p.lightCount > 0u) {
+			uint lightIndex = min(uint(nextFloat(state) * float(p.lightCount)), p.lightCount - 1u);
+			uint lightBase = p.lightDataOffset + lightIndex * 16u;
+			vec3 lightPosition = vec3(materialData[lightBase], materialData[lightBase + 1u], materialData[lightBase + 2u]);
+			float lightRange = max(materialData[lightBase + 3u], 0.001);
+			vec3 lightColor = vec3(materialData[lightBase + 4u], materialData[lightBase + 5u], materialData[lightBase + 6u]);
+			float lightBrightness = max(materialData[lightBase + 7u], 0.0);
+			vec3 lightForward = normalize(vec3(materialData[lightBase + 8u], materialData[lightBase + 9u], materialData[lightBase + 10u]));
+			float spotOuterCos = materialData[lightBase + 11u];
+			float spotInnerCos = materialData[lightBase + 12u];
+			float lightType = materialData[lightBase + 13u];
+			float lightCastsShadow = materialData[lightBase + 14u];
+
+			vec3 toLight = lightPosition - hitPoint;
+			float distanceSquared = dot(toLight, toLight);
+			float lightDistance = sqrt(max(distanceSquared, 0.0001));
+			if (lightDistance < lightRange && lightDistance > EPSILON) {
+				vec3 lightDirection = toLight / lightDistance;
+				float nDotL = max(dot(normal, lightDirection), 0.0);
+				float spotFactor = 1.0;
+				if (lightType > 0.5) {
+					float coneCos = dot(-lightDirection, lightForward);
+					spotFactor = smoothstep(spotOuterCos, spotInnerCos, coneCos);
+				}
+				if (nDotL > 0.0 && spotFactor > 0.0 && dot(geoNormal, lightDirection) > 0.0) {
+					vec3 shadowTransmittance = vec3(1.0);
+					if (lightCastsShadow > 0.5) {
+						float sinRadius = min(0.12 / lightDistance, 0.08);
+						vec3 shadowDir = sinRadius > 0.001 ? sampleConeDirection(lightDirection, sinRadius, state) : lightDirection;
+						shadowTransmittance = traceShadow(hitPoint + geoNormal * rayOffset, shadowDir, max(lightDistance - rayOffset, EPSILON));
+					}
+					if (maxComponent(shadowTransmittance) > 0.0) {
+						float rangeRatio = lightDistance / lightRange;
+						float rangeFalloff = pow(max(1.0 - rangeRatio * rangeRatio * rangeRatio * rangeRatio, 0.0), 2.0);
+						float attenuation = rangeFalloff / max(distanceSquared, 0.25);
+						vec3 lightRadiance = lightColor * (lightBrightness * 8.0 * attenuation * spotFactor * float(p.lightCount));
+						vec3 direct = throughput * evaluateBRDF(normal, viewDirection, lightDirection, albedo, metallic, roughness, reflectance, transmission) * lightRadiance * shadowTransmittance * nDotL;
+						radiance += bounce > 0u ? min(direct, vec3(16.0)) : direct;
+					}
+				}
+			}
+		}
+
+		float specularProbability = clamp(maxComponent(surfaceFresnel) + (1.0 - roughness) * 0.20, 0.20, 0.85);
+		if (nextFloat(state) < specularProbability) {
+			vec3 halfway = sampleGGXVNDF(normal, viewDirection, roughness, state);
+			direction = normalize(reflect(-viewDirection, halfway));
+			if (dot(direction, normal) <= 0.0 || dot(direction, geoNormal) <= 0.0) {
+				break;
+			}
+			float alpha = max(roughness * roughness, 0.0025);
+			float vDotH = max(dot(viewDirection, halfway), 0.0);
+			float nDotL = max(dot(normal, direction), 0.0);
+			vec3 fresnelH = fresnelSchlick(vDotH, f0);
+			float g1L = geometrySmithGGX_VNDF(nDotL, alpha);
+			throughput *= fresnelH * g1L / specularProbability;
+		} else {
+			direction = cosineDirection(normal, state);
+			if (dot(direction, geoNormal) <= 0.0) {
+				direction = cosineDirection(geoNormal, state);
+			}
+			throughput *= albedo * (1.0 - metallic) * (1.0 - surfaceFresnel) / (1.0 - specularProbability);
+		}
+		origin = hitPoint + geoNormal * rayOffset;
+
+		if (bounce > 1u) {
+			float survival = clamp(maxComponent(throughput), 0.05, 0.95);
 			if (nextFloat(state) > survival) {
 				break;
 			}
@@ -452,9 +955,131 @@ void main() {
 		}
 	}
 
-	values[pixelIndex] += vec4(radiance, 1.0);
-	float count = float(p.tileSamples);
+		totalRadiance += min(radiance, vec3(24.0));
+	}
+
+	values[pixelIndex] += vec4(totalRadiance, float(spp));
+	float count = max(values[pixelIndex].a, 1.0);
 	pixels[pixelIndex] = packColor(toneMap(values[pixelIndex].rgb / count * p.exposure));
+}
+]]
+
+local DENOISE_SHADER_SOURCE = [[
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) buffer Accumulation {
+	vec4 values[];
+};
+
+layout(set = 0, binding = 1, std430) buffer OutputPixels {
+	uint pixels[];
+};
+
+layout(set = 0, binding = 2, std430) buffer Vertices { float vertexData[]; };
+layout(set = 0, binding = 3, std430) buffer Indices { uint indexData[]; };
+layout(set = 0, binding = 4, std430) buffer TriMaterials { uint materialOf[]; };
+layout(set = 0, binding = 5, std430) buffer Materials { float materialData[]; };
+layout(set = 0, binding = 6, std430) buffer BVHNodes { vec4 bvhNodes[]; };
+layout(set = 0, binding = 7, std430) buffer BVHTris { uint bvhTris[]; };
+
+layout(push_constant) uniform Params {
+	uint width;
+	uint height;
+	uint sampleIndex;
+	uint maxBounces;
+	uint triangleCount;
+	uint useBvh;
+	float exposure;
+	float tanHalfFov;
+	float cameraX;
+	float cameraY;
+	float cameraZ;
+	float rightX;
+	float rightY;
+	float rightZ;
+	float upX;
+	float upY;
+	float upZ;
+	float forwardX;
+	float forwardY;
+	float forwardZ;
+	float sunX;
+	float sunY;
+	float sunZ;
+	float farPlane;
+	uint tileMinX;
+	uint tileMinY;
+	uint tileMaxX;
+	uint tileMaxY;
+	uint tileSamples;
+	uint sunShadowFirstOnly;
+	uint lightCount;
+	uint lightDataOffset;
+} p;
+
+vec3 toneMap(vec3 color) {
+	vec3 mapped = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
+	return pow(clamp(mapped, 0.0, 1.0), vec3(0.4545));
+}
+
+uint packColor(vec3 color) {
+	vec3 clamped = clamp(color * 255.0 + 0.5, 0.0, 255.0);
+	uint r = uint(clamped.r);
+	uint g = uint(clamped.g);
+	uint b = uint(clamped.b);
+	return r | (g << 8u) | (b << 16u) | (255u << 24u);
+}
+
+float luminance(vec3 c) {
+	return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+void main() {
+	ivec2 xy = ivec2(gl_GlobalInvocationID.xy);
+	if (xy.x >= int(p.width) || xy.y >= int(p.height)) {
+		return;
+	}
+	uint idx = uint(xy.y) * p.width + uint(xy.x);
+	vec4 centerAccum = values[idx];
+	float centerCount = max(centerAccum.a, 1.0);
+	vec3 centerColor = centerAccum.rgb / centerCount;
+	float centerLum = luminance(centerColor);
+
+	float sampleT = clamp(centerCount / 48.0, 0.0, 1.0);
+	float sigmaColor = mix(0.22, 0.06, sampleT);
+	float invTwoSigmaSpace2 = 1.0 / (2.0 * 1.8 * 1.8);
+	float invTwoSigmaColor2 = 1.0 / (2.0 * sigmaColor * sigmaColor + 1e-5);
+
+	vec3 sumColor = centerColor;
+	float sumWeight = 1.0;
+
+	for (int dy = -2; dy <= 2; dy++) {
+		int ny = clamp(xy.y + dy, 0, int(p.height) - 1);
+		for (int dx = -2; dx <= 2; dx++) {
+			if (dx == 0 && dy == 0) {
+				continue;
+			}
+			int nx = clamp(xy.x + dx, 0, int(p.width) - 1);
+			vec4 nAccum = values[uint(ny) * p.width + uint(nx)];
+			vec3 nColor = nAccum.rgb / max(nAccum.a, 1.0);
+
+			float nLum = luminance(nColor);
+			if (nLum > centerLum * 3.0 + 0.25) {
+				nColor *= (centerLum * 3.0 + 0.25) / max(nLum, 1e-4);
+			}
+
+			vec3 diff = toneMap(nColor * p.exposure) - toneMap(centerColor * p.exposure);
+			float colorDist2 = dot(diff, diff);
+			float spaceDist2 = float(dx * dx + dy * dy);
+			float w = exp(-spaceDist2 * invTwoSigmaSpace2 - colorDist2 * invTwoSigmaColor2);
+			sumColor += nColor * w;
+			sumWeight += w;
+		}
+	}
+
+	vec3 denoised = mix(sumColor / max(sumWeight, 1e-4), centerColor, sampleT * 0.65);
+	pixels[idx] = packColor(toneMap(denoised * p.exposure));
 }
 ]]
 
@@ -475,18 +1100,13 @@ local function normalized(vector)
 end
 
 local function chooseResolution(surface)
-	local size = surface and surface.AbsoluteSize or Vector2.new(PRESET.WIDTH, PRESET.HEIGHT)
+	local size = surface and surface.AbsoluteSize or Vector2.new(1280, 720)
 	local valid = size.X >= 16 and size.Y >= 9
-	local aspect = valid and (size.X / size.Y) or (PRESET.WIDTH / PRESET.HEIGHT)
-	local height = PRESET.HEIGHT
-	local width = math.max(16, math.floor(height * aspect + 0.5))
-	local maxPixels = 480 * 270
-	if width * height > maxPixels then
-		local scale = math.sqrt(maxPixels / (width * height))
-		width = math.max(16, math.floor(width * scale + 0.5))
-		height = math.max(9, math.floor(width / aspect + 0.5))
-	end
-	return math.clamp(width, 16, 1024), math.clamp(height, 9, 1024)
+	local baseW = valid and size.X or 1280
+	local baseH = valid and size.Y or 720
+	local width = math.floor(baseW * RESOLUTION_SCALE + 0.5)
+	local height = math.floor(baseH * RESOLUTION_SCALE + 0.5)
+	return math.clamp(width, 16, 1920), math.clamp(height, 9, 1080)
 end
 
 local function createEditableImage()
@@ -500,60 +1120,90 @@ local function createEditableImage()
 	return AssetService:CreateImage(options)
 end
 
-local function newChunk()
-	return { Values = {}, Indices = {}, VertexCount = 0, TriangleCount = 0 }
+local function growBuffer(buf, neededBytes)
+	local currentSize = buffer.len(buf)
+	if neededBytes <= currentSize then
+		return buf
+	end
+	local newSize = math.max(currentSize * 2, neededBytes, 256)
+	local nextBuf = buffer.create(newSize)
+	buffer.copy(nextBuf, 0, buf, 0, currentSize)
+	return nextBuf
 end
 
-local function appendVertex(chunk, position, normal)
-	table.insert(chunk.Values, position.X)
-	table.insert(chunk.Values, position.Y)
-	table.insert(chunk.Values, position.Z)
-	table.insert(chunk.Values, normal.X)
-	table.insert(chunk.Values, normal.Y)
-	table.insert(chunk.Values, normal.Z)
-	table.insert(chunk.Values, 0)
-	table.insert(chunk.Values, 0)
-	chunk.VertexCount = chunk.VertexCount + 1
+local function newSceneBuilder()
+	return {
+		VertexBuffer = buffer.create(4096 * 32),
+		IndexBuffer = buffer.create(4096 * 12),
+		TriMaterialBuffer = buffer.create(4096 * 4),
+		VertexCount = 0,
+		IndexCount = 0,
+		TriangleCount = 0,
+	}
 end
 
-local function emitTriangle(chunk, partCFrame, p1, p2, p3, n1, n2, n3)
-	local base = chunk.VertexCount
-	appendVertex(chunk, partCFrame:PointToWorldSpace(p1), normalized(partCFrame:VectorToWorldSpace(n1)))
-	appendVertex(chunk, partCFrame:PointToWorldSpace(p2), normalized(partCFrame:VectorToWorldSpace(n2)))
-	appendVertex(chunk, partCFrame:PointToWorldSpace(p3), normalized(partCFrame:VectorToWorldSpace(n3)))
-	table.insert(chunk.Indices, base)
-	table.insert(chunk.Indices, base + 1)
-	table.insert(chunk.Indices, base + 2)
-	chunk.TriangleCount = chunk.TriangleCount + 1
+local function appendVertex(builder, position, normal)
+	local byteOffset = builder.VertexCount * 32
+	builder.VertexBuffer = growBuffer(builder.VertexBuffer, byteOffset + 32)
+	local vb = builder.VertexBuffer
+	buffer.writef32(vb, byteOffset, position.X)
+	buffer.writef32(vb, byteOffset + 4, position.Y)
+	buffer.writef32(vb, byteOffset + 8, position.Z)
+	buffer.writef32(vb, byteOffset + 12, normal.X)
+	buffer.writef32(vb, byteOffset + 16, normal.Y)
+	buffer.writef32(vb, byteOffset + 20, normal.Z)
+	buffer.writef32(vb, byteOffset + 24, 0)
+	buffer.writef32(vb, byteOffset + 28, 0)
+	builder.VertexCount += 1
 end
 
-local function emitFlatTriangle(chunk, partCFrame, p1, p2, p3)
+local function emitTriangle(builder, partCFrame, materialIndex, p1, p2, p3, n1, n2, n3)
+	local base = builder.VertexCount
+	appendVertex(builder, partCFrame:PointToWorldSpace(p1), normalized(partCFrame:VectorToWorldSpace(n1)))
+	appendVertex(builder, partCFrame:PointToWorldSpace(p2), normalized(partCFrame:VectorToWorldSpace(n2)))
+	appendVertex(builder, partCFrame:PointToWorldSpace(p3), normalized(partCFrame:VectorToWorldSpace(n3)))
+
+	local idxByte = builder.IndexCount * 4
+	builder.IndexBuffer = growBuffer(builder.IndexBuffer, idxByte + 12)
+	local ib = builder.IndexBuffer
+	buffer.writeu32(ib, idxByte, base)
+	buffer.writeu32(ib, idxByte + 4, base + 1)
+	buffer.writeu32(ib, idxByte + 8, base + 2)
+	builder.IndexCount += 3
+
+	local triByte = builder.TriangleCount * 4
+	builder.TriMaterialBuffer = growBuffer(builder.TriMaterialBuffer, triByte + 4)
+	buffer.writeu32(builder.TriMaterialBuffer, triByte, materialIndex)
+	builder.TriangleCount += 1
+end
+
+local function emitFlatTriangle(builder, partCFrame, materialIndex, p1, p2, p3)
 	local normal = normalized(cross(p2 - p1, p3 - p1))
-	emitTriangle(chunk, partCFrame, p1, p2, p3, normal, normal, normal)
+	emitTriangle(builder, partCFrame, materialIndex, p1, p2, p3, normal, normal, normal)
 end
 
-local function emitFlatQuad(chunk, partCFrame, a, b, c, d)
-	emitFlatTriangle(chunk, partCFrame, a, b, c)
-	emitFlatTriangle(chunk, partCFrame, a, c, d)
+local function emitFlatQuad(builder, partCFrame, materialIndex, a, b, c, d)
+	emitFlatTriangle(builder, partCFrame, materialIndex, a, b, c)
+	emitFlatTriangle(builder, partCFrame, materialIndex, a, c, d)
 end
 
-local function boxChunk(part)
+local function emitBox(builder, part, materialIndex)
 	local partCFrame = part.CFrame
 	local half = part.Size * 0.5
 	local x = half.X
 	local y = half.Y
 	local z = half.Z
-	local chunk = newChunk()
-	emitFlatQuad(chunk, partCFrame, V(x, -y, -z), V(x, -y, z), V(x, y, z), V(x, y, -z))
-	emitFlatQuad(chunk, partCFrame, V(-x, -y, z), V(-x, -y, -z), V(-x, y, -z), V(-x, y, z))
-	emitFlatQuad(chunk, partCFrame, V(-x, y, -z), V(x, y, -z), V(x, y, z), V(-x, y, z))
-	emitFlatQuad(chunk, partCFrame, V(-x, -y, z), V(x, -y, z), V(x, -y, -z), V(-x, -y, -z))
-	emitFlatQuad(chunk, partCFrame, V(-x, -y, z), V(x, -y, z), V(x, y, z), V(-x, y, z))
-	emitFlatQuad(chunk, partCFrame, V(x, -y, -z), V(-x, -y, -z), V(-x, y, -z), V(x, y, -z))
-	return chunk
+	-- All 6 faces in outward-facing CCW winding
+	emitFlatQuad(builder, partCFrame, materialIndex, V(x, -y, z), V(x, -y, -z), V(x, y, -z), V(x, y, z))
+	emitFlatQuad(builder, partCFrame, materialIndex, V(-x, -y, -z), V(-x, -y, z), V(-x, y, z), V(-x, y, -z))
+	emitFlatQuad(builder, partCFrame, materialIndex, V(-x, y, z), V(x, y, z), V(x, y, -z), V(-x, y, -z))
+	emitFlatQuad(builder, partCFrame, materialIndex, V(-x, -y, -z), V(x, -y, -z), V(x, -y, z), V(-x, -y, z))
+	emitFlatQuad(builder, partCFrame, materialIndex, V(-x, -y, z), V(x, -y, z), V(x, y, z), V(-x, y, z))
+	emitFlatQuad(builder, partCFrame, materialIndex, V(x, -y, -z), V(-x, -y, -z), V(-x, y, -z), V(x, y, -z))
+	return 12
 end
 
-local function wedgeChunk(part)
+local function emitWedge(builder, part, materialIndex)
 	local partCFrame = part.CFrame
 	local half = part.Size * 0.5
 	local x = half.X
@@ -565,22 +1215,20 @@ local function wedgeChunk(part)
 	local d = V(-x, -y, z)
 	local e = V(-x, y, z)
 	local f = V(x, y, z)
-	local chunk = newChunk()
-	emitFlatTriangle(chunk, partCFrame, d, c, f)
-	emitFlatTriangle(chunk, partCFrame, d, f, e)
-	emitFlatTriangle(chunk, partCFrame, a, c, b)
-	emitFlatTriangle(chunk, partCFrame, a, d, c)
-	emitFlatTriangle(chunk, partCFrame, e, f, b)
-	emitFlatTriangle(chunk, partCFrame, e, b, a)
-	emitFlatTriangle(chunk, partCFrame, a, e, d)
-	emitFlatTriangle(chunk, partCFrame, c, f, b)
-	return chunk
+	emitFlatTriangle(builder, partCFrame, materialIndex, d, c, f)
+	emitFlatTriangle(builder, partCFrame, materialIndex, d, f, e)
+	emitFlatTriangle(builder, partCFrame, materialIndex, a, b, c)
+	emitFlatTriangle(builder, partCFrame, materialIndex, a, c, d)
+	emitFlatTriangle(builder, partCFrame, materialIndex, e, f, b)
+	emitFlatTriangle(builder, partCFrame, materialIndex, e, b, a)
+	emitFlatTriangle(builder, partCFrame, materialIndex, a, d, e)
+	emitFlatTriangle(builder, partCFrame, materialIndex, c, b, f)
+	return 8
 end
 
-local function ballChunk(part)
+local function emitBall(builder, part, materialIndex)
 	local partCFrame = part.CFrame
 	local half = part.Size * 0.5
-	local chunk = newChunk()
 	local function sphereSample(phi, theta)
 		local sinPhi = math.sin(phi)
 		local direction = V(sinPhi * math.cos(theta), math.cos(phi), sinPhi * math.sin(theta))
@@ -598,20 +1246,21 @@ local function ballChunk(part)
 			local bPos, bNormal = sphereSample(phi2, theta1)
 			local cPos, cNormal = sphereSample(phi2, theta2)
 			local dPos, dNormal = sphereSample(phi1, theta2)
-			emitTriangle(chunk, partCFrame, aPos, bPos, cPos, aNormal, bNormal, cNormal)
-			emitTriangle(chunk, partCFrame, aPos, cPos, dPos, aNormal, cNormal, dNormal)
+			emitTriangle(builder, partCFrame, materialIndex, aPos, cPos, bPos, aNormal, cNormal, bNormal)
+			emitTriangle(builder, partCFrame, materialIndex, aPos, dPos, cPos, aNormal, dNormal, cNormal)
 		end
 	end
-	return chunk
+	return BALL_RINGS * BALL_SECTORS * 2
 end
 
-local function cylinderChunk(part)
+local function emitCylinder(builder, part, materialIndex)
 	local partCFrame = part.CFrame
 	local half = part.Size * 0.5
 	local hx = half.X
 	local ry = half.Y
 	local rz = half.Z
-	local chunk = newChunk()
+	local leftCapNormal = V(-1, 0, 0)
+	local rightCapNormal = V(1, 0, 0)
 	local function sideSample(sign, angle)
 		local position = V(sign * hx, ry * math.cos(angle), rz * math.sin(angle))
 		local normal = V(0, math.cos(angle) / ry, math.sin(angle) / rz)
@@ -624,31 +1273,71 @@ local function cylinderChunk(part)
 		local bPos, bNormal = sideSample(1, angle1)
 		local cPos, cNormal = sideSample(1, angle2)
 		local dPos, dNormal = sideSample(-1, angle2)
-		emitTriangle(chunk, partCFrame, aPos, bPos, cPos, aNormal, bNormal, cNormal)
-		emitTriangle(chunk, partCFrame, aPos, cPos, dPos, aNormal, cNormal, dNormal)
-		emitTriangle(chunk, partCFrame, V(-hx, 0, 0), dPos, aPos, V(-1, 0, 0), dNormal, aNormal)
-		emitTriangle(chunk, partCFrame, V(hx, 0, 0), bPos, cPos, V(1, 0, 0), bNormal, cNormal)
+		emitTriangle(builder, partCFrame, materialIndex, aPos, cPos, bPos, aNormal, cNormal, bNormal)
+		emitTriangle(builder, partCFrame, materialIndex, aPos, dPos, cPos, aNormal, dNormal, cNormal)
+		emitTriangle(
+			builder,
+			partCFrame,
+			materialIndex,
+			V(-hx, 0, 0),
+			aPos,
+			dPos,
+			leftCapNormal,
+			leftCapNormal,
+			leftCapNormal
+		)
+		emitTriangle(
+			builder,
+			partCFrame,
+			materialIndex,
+			V(hx, 0, 0),
+			cPos,
+			bPos,
+			rightCapNormal,
+			rightCapNormal,
+			rightCapNormal
+		)
 	end
-	return chunk
+	return CYLINDER_SECTORS * 4
 end
 
-local function primitiveChunk(part)
-	if part:IsA("MeshPart") then
-		return boxChunk(part)
-	end
-	local shape = part.Shape
-	if shape == Enum.PartType.Ball then
-		return ballChunk(part)
-	elseif shape == Enum.PartType.Cylinder then
-		return cylinderChunk(part)
-	elseif shape == Enum.PartType.Wedge then
-		return wedgeChunk(part)
-	end
-	return boxChunk(part)
-end
-
-local function meshChunk(part)
+local function emitMeshPart(builder, part, materialIndex, maxRemainingTris)
 	local mesh, meshError = compute:GetMeshFromInstance(part)
+	local fromAsset = false
+	if not mesh or not mesh.Vertices or not mesh.Indices then
+		local meshIndex = 0
+		pcall(function()
+			if type(part.MeshIndex) == "number" then
+				meshIndex = part.MeshIndex
+			end
+		end)
+		local okContent, meshContent = pcall(function()
+			return part.MeshContent
+		end)
+		if okContent and meshContent then
+			local okLoad, loaded = pcall(function()
+				return compute:LoadMesh(meshContent, meshIndex)
+			end)
+			if okLoad and loaded and loaded.Vertices and loaded.Indices then
+				mesh = loaded
+				fromAsset = true
+			end
+		end
+		if not mesh then
+			local okId, meshId = pcall(function()
+				return part.MeshId
+			end)
+			if okId and type(meshId) == "string" and meshId ~= "" then
+				local okLoad, loaded = pcall(function()
+					return compute:LoadMesh(meshId, meshIndex)
+				end)
+				if okLoad and loaded and loaded.Vertices and loaded.Indices then
+					mesh = loaded
+					fromAsset = true
+				end
+			end
+		end
+	end
 	if not mesh or not mesh.Vertices or not mesh.Indices then
 		if meshError then
 			warn("Path tracer mesh skipped:", part:GetFullName(), meshError)
@@ -657,129 +1346,892 @@ local function meshChunk(part)
 	end
 	local vertexCount = math.floor(mesh.VertexCount or 0)
 	local indexCount = math.floor(mesh.IndexCount or 0)
-	if vertexCount <= 0 or indexCount < 3 then
+	local triCount = math.floor(indexCount / 3)
+	if vertexCount <= 0 or triCount <= 0 then
 		return nil
 	end
-	local partCFrame = part.CFrame
+	if triCount > maxRemainingTris then
+		return -1
+	end
+
 	local sourceVertices = mesh.Vertices
 	local sourceIndices = mesh.Indices
-	local chunk = newChunk()
-	for i = 0, vertexCount - 1 do
-		local offset = i * 32
-		local position = partCFrame:PointToWorldSpace(
-			V(
-				buffer.readf32(sourceVertices, offset),
-				buffer.readf32(sourceVertices, offset + 4),
-				buffer.readf32(sourceVertices, offset + 8)
-			)
-		)
-		local normal = normalized(
-			partCFrame:VectorToWorldSpace(
-				V(
-					buffer.readf32(sourceVertices, offset + 12),
-					buffer.readf32(sourceVertices, offset + 16),
-					buffer.readf32(sourceVertices, offset + 20)
-				)
-			)
-		)
-		appendVertex(chunk, position, normal)
-	end
-	for i = 0, indexCount - 1 do
-		table.insert(chunk.Indices, buffer.readu32(sourceIndices, i * 4))
-	end
-	chunk.TriangleCount = math.floor(indexCount / 3)
-	return chunk
-end
-
-local function partMaterialValues(part)
-	local color = part.Color
-	local dim = 1 - math.clamp(part.Transparency, 0, 1)
-	local metallic = 0
-	local emission = V(0, 0, 0)
-	if MATERIAL_NEON and part.Material == MATERIAL_NEON then
-		emission = V(color.R, color.G, color.B) * 3
-	end
-	if MATERIAL_METAL and part.Material == MATERIAL_METAL then
-		metallic = 1
-	end
-	for _, child in ipairs(part:GetChildren()) do
-		if child:IsA("Light") then
-			pcall(function()
-				if child.Enabled then
-					local lightColor = child.Color
-					local intensity = math.max(child.Brightness, 0)
-					emission = emission + V(lightColor.R, lightColor.G, lightColor.B) * (intensity * 2)
-				end
-			end)
+	local stride = math.max(math.floor(mesh.VertexStride or 32), 12)
+	if buffer.len(sourceVertices) < vertexCount * stride then
+		stride = math.floor(buffer.len(sourceVertices) / vertexCount)
+		if stride < 12 then
+			return nil
 		end
 	end
+	local hasNormals = stride >= 24
+
+	local scale = V(1, 1, 1)
+	local centerOffset = V(0, 0, 0)
+	if fromAsset then
+		local minX, minY, minZ = math.huge, math.huge, math.huge
+		local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
+		for i = 0, vertexCount - 1 do
+			local off = i * stride
+			local x = buffer.readf32(sourceVertices, off)
+			local y = buffer.readf32(sourceVertices, off + 4)
+			local z = buffer.readf32(sourceVertices, off + 8)
+			if x < minX then
+				minX = x
+			end
+			if y < minY then
+				minY = y
+			end
+			if z < minZ then
+				minZ = z
+			end
+			if x > maxX then
+				maxX = x
+			end
+			if y > maxY then
+				maxY = y
+			end
+			if z > maxZ then
+				maxZ = z
+			end
+		end
+		local extX = math.max(maxX - minX, 1e-4)
+		local extY = math.max(maxY - minY, 1e-4)
+		local extZ = math.max(maxZ - minZ, 1e-4)
+		local partSize = part.Size
+		scale = V(partSize.X / extX, partSize.Y / extY, partSize.Z / extZ)
+		centerOffset = V((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5)
+	end
+
+	local partCFrame = part.CFrame
+	local vertexBase = builder.VertexCount
+	builder.VertexBuffer = growBuffer(builder.VertexBuffer, (vertexBase + vertexCount) * 32)
+	local vb = builder.VertexBuffer
+	for i = 0, vertexCount - 1 do
+		local srcOffset = i * stride
+		local dstOffset = (vertexBase + i) * 32
+		local lx = (buffer.readf32(sourceVertices, srcOffset) - centerOffset.X) * scale.X
+		local ly = (buffer.readf32(sourceVertices, srcOffset + 4) - centerOffset.Y) * scale.Y
+		local lz = (buffer.readf32(sourceVertices, srcOffset + 8) - centerOffset.Z) * scale.Z
+		local position = partCFrame:PointToWorldSpace(V(lx, ly, lz))
+		local normal = V(0, 1, 0)
+		if hasNormals then
+			local nx = buffer.readf32(sourceVertices, srcOffset + 12) / math.max(scale.X, 1e-4)
+			local ny = buffer.readf32(sourceVertices, srcOffset + 16) / math.max(scale.Y, 1e-4)
+			local nz = buffer.readf32(sourceVertices, srcOffset + 20) / math.max(scale.Z, 1e-4)
+			normal = normalized(partCFrame:VectorToWorldSpace(V(nx, ny, nz)))
+		end
+		buffer.writef32(vb, dstOffset, position.X)
+		buffer.writef32(vb, dstOffset + 4, position.Y)
+		buffer.writef32(vb, dstOffset + 8, position.Z)
+		buffer.writef32(vb, dstOffset + 12, normal.X)
+		buffer.writef32(vb, dstOffset + 16, normal.Y)
+		buffer.writef32(vb, dstOffset + 20, normal.Z)
+		buffer.writef32(vb, dstOffset + 24, 0)
+		buffer.writef32(vb, dstOffset + 28, 0)
+	end
+	builder.VertexCount += vertexCount
+
+	local indexBase = builder.IndexCount
+	local usedIndexCount = triCount * 3
+	local indexStride = if buffer.len(sourceIndices) >= usedIndexCount * 4 then 4 else 2
+	builder.IndexBuffer = growBuffer(builder.IndexBuffer, (indexBase + usedIndexCount) * 4)
+	local ib = builder.IndexBuffer
+	for i = 0, usedIndexCount - 1 do
+		local rawIdx = if indexStride == 4
+			then buffer.readu32(sourceIndices, i * 4)
+			else buffer.readu16(sourceIndices, i * 2)
+		if rawIdx >= vertexCount then
+			rawIdx = 0
+		end
+		buffer.writeu32(ib, (indexBase + i) * 4, rawIdx + vertexBase)
+	end
+	builder.IndexCount += usedIndexCount
+
+	local triBase = builder.TriangleCount
+	builder.TriMaterialBuffer = growBuffer(builder.TriMaterialBuffer, (triBase + triCount) * 4)
+	local tb = builder.TriMaterialBuffer
+	for i = 0, triCount - 1 do
+		buffer.writeu32(tb, (triBase + i) * 4, materialIndex)
+	end
+	builder.TriangleCount += triCount
+	return triCount
+end
+
+local function emitPrimitive(builder, part, materialIndex, maxRemainingTris)
+	if not part:IsA("MeshPart") then
+		local shape = part.Shape
+		if shape == Enum.PartType.Ball then
+			local needed = BALL_RINGS * BALL_SECTORS * 2
+			if needed > maxRemainingTris then
+				return -1
+			end
+			return emitBall(builder, part, materialIndex)
+		elseif shape == Enum.PartType.Cylinder then
+			local needed = CYLINDER_SECTORS * 4
+			if needed > maxRemainingTris then
+				return -1
+			end
+			return emitCylinder(builder, part, materialIndex)
+		elseif shape == Enum.PartType.Wedge then
+			if 8 > maxRemainingTris then
+				return -1
+			end
+			return emitWedge(builder, part, materialIndex)
+		end
+	end
+	if 12 > maxRemainingTris then
+		return -1
+	end
+	return emitBox(builder, part, materialIndex)
+end
+
+local MATERIAL_ROUGHNESS = {
+	Plastic = 0.48,
+	SmoothPlastic = 0.24,
+	Metal = 0.22,
+	CorrodedMetal = 0.78,
+	DiamondPlate = 0.32,
+	Foil = 0.14,
+	Glass = 0.045,
+	Ice = 0.09,
+	Glacier = 0.14,
+	Neon = 0.42,
+	Wood = 0.72,
+	WoodPlanks = 0.66,
+	Fabric = 0.92,
+	Carpet = 0.95,
+	Leather = 0.62,
+	Cardboard = 0.86,
+	Rubber = 0.74,
+	Marble = 0.24,
+	Granite = 0.72,
+	Concrete = 0.88,
+	Pavement = 0.84,
+	Plaster = 0.86,
+	Brick = 0.82,
+	Cobblestone = 0.80,
+	CeramicTiles = 0.22,
+	ClayRoofTiles = 0.74,
+	RoofShingles = 0.82,
+	Slate = 0.82,
+	Basalt = 0.88,
+	Limestone = 0.84,
+	Sandstone = 0.86,
+	Rock = 0.90,
+	Pebble = 0.84,
+	Asphalt = 0.90,
+	Grass = 0.95,
+	LeafyGrass = 0.94,
+	Ground = 0.94,
+	Sand = 0.94,
+	Salt = 0.78,
+	Snow = 0.82,
+	Mud = 0.92,
+	CrackedLava = 0.76,
+	ForceField = 0.15,
+	Water = 0.05,
+}
+
+local MATERIAL_METALLIC = {
+	Metal = 0.96,
+	CorrodedMetal = 0.72,
+	DiamondPlate = 0.90,
+	Foil = 0.98,
+}
+
+local MATERIAL_TRANSMISSION = {
+	Glass = 0.94,
+	Ice = 0.72,
+	Glacier = 0.55,
+	Water = 0.88,
+	ForceField = 0.78,
+}
+
+local MATERIAL_PATTERNS = {
+	Wood = 1,
+	WoodPlanks = 1,
+	Brick = 2,
+	Cobblestone = 2,
+	CeramicTiles = 2,
+	ClayRoofTiles = 2,
+	RoofShingles = 2,
+	Marble = 3,
+	Granite = 3,
+	Concrete = 3,
+	Slate = 3,
+	Sandstone = 3,
+	Limestone = 3,
+	Basalt = 3,
+	Rock = 3,
+	Asphalt = 3,
+	Pavement = 3,
+	Plaster = 3,
+	DiamondPlate = 4,
+	CorrodedMetal = 5,
+	Fabric = 6,
+	Carpet = 6,
+	Leather = 6,
+	Grass = 7,
+	LeafyGrass = 7,
+	Ground = 7,
+	Sand = 7,
+	Snow = 7,
+	Mud = 7,
+	Pebble = 7,
+	CrackedLava = 8,
+	ForceField = 9,
+}
+
+local function srgbChannelToLinear(c)
+	if c <= 0.04045 then
+		return c / 12.92
+	end
+	return ((c + 0.055) / 1.055) ^ 2.4
+end
+
+local function colorToLinear(color)
+	return srgbChannelToLinear(color.R), srgbChannelToLinear(color.G), srgbChannelToLinear(color.B)
+end
+
+local function collectMaterialVariants()
+	local variants = {}
+	pcall(function()
+		for _, obj in ipairs(game:GetDescendants()) do
+			if obj:IsA("MaterialVariant") then
+				local ok, enabled = pcall(function()
+					return obj.Enabled
+				end)
+				if ok and enabled then
+					variants[obj.Name] = obj
+				end
+			end
+		end
+	end)
+	return variants
+end
+
+local function partMaterialValues(part, materialVariants)
+	local color = part.Color
+	local r, g, b = colorToLinear(color)
+	local materialName = part.Material.Name
+	local metallic = MATERIAL_METALLIC[materialName] or 0
+	local roughness = MATERIAL_ROUGHNESS[materialName] or 0.78
+	local transmission = MATERIAL_TRANSMISSION[materialName] or 0
+	local patternId = MATERIAL_PATTERNS[materialName] or 0
+	local opacity = 1 - math.clamp(part.Transparency, 0, 1)
+	local reflectance = 0
+	local castsShadow = true
+	local emissionX, emissionY, emissionZ = 0, 0, 0
+
+	if materialName == "Neon" then
+		emissionX, emissionY, emissionZ = r * 3.5, g * 3.5, b * 3.5
+	end
+
+	pcall(function()
+		local variantName = part.MaterialVariant
+		if type(variantName) == "string" and variantName ~= "" and materialVariants[variantName] then
+			local variant = materialVariants[variantName]
+			if variant.Color then
+				r, g, b = colorToLinear(variant.Color)
+			end
+			if type(variant.Roughness) == "number" then
+				roughness = math.clamp(variant.Roughness, 0.035, 1)
+			end
+			if type(variant.Metalness) == "number" then
+				metallic = math.clamp(variant.Metalness, 0, 1)
+			end
+			if
+				variant.EmissiveColor
+				and type(variant.EmissiveStrength) == "number"
+				and variant.EmissiveStrength > 0
+			then
+				local er, eg, eb = colorToLinear(variant.EmissiveColor)
+				local s = variant.EmissiveStrength
+				emissionX += er * s
+				emissionY += eg * s
+				emissionZ += eb * s
+			end
+		end
+	end)
+
+	pcall(function()
+		reflectance = math.clamp(part.Reflectance, 0, 1)
+	end)
+	pcall(function()
+		castsShadow = part.CastShadow
+	end)
+
+	local flags = patternId * 2 + (if castsShadow then 1 else 0)
+
 	return {
-		color.R * dim,
-		color.G * dim,
-		color.B * dim,
+		r,
+		g,
+		b,
 		metallic,
-		emission.X,
-		emission.Y,
-		emission.Z,
-		0,
+		emissionX,
+		emissionY,
+		emissionZ,
+		roughness,
+		reflectance,
+		opacity,
+		transmission,
+		flags,
 	}
 end
 
-local function collectScene()
-	local vertices = {}
-	local indices = {}
-	local triMaterials = {}
-	local materials = {}
-	local totalTriangles = 0
-	local totalVertices = 0
-	local partCount = 0
-	local skipped = 0
-	for _, part in ipairs(Workspace:GetDescendants()) do
-		if part:IsA("BasePart") and part.Transparency < 0.999 then
-			local chunk = nil
-			if part:IsA("MeshPart") then
-				chunk = meshChunk(part)
+local TERRAIN_COLOR_FALLBACK = {
+	Grass = Color3.fromRGB(98, 134, 62),
+	LeafyGrass = Color3.fromRGB(84, 128, 52),
+	Ground = Color3.fromRGB(112, 86, 62),
+	Mud = Color3.fromRGB(82, 62, 48),
+	Sand = Color3.fromRGB(214, 194, 146),
+	Sandstone = Color3.fromRGB(168, 126, 92),
+	Rock = Color3.fromRGB(118, 118, 122),
+	Basalt = Color3.fromRGB(58, 60, 66),
+	Slate = Color3.fromRGB(92, 98, 108),
+	Limestone = Color3.fromRGB(192, 186, 168),
+	CrackedLava = Color3.fromRGB(72, 34, 24),
+	Snow = Color3.fromRGB(238, 242, 248),
+	Ice = Color3.fromRGB(166, 214, 240),
+	Glacier = Color3.fromRGB(142, 198, 232),
+	Salt = Color3.fromRGB(232, 232, 236),
+	Concrete = Color3.fromRGB(146, 148, 150),
+	Pavement = Color3.fromRGB(136, 134, 130),
+	Asphalt = Color3.fromRGB(64, 66, 70),
+	Cobblestone = Color3.fromRGB(132, 126, 118),
+	Brick = Color3.fromRGB(152, 84, 68),
+	WoodPlanks = Color3.fromRGB(146, 108, 70),
+	Water = Color3.fromRGB(48, 126, 178),
+}
+
+local function terrainMaterialValues(terrain, matEnum)
+	local matName = "Ground"
+	pcall(function()
+		matName = matEnum.Name
+	end)
+	local color = TERRAIN_COLOR_FALLBACK[matName] or Color3.fromRGB(112, 86, 62)
+	pcall(function()
+		local c = terrain:GetMaterialColor(matEnum)
+		if typeof(c) == "Color3" then
+			color = c
+		end
+	end)
+	local spec = MATERIAL_DEFAULTS[matName] or { roughness = 0.85, metallic = 0.0, reflectance = 0.08 }
+	local r, g, b = colorToLinear(color)
+	local transmission = 0
+	local roughness = spec.roughness
+	local reflectance = spec.reflectance or 0
+	if matName == "Water" then
+		transmission = 0.78
+		roughness = 0.05
+		reflectance = 0.55
+	end
+	local patternId = MATERIAL_PATTERNS[matName] or 0
+	local flags = patternId * 2
+	return {
+		r,
+		g,
+		b,
+		spec.metallic,
+		0,
+		0,
+		0,
+		roughness,
+		reflectance,
+		1,
+		transmission,
+		flags,
+	}
+end
+
+local function emitTerrain(builder, terrain, materials, maxRemainingTris)
+	local VOXEL = 4
+	local center = V(0, 0, 0)
+	local half = V(128, 64, 128)
+	local okBounds, tPos, tSize = pcall(function()
+		return terrain.Position, terrain.Size
+	end)
+	if okBounds and typeof(tPos) == "Vector3" and typeof(tSize) == "Vector3" and tSize.Magnitude > 1 then
+		center = tPos
+		half = V(
+			math.clamp(tSize.X * 0.5 + VOXEL * 2, 16, 160),
+			math.clamp(tSize.Y * 0.5 + VOXEL * 2, 16, 80),
+			math.clamp(tSize.Z * 0.5 + VOXEL * 2, 16, 160)
+		)
+	else
+		pcall(function()
+			local cam = Workspace.CurrentCamera
+			if cam then
+				center = cam.CFrame.Position
 			end
-			if not chunk then
-				chunk = primitiveChunk(part)
-			end
-			if chunk and chunk.TriangleCount > 0 then
-				if totalTriangles + chunk.TriangleCount > MAX_TRIANGLES then
-					skipped = skipped + 1
-				else
-					local materialIndex = math.floor(#materials / 8)
-					for _, value in ipairs(partMaterialValues(part)) do
-						table.insert(materials, value)
+		end)
+	end
+
+	local region = Region3.new(center - half, center + half):ExpandToGrid(VOXEL)
+	local okRead, mats, occs = pcall(function()
+		return terrain:ReadVoxels(region, VOXEL)
+	end)
+	if not okRead or not mats or not occs or not mats.Size then
+		warn("Path tracer terrain ReadVoxels failed:", mats)
+		return 0
+	end
+	local minW = region.CFrame.Position - region.Size * 0.5
+
+	local sz = mats.Size
+	local sx, sy, szz = math.floor(sz.X), math.floor(sz.Y), math.floor(sz.Z)
+	if sx < 2 or sy < 2 or szz < 2 then
+		return 0
+	end
+
+	local iso = 0.5
+	pcall(function()
+		if type(terrain.IsoLevel) == "number" and terrain.IsoLevel > 0.01 and terrain.IsoLevel < 0.99 then
+			iso = terrain.IsoLevel
+		end
+	end)
+
+	local origin = minW
+	local strideY = sx
+	local strideZ = sx * sy
+	local cellVert = {}
+	local vx = {}
+	local vy = {}
+	local vz = {}
+	local nx = {}
+	local ny = {}
+	local nz = {}
+	local cellMat = {}
+	local localVertCount = 0
+
+	local matIndexByName = {}
+	local function getTerrainMatIndex(matEnum)
+		local key = "Ground"
+		pcall(function()
+			key = matEnum.Name
+		end)
+		local existing = matIndexByName[key]
+		if existing ~= nil then
+			return existing
+		end
+		local idx = math.floor(#materials / MATERIAL_STRIDE)
+		local vals = terrainMaterialValues(terrain, matEnum)
+		local off = #materials
+		for i = 1, MATERIAL_STRIDE do
+			materials[off + i] = vals[i] or 0
+		end
+		matIndexByName[key] = idx
+		return idx
+	end
+
+	local edgeA = { 1, 3, 5, 7, 1, 2, 5, 6, 1, 2, 3, 4 }
+	local edgeB = { 2, 4, 6, 8, 3, 4, 7, 8, 5, 6, 7, 8 }
+	local cxOff = { 0, 1, 0, 1, 0, 1, 0, 1 }
+	local cyOff = { 0, 0, 1, 1, 0, 0, 1, 1 }
+	local czOff = { 0, 0, 0, 0, 1, 1, 1, 1 }
+	local cOcc = { 0, 0, 0, 0, 0, 0, 0, 0 }
+	local airMat = nil
+	pcall(function()
+		airMat = Enum.Material.Air
+	end)
+
+	for z = 1, szz - 1 do
+		local occZ0 = occs
+		for y = 1, sy - 1 do
+			for x = 1, sx - 1 do
+				local o1 = occZ0[x][y][z] or 0
+				local o2 = occZ0[x + 1][y][z] or 0
+				local o3 = occZ0[x][y + 1][z] or 0
+				local o4 = occZ0[x + 1][y + 1][z] or 0
+				local o5 = occZ0[x][y][z + 1] or 0
+				local o6 = occZ0[x + 1][y][z + 1] or 0
+				local o7 = occZ0[x][y + 1][z + 1] or 0
+				local o8 = occZ0[x + 1][y + 1][z + 1] or 0
+
+				local mask = 0
+				if o1 >= iso then
+					mask += 1
+				end
+				if o2 >= iso then
+					mask += 2
+				end
+				if o3 >= iso then
+					mask += 4
+				end
+				if o4 >= iso then
+					mask += 8
+				end
+				if o5 >= iso then
+					mask += 16
+				end
+				if o6 >= iso then
+					mask += 32
+				end
+				if o7 >= iso then
+					mask += 64
+				end
+				if o8 >= iso then
+					mask += 128
+				end
+
+				if mask ~= 0 and mask ~= 255 then
+					cOcc[1] = o1
+					cOcc[2] = o2
+					cOcc[3] = o3
+					cOcc[4] = o4
+					cOcc[5] = o5
+					cOcc[6] = o6
+					cOcc[7] = o7
+					cOcc[8] = o8
+
+					local sumX, sumY, sumZ, hits = 0, 0, 0, 0
+					for e = 1, 12 do
+						local ia, ib = edgeA[e], edgeB[e]
+						local oa, ob = cOcc[ia], cOcc[ib]
+						if (oa >= iso) ~= (ob >= iso) then
+							local denom = ob - oa
+							local t = if math.abs(denom) > 1e-5 then math.clamp((iso - oa) / denom, 0, 1) else 0.5
+							sumX += cxOff[ia] + (cxOff[ib] - cxOff[ia]) * t
+							sumY += cyOff[ia] + (cyOff[ib] - cyOff[ia]) * t
+							sumZ += czOff[ia] + (czOff[ib] - czOff[ia]) * t
+							hits += 1
+						end
 					end
-					local vertexBase = totalVertices
-					for _, value in ipairs(chunk.Values) do
-						table.insert(vertices, value)
+
+					if hits > 0 then
+						local inv = 1 / hits
+						localVertCount += 1
+						local cid = (z - 1) * strideZ + (y - 1) * strideY + x
+						cellVert[cid] = localVertCount
+						vx[localVertCount] = origin.X + (x - 0.5 + sumX * inv) * VOXEL
+						vy[localVertCount] = origin.Y + (y - 0.5 + sumY * inv) * VOXEL
+						vz[localVertCount] = origin.Z + (z - 0.5 + sumZ * inv) * VOXEL
+						nx[localVertCount] = 0
+						ny[localVertCount] = 0
+						nz[localVertCount] = 0
+
+						local bestOcc = -1
+						local bestMat = nil
+						for c = 1, 8 do
+							if cOcc[c] > bestOcc then
+								local m = mats[x + cxOff[c]][y + cyOff[c]][z + czOff[c]]
+								if m and m ~= airMat then
+									bestOcc = cOcc[c]
+									bestMat = m
+								end
+							end
+						end
+						cellMat[cid] = getTerrainMatIndex(bestMat or Enum.Material.Ground)
 					end
-					for _, value in ipairs(chunk.Indices) do
-						table.insert(indices, value + vertexBase)
-					end
-					for _ = 1, chunk.TriangleCount do
-						table.insert(triMaterials, materialIndex)
-					end
-					totalVertices = totalVertices + chunk.VertexCount
-					totalTriangles = totalTriangles + chunk.TriangleCount
-					partCount = partCount + 1
 				end
 			end
 		end
 	end
 
-	local vertexBuffer = buffer.create(math.max(#vertices, 8) * 4)
-	for i, value in ipairs(vertices) do
-		buffer.writef32(vertexBuffer, (i - 1) * 4, value)
+	if localVertCount == 0 then
+		return 0
 	end
-	local indexBuffer = buffer.create(math.max(#indices, 1) * 4)
-	for i, value in ipairs(indices) do
-		buffer.writeu32(indexBuffer, (i - 1) * 4, value)
+
+	local qA, qB, qC, qD, qMat = {}, {}, {}, {}, {}
+	local quadCount = 0
+
+	local function pushQuad(a, b, c, d, matIdx, flip)
+		if not a or not b or not c or not d then
+			return
+		end
+		if (quadCount + 1) * 2 > maxRemainingTris then
+			return
+		end
+		if flip then
+			b, d = d, b
+		end
+		quadCount += 1
+		qA[quadCount] = a
+		qB[quadCount] = b
+		qC[quadCount] = c
+		qD[quadCount] = d
+		qMat[quadCount] = matIdx
+
+		local abx, aby, abz = vx[b] - vx[a], vy[b] - vy[a], vz[b] - vz[a]
+		local acx, acy, acz = vx[c] - vx[a], vy[c] - vy[a], vz[c] - vz[a]
+		local fnx = aby * acz - abz * acy
+		local fny = abz * acx - abx * acz
+		local fnz = abx * acy - aby * acx
+		nx[a] += fnx
+		ny[a] += fny
+		nz[a] += fnz
+		nx[b] += fnx
+		ny[b] += fny
+		nz[b] += fnz
+		nx[c] += fnx
+		ny[c] += fny
+		nz[c] += fnz
+		nx[d] += fnx
+		ny[d] += fny
+		nz[d] += fnz
 	end
-	local triMaterialBuffer = buffer.create(math.max(#triMaterials, 1) * 4)
-	for i, value in ipairs(triMaterials) do
-		buffer.writeu32(triMaterialBuffer, (i - 1) * 4, value)
+
+	for z = 2, szz - 1 do
+		for y = 2, sy - 1 do
+			for x = 1, sx - 1 do
+				local s0 = occs[x][y][z] >= iso
+				local s1 = occs[x + 1][y][z] >= iso
+				if s0 ~= s1 then
+					local c00 = (z - 2) * strideZ + (y - 2) * strideY + x
+					local c10 = (z - 2) * strideZ + (y - 1) * strideY + x
+					local c11 = (z - 1) * strideZ + (y - 1) * strideY + x
+					local c01 = (z - 1) * strideZ + (y - 2) * strideY + x
+					pushQuad(cellVert[c00], cellVert[c10], cellVert[c11], cellVert[c01], cellMat[c11] or 0, not s0)
+				end
+			end
+		end
+	end
+
+	for z = 2, szz - 1 do
+		for y = 1, sy - 1 do
+			for x = 2, sx - 1 do
+				local s0 = occs[x][y][z] >= iso
+				local s1 = occs[x][y + 1][z] >= iso
+				if s0 ~= s1 then
+					local c00 = (z - 2) * strideZ + (y - 1) * strideY + (x - 1)
+					local c01 = (z - 1) * strideZ + (y - 1) * strideY + (x - 1)
+					local c11 = (z - 1) * strideZ + (y - 1) * strideY + x
+					local c10 = (z - 2) * strideZ + (y - 1) * strideY + x
+					pushQuad(cellVert[c00], cellVert[c01], cellVert[c11], cellVert[c10], cellMat[c11] or 0, not s0)
+				end
+			end
+		end
+	end
+
+	for z = 1, szz - 1 do
+		for y = 2, sy - 1 do
+			for x = 2, sx - 1 do
+				local s0 = occs[x][y][z] >= iso
+				local s1 = occs[x][y][z + 1] >= iso
+				if s0 ~= s1 then
+					local c00 = (z - 1) * strideZ + (y - 2) * strideY + (x - 1)
+					local c10 = (z - 1) * strideZ + (y - 2) * strideY + x
+					local c11 = (z - 1) * strideZ + (y - 1) * strideY + x
+					local c01 = (z - 1) * strideZ + (y - 1) * strideY + (x - 1)
+					pushQuad(cellVert[c00], cellVert[c10], cellVert[c11], cellVert[c01], cellMat[c11] or 0, not s0)
+				end
+			end
+		end
+	end
+
+	if quadCount == 0 then
+		return 0
+	end
+
+	local vertexBase = builder.VertexCount
+	builder.VertexBuffer = growBuffer(builder.VertexBuffer, (vertexBase + localVertCount) * 32)
+	local vb = builder.VertexBuffer
+	for i = 1, localVertCount do
+		local gx, gy, gz = nx[i], ny[i], nz[i]
+		local len = math.sqrt(gx * gx + gy * gy + gz * gz)
+		if len > 1e-5 then
+			gx /= len
+			gy /= len
+			gz /= len
+		else
+			gx, gy, gz = 0, 1, 0
+		end
+		local off = (vertexBase + i - 1) * 32
+		buffer.writef32(vb, off, vx[i])
+		buffer.writef32(vb, off + 4, vy[i])
+		buffer.writef32(vb, off + 8, vz[i])
+		buffer.writef32(vb, off + 12, gx)
+		buffer.writef32(vb, off + 16, gy)
+		buffer.writef32(vb, off + 20, gz)
+		buffer.writef32(vb, off + 24, 0)
+		buffer.writef32(vb, off + 28, 0)
+	end
+	builder.VertexCount += localVertCount
+
+	local triCount = quadCount * 2
+	local indexBase = builder.IndexCount
+	builder.IndexBuffer = growBuffer(builder.IndexBuffer, (indexBase + triCount * 3) * 4)
+	local ib = builder.IndexBuffer
+	local triBase = builder.TriangleCount
+	builder.TriMaterialBuffer = growBuffer(builder.TriMaterialBuffer, (triBase + triCount) * 4)
+	local tb = builder.TriMaterialBuffer
+
+	for q = 1, quadCount do
+		local a = vertexBase + qA[q] - 1
+		local b = vertexBase + qB[q] - 1
+		local c = vertexBase + qC[q] - 1
+		local d = vertexBase + qD[q] - 1
+		local ioff = (indexBase + (q - 1) * 6) * 4
+		buffer.writeu32(ib, ioff, a)
+		buffer.writeu32(ib, ioff + 4, b)
+		buffer.writeu32(ib, ioff + 8, c)
+		buffer.writeu32(ib, ioff + 12, a)
+		buffer.writeu32(ib, ioff + 16, c)
+		buffer.writeu32(ib, ioff + 20, d)
+
+		local toff = (triBase + (q - 1) * 2) * 4
+		local m = qMat[q]
+		buffer.writeu32(tb, toff, m)
+		buffer.writeu32(tb, toff + 4, m)
+	end
+	builder.IndexCount += triCount * 3
+	builder.TriangleCount += triCount
+	return triCount
+end
+
+local function collectScene()
+	local builder = newSceneBuilder()
+	local materialVariants = collectMaterialVariants()
+	local materials = {}
+	local lights = {}
+	local partCount = 0
+	local skipped = 0
+
+	local faceDirections = {
+		Top = V(0, 1, 0),
+		Bottom = V(0, -1, 0),
+		Left = V(-1, 0, 0),
+		Right = V(1, 0, 0),
+		Front = V(0, 0, -1),
+		Back = V(0, 0, 1),
+	}
+
+	local seenTerrain = false
+	for _, object in ipairs(Workspace:GetDescendants()) do
+		if object:IsA("Terrain") then
+			seenTerrain = true
+			local remaining = MAX_TRIANGLES - builder.TriangleCount
+			if remaining > 0 then
+				local okTerrain, terrainTris = pcall(emitTerrain, builder, object, materials, remaining)
+				if not okTerrain then
+					warn("Path tracer terrain error:", terrainTris)
+				elseif terrainTris and terrainTris > 0 then
+					partCount += 1
+				end
+			end
+		elseif object:IsA("BasePart") and object.Transparency < 0.999 then
+			local remaining = MAX_TRIANGLES - builder.TriangleCount
+			if remaining <= 0 then
+				skipped += 1
+			else
+				local materialIndex = math.floor(#materials / MATERIAL_STRIDE)
+				local emitted = nil
+				if object:IsA("MeshPart") then
+					emitted = emitMeshPart(builder, object, materialIndex, remaining)
+				end
+				if emitted == nil then
+					emitted = emitPrimitive(builder, object, materialIndex, remaining)
+				end
+				if emitted and emitted < 0 then
+					skipped += 1
+				elseif emitted and emitted > 0 then
+					local materialValues = partMaterialValues(object, materialVariants)
+					local materialOffset = #materials
+					for i = 1, MATERIAL_STRIDE do
+						materials[materialOffset + i] = materialValues[i] or 0
+					end
+					partCount += 1
+				end
+			end
+		elseif
+			(object:IsA("PointLight") or object:IsA("SpotLight") or object:IsA("SurfaceLight"))
+			and #lights < MAX_LIGHTS
+		then
+			local light = object
+			local ok, enabled, brightness, range, color, shadows = pcall(function()
+				return light.Enabled, light.Brightness, light.Range, light.Color, light.Shadows
+			end)
+			if ok and enabled and brightness > 0 and range > 0 then
+				local parent = light.Parent
+				local lightFrame
+				local localDirection = V(0, 0, -1)
+				if parent and parent:IsA("Attachment") then
+					lightFrame = parent.WorldCFrame
+				elseif parent and parent:IsA("BasePart") then
+					lightFrame = parent.CFrame
+					if light:IsA("SpotLight") or light:IsA("SurfaceLight") then
+						local faceName = "Front"
+						pcall(function()
+							faceName = light.Face.Name
+						end)
+						localDirection = faceDirections[faceName] or localDirection
+					end
+				end
+
+				if lightFrame then
+					local lightType = if light:IsA("PointLight") then 0 else 1
+					local angle = 180
+					if lightType > 0 then
+						pcall(function()
+							angle = math.clamp(light.Angle, 1, 179)
+						end)
+					end
+					local outerCos = math.cos(math.rad(angle * 0.5))
+					local innerCos = math.cos(math.rad(angle * 0.4))
+					local direction = normalized(lightFrame:VectorToWorldSpace(localDirection))
+					local position = lightFrame.Position
+					local intensity = math.max(brightness, 0)
+					local lr, lg, lb = colorToLinear(color)
+					local lightValues = {
+						position.X,
+						position.Y,
+						position.Z,
+						range,
+						lr,
+						lg,
+						lb,
+						intensity,
+						direction.X,
+						direction.Y,
+						direction.Z,
+						outerCos,
+						innerCos,
+						lightType,
+						if shadows then 1 else 0,
+						0,
+					}
+					lights[#lights + 1] = lightValues
+				end
+			end
+		end
+	end
+
+	if not seenTerrain then
+		local okSvc, terrainSvc = pcall(function()
+			return game:GetService("Terrain")
+		end)
+		if okSvc and terrainSvc then
+			local remaining = MAX_TRIANGLES - builder.TriangleCount
+			if remaining > 0 then
+				local okTerrain, terrainTris = pcall(emitTerrain, builder, terrainSvc, materials, remaining)
+				if not okTerrain then
+					warn("Path tracer terrain error:", terrainTris)
+				elseif terrainTris and terrainTris > 0 then
+					partCount += 1
+				end
+			end
+		end
+	end
+
+	local lightDataOffset = #materials
+	for _, lightValues in ipairs(lights) do
+		for i = 1, LIGHT_STRIDE do
+			materials[#materials + 1] = lightValues[i]
+		end
+	end
+	local lightCount = #lights
+	local totalTriangles = builder.TriangleCount
+
+	local vertexBuffer = buffer.create(math.max(builder.VertexCount, 1) * 32)
+	if builder.VertexCount > 0 then
+		buffer.copy(vertexBuffer, 0, builder.VertexBuffer, 0, builder.VertexCount * 32)
+	end
+	local indexBuffer = buffer.create(math.max(builder.IndexCount, 1) * 4)
+	if builder.IndexCount > 0 then
+		buffer.copy(indexBuffer, 0, builder.IndexBuffer, 0, builder.IndexCount * 4)
+	end
+	local triMaterialBuffer = buffer.create(math.max(totalTriangles, 1) * 4)
+	if totalTriangles > 0 then
+		buffer.copy(triMaterialBuffer, 0, builder.TriMaterialBuffer, 0, totalTriangles * 4)
 	end
 	local materialBuffer = buffer.create(math.max(#materials, 1) * 4)
 	for i, value in ipairs(materials) do
@@ -805,9 +2257,10 @@ local function collectScene()
 
 	print(
 		string.format(
-			"Path tracer scene: %d parts, %d triangles, %d skipped over limit",
+			"Path tracer scene: %d parts, %d triangles, %d lights, %d skipped over limit",
 			partCount,
 			totalTriangles,
+			lightCount,
 			skipped
 		)
 	)
@@ -821,6 +2274,8 @@ local function collectScene()
 		TriangleCount = totalTriangles,
 		UseBVH = useBVH,
 		PartCount = partCount,
+		LightCount = lightCount,
+		LightDataOffset = lightDataOffset,
 	}
 end
 
@@ -839,10 +2294,11 @@ local function refreshStatus()
 		stateText = "complete"
 	end
 	status.Text = string.format(
-		"Path tracer - %d / %d samples - %d parts, %d tris - %s - %.0fms",
+		"Path tracer - %d / %d samples - %d parts, %d lights, %d tris - %s - %.0fms",
 		samples,
 		MAX_SAMPLES,
 		scenePartCount,
+		sceneLightCount,
 		sceneTriangleCount,
 		stateText,
 		dispatchEmaMs
@@ -864,6 +2320,18 @@ local function cleanup(destroyInterface)
 		destroyingConnection = nil
 	end
 	if compute then
+		if tracePipeline then
+			pcall(function()
+				compute:DestroyPipeline(tracePipeline)
+			end)
+			tracePipeline = nil
+		end
+		if denoisePipeline then
+			pcall(function()
+				compute:DestroyPipeline(denoisePipeline)
+			end)
+			denoisePipeline = nil
+		end
 		local owned = {
 			accumulation,
 			display,
@@ -961,6 +2429,8 @@ local function applyScene(sceneData, releasePrevious)
 	sceneTriangleCount = sceneData.TriangleCount
 	sceneUseBVH = sceneData.UseBVH
 	scenePartCount = sceneData.PartCount
+	sceneLightCount = sceneData.LightCount or 0
+	sceneLightDataOffset = sceneData.LightDataOffset or 0
 	if releasePrevious then
 		for _, oldBuffer in ipairs(previous) do
 			if oldBuffer then
@@ -1066,11 +2536,22 @@ local function lightingExposure()
 end
 
 local function currentSunDirection()
+	local dir = nil
+	pcall(function()
+		local lighting = game:GetService("Lighting")
+		local sunDir = lighting:GetSunDirection()
+		if typeof(sunDir) == "Vector3" and sunDir.Magnitude > 0.001 then
+			dir = normalized(sunDir)
+		end
+	end)
+	if dir then
+		return dir
+	end
 	local clockTime = 14
 	pcall(function()
 		local value = game:GetService("Lighting").ClockTime
 		if type(value) == "number" then
-			clockTime = value
+			clockTime = value % 24
 		end
 	end)
 	local angle = math.rad((clockTime - 12) * 15)
@@ -1109,17 +2590,23 @@ local function writePushConstants(camera)
 	buffer.writeu32(pushConstants, 104, maxX)
 	buffer.writeu32(pushConstants, 108, maxY)
 	buffer.writeu32(pushConstants, 112, samples + 1)
-	buffer.writeu32(pushConstants, 116, SUN_SHADOW_MODE)
+	buffer.writeu32(pushConstants, 116, bit32.bor(SUN_SHADOW_MODE, bit32.lshift(lastDispatchedSpp, 8)))
+	buffer.writeu32(pushConstants, 120, sceneLightCount)
+	buffer.writeu32(pushConstants, 124, sceneLightDataOffset)
 	return compute:SetPushConstants(pushConstants)
 end
 
 local function resetRuntimeState()
 	lastError = nil
 	pending = false
+	pendingDenoise = false
 	paused = false
 	samples = 0
 	dispatchCounter = 0
 	tileIndex = 0
+	TILE_COLS = PRESET.TILE_COLS
+	TILE_ROWS = PRESET.TILE_ROWS
+	TILE_COUNT = TILE_COLS * TILE_ROWS
 	dispatchEmaMs = 0
 	emaReady = false
 	cooldownFrames = 0
@@ -1144,6 +2631,8 @@ local function resetRuntimeState()
 	sceneTriangleCount = 0
 	sceneUseBVH = 0
 	scenePartCount = 0
+	sceneLightCount = 0
+	sceneLightDataOffset = 0
 	compute = nil
 	accumulation = nil
 	display = nil
@@ -1202,35 +2691,6 @@ function PathTracer.Start(surface)
 	preview.ZIndex = 0
 	preview.Parent = surface
 
-	status = UI.create("TextLabel", {
-		Name = "PathTracerStatus",
-		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 8, 1, -8),
-		Size = UDim2.new(1, -16, 0, 18),
-		BackgroundColor3 = UI.tokens.color.panel,
-		BackgroundTransparency = 0.25,
-		BorderSizePixel = 0,
-		TextColor3 = UI.tokens.color.text,
-		TextSize = UI.tokens.type.caption,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Text = "Path tracer warming up",
-		ZIndex = 0,
-	}, surface)
-
-	hint = UI.create("TextLabel", {
-		Name = "PathTracerHint",
-		Position = UDim2.new(0, 8, 0, 8),
-		Size = UDim2.new(1, -16, 0, 18),
-		BackgroundColor3 = UI.tokens.color.panel,
-		BackgroundTransparency = 0.25,
-		BorderSizePixel = 0,
-		TextColor3 = UI.tokens.color.text,
-		TextSize = UI.tokens.type.caption,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Text = "B rebuild scene - R reset - P pause",
-		ZIndex = 0,
-	}, surface)
-
 	local computeOk, computeInstance = pcall(Instance.new, "GPUCompute")
 	if not computeOk or not computeInstance then
 		cleanup(true)
@@ -1252,11 +2712,25 @@ function PathTracer.Start(surface)
 	end
 
 	local compileOk, compiled, compileError = pcall(function()
-		return compute:CompileShader(SHADER_SOURCE, 8)
+		return compute:CreatePipeline(SHADER_SOURCE, 8)
 	end)
-	if not compileOk or not compiled then
-		stopRendering(compileOk and compileError or compiled)
-		return false, lastError
+	if compileOk and compiled then
+		tracePipeline = compiled
+		local okD, dPipe = pcall(function()
+			return compute:CreatePipeline(DENOISE_SHADER_SOURCE, 8)
+		end)
+		if okD and dPipe then
+			denoisePipeline = dPipe
+		end
+		compute:UsePipeline(tracePipeline)
+	else
+		local okFallback, compiledFallback, errFallback = pcall(function()
+			return compute:CompileShader(SHADER_SOURCE, 8)
+		end)
+		if not okFallback or not compiledFallback then
+			stopRendering(okFallback and errFallback or compiledFallback)
+			return false, lastError
+		end
 	end
 
 	accumulation = buffer.create(WIDTH * HEIGHT * 16)
@@ -1294,11 +2768,28 @@ function PathTracer.Start(surface)
 					frameEmaReady = true
 				end
 				if frameThrottled then
-					if frameEmaMs < 24 then
+					if frameEmaMs < 35 then
 						frameThrottled = false
 					end
-				elseif frameEmaMs > 32 then
+				elseif frameEmaMs > 48 then
 					frameThrottled = true
+				end
+			end
+			if pendingDenoise then
+				local done, pollError = compute:PollShader()
+				if pollError then
+					stopRendering(pollError)
+					return
+				end
+				if not done then
+					return
+				end
+				pendingDenoise = false
+				if tracePipeline then
+					compute:UsePipeline(tracePipeline)
+				end
+				if pushPreview() then
+					refreshStatus()
 				end
 			end
 			if pending then
@@ -1324,30 +2815,42 @@ function PathTracer.Start(surface)
 				tileIndex = tileIndex + 1
 				if tileIndex >= TILE_COUNT then
 					tileIndex = 0
-					samples = samples + 1
+					samples = samples + lastDispatchedSpp
+					if ADAPTIVE then
+						if dispatchEmaMs < 11 and currentSpp < 16 then
+							currentSpp = math.min(currentSpp + 2, 16)
+						elseif dispatchEmaMs > 18 and currentSpp > 1 then
+							currentSpp = math.max(math.floor(currentSpp * 0.5), 1)
+						end
+					end
 				end
 				completionsSinceAdapt = completionsSinceAdapt + 1
-				if ADAPTIVE and completionsSinceAdapt >= 16 then
+				if ADAPTIVE and completionsSinceAdapt >= 12 then
 					completionsSinceAdapt = 0
-					if dispatchEmaMs > 14 and currentBounces > MIN_BOUNCES then
+					if dispatchEmaMs > 18 and currentBounces > MIN_BOUNCES then
 						currentBounces = currentBounces - 1
-					elseif dispatchEmaMs < 4 and currentBounces < MAX_BOUNCES then
+					elseif dispatchEmaMs < 8 and currentBounces < MAX_BOUNCES then
 						currentBounces = currentBounces + 1
 					end
 				end
-				cooldownFrames = 0
-				if ADAPTIVE and DUTY_CYCLE < 1 then
-					local cooldownFrameMs = math.max(frameEmaMs, 1)
-					local cooldownMs = dispatchEmaMs * (1 - DUTY_CYCLE) / DUTY_CYCLE
-					cooldownFrames = math.clamp(math.ceil(cooldownMs / cooldownFrameMs), 0, 30)
-				end
 				if samples >= nextDisplayAt or samples >= MAX_SAMPLES then
-					nextDisplayAt = samples + math.max(1, math.min(MAX_DISPLAY_INTERVAL, samples))
+					nextDisplayAt = samples + math.max(4, math.min(MAX_DISPLAY_INTERVAL, samples))
+					if DENOISE_ENABLED and denoisePipeline and tracePipeline then
+						local cam = readCamera()
+						if cam and writePushConstants(cam) then
+							compute:UsePipeline(denoisePipeline)
+							local okD = compute:DispatchShader(math.ceil(WIDTH / 8), math.ceil(HEIGHT / 8))
+							if okD then
+								pendingDenoise = true
+								return
+							end
+							compute:UsePipeline(tracePipeline)
+						end
+					end
 					if pushPreview() then
 						refreshStatus()
 					end
 				end
-				return
 			end
 			if rebuildRequested then
 				rebuildRequested = false
@@ -1392,6 +2895,7 @@ function PathTracer.Start(surface)
 				tileIndex = 0
 				cooldownFrames = 0
 				currentBounces = MAX_BOUNCES
+				currentSpp = CONFIGURED_SPP
 				nextDisplayAt = DISPLAY_START_ROUND
 				completionsSinceAdapt = 0
 				resetRequested = false
@@ -1408,6 +2912,7 @@ function PathTracer.Start(surface)
 				cooldownFrames = cooldownFrames - 1
 				return
 			end
+			lastDispatchedSpp = math.max(1, math.min(currentSpp, MAX_SAMPLES - samples))
 			local constantsOk, constantsError = writePushConstants(camera)
 			if not constantsOk then
 				stopRendering(constantsError)
@@ -1483,6 +2988,76 @@ end
 function PathTracer.Rebuild()
 	if active then
 		rebuildRequested = true
+	end
+end
+
+function PathTracer.GetSettings()
+	return {
+		ResolutionScale = RESOLUTION_SCALE,
+		MaxSamples = MAX_SAMPLES,
+		MaxBounces = MAX_BOUNCES,
+		SamplesPerDispatch = CONFIGURED_SPP,
+		Denoise = DENOISE_ENABLED,
+		Adaptive = ADAPTIVE,
+		Exposure = EXPOSURE,
+	}
+end
+
+function PathTracer.Configure(options)
+	if type(options) ~= "table" then
+		return
+	end
+	local needsRestart = false
+	local needsReset = false
+
+	if type(options.ResolutionScale) == "number" then
+		local nextScale = math.clamp(options.ResolutionScale, 0.15, 1)
+		if math.abs(nextScale - RESOLUTION_SCALE) > 0.001 then
+			RESOLUTION_SCALE = nextScale
+			needsRestart = true
+		end
+	end
+	if type(options.MaxSamples) == "number" then
+		MAX_SAMPLES = math.clamp(math.floor(options.MaxSamples + 0.5), 1, 2048)
+	end
+	if type(options.MaxBounces) == "number" then
+		local nextBounces = math.clamp(math.floor(options.MaxBounces + 0.5), 1, 12)
+		if nextBounces ~= MAX_BOUNCES then
+			MAX_BOUNCES = nextBounces
+			currentBounces = nextBounces
+			needsReset = true
+		end
+	end
+	if type(options.SamplesPerDispatch) == "number" then
+		CONFIGURED_SPP = math.clamp(math.floor(options.SamplesPerDispatch + 0.5), 1, 32)
+		currentSpp = CONFIGURED_SPP
+	end
+	if type(options.Denoise) == "boolean" then
+		DENOISE_ENABLED = options.Denoise
+	end
+	if type(options.Adaptive) == "boolean" then
+		ADAPTIVE = options.Adaptive
+		if not ADAPTIVE then
+			currentSpp = CONFIGURED_SPP
+			currentBounces = MAX_BOUNCES
+		end
+	end
+	if type(options.Exposure) == "number" then
+		local nextExp = math.clamp(options.Exposure, 0.1, 5)
+		if math.abs(nextExp - EXPOSURE) > 0.001 then
+			EXPOSURE = nextExp
+			needsReset = true
+		end
+	end
+
+	if active then
+		if needsRestart and host then
+			local targetHost = host
+			PathTracer.Stop()
+			PathTracer.Start(targetHost)
+		elseif needsReset then
+			resetRequested = true
+		end
 	end
 end
 
