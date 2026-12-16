@@ -841,7 +841,7 @@ return function(ctx)
 		openColorPicker = function(anchor, initialColor, callback)
 			closeColorPicker()
 			local host = frame.Parent or frame
-			local pickerWidth, pickerHeight = 226, 286
+			local pickerWidth, pickerHeight = 252, 458
 			local bounds = workspace:GetWindowDimensions()
 			local absoluteX = tonumber(frame.AbsolutePosition.X) or 0
 			local absoluteY = tonumber(frame.AbsolutePosition.Y) or 0
@@ -876,18 +876,31 @@ return function(ctx)
 				InputSink = true,
 				ZIndex = baseZIndex + 30,
 			}, root)
+			local closePicker
 			local pickerFrame, pickerController = UI.colorPicker(
 				root,
 				UDim2.fromOffset(x - hostOrigin.X, y - hostOrigin.Y),
 				UDim2.fromOffset(pickerWidth, pickerHeight),
 				initialColor,
-				callback
+				callback,
+				{
+					onConfirm = function()
+						if closePicker then
+							closePicker()
+						end
+					end,
+					onCancel = function()
+						if closePicker then
+							closePicker()
+						end
+					end,
+				}
 			)
 			pickerFrame.Visible = true
 			pickerFrame.Active = true
 			pickerFrame.InputSink = true
 			setZIndex(pickerFrame, baseZIndex + 31)
-			local function closePicker()
+			closePicker = function()
 				if colorPopup and colorPopup.root == root then
 					closeColorPicker()
 				end

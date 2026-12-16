@@ -938,13 +938,20 @@ local function openInspectorColorPicker(anchor, color, callback)
 	outside.Activated:Connect(popup.close)
 	local p, s = anchor.AbsolutePosition, anchor.AbsoluteSize
 	local bounds = workspace:GetWindowDimensions()
-	local x = math.clamp(p.X, 4, math.max(4, bounds.X - 230))
+	local x = math.clamp(p.X, 4, math.max(4, bounds.X - 256))
 	local y = p.Y + s.Y + 4
-	if y + 286 > bounds.Y - 4 then
-		y = p.Y - 290
+	if y + 458 > bounds.Y - 4 then
+		y = p.Y - 462
 	end
-	y = math.clamp(y, 4, math.max(4, bounds.Y - 290))
-	local frame, controller = UI.colorPicker(root, UDim2.fromOffset(x, y), UDim2.fromOffset(226, 286), color, callback)
+	y = math.clamp(y, 4, math.max(4, bounds.Y - 462))
+	local frame, controller = UI.colorPicker(
+		root,
+		UDim2.fromOffset(x, y),
+		UI.colorPickerSize and UI.colorPickerSize() or UDim2.fromOffset(252, 458),
+		color,
+		callback,
+		{ onConfirm = popup.close, onCancel = popup.close }
+	)
 	frame.Active, frame.InputSink, frame.Visible = true, true, true
 	popup.controller = controller
 	local close = UI.create("TextButton", {

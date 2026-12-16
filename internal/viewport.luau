@@ -625,6 +625,7 @@ local uiEditor = UIEditor.new({
 
 local colorPicker
 local colorPickerController
+local styleControls
 
 local function selectedStyleTarget()
 	local first = (Selection:Get() or {})[1]
@@ -654,7 +655,20 @@ local function applyColor(color)
 end
 
 colorPicker, colorPickerController =
-	UI.colorPicker(viewportOverlay, UDim2.fromOffset(48, 99), UDim2.fromOffset(226, 286), selectedColor(), applyColor)
+	UI.colorPicker(viewportOverlay, UDim2.fromOffset(48, 99), UI.colorPickerSize and UI.colorPickerSize() or UDim2.fromOffset(252, 458), selectedColor(), applyColor, {
+		onConfirm = function()
+			if styleControls then
+				styleControls:SetActive("Color", false, true)
+			end
+			colorPicker.Visible = false
+		end,
+		onCancel = function()
+			if styleControls then
+				styleControls:SetActive("Color", false, true)
+			end
+			colorPicker.Visible = false
+		end,
+	})
 
 -- Transform toolbar (radio group; "Snap" is a toggle inside it in 2D)
 local toolButtonSize = Vector2.new(30, UI.metrics.toolbarButton)
@@ -705,7 +719,7 @@ toolbar.BackgroundTransparency = 0.5
 
 local toolbarBackdrop = UI.backdrop(toolbar)
 
-local styleBar, styleControls
+local styleBar
 local materialMenu
 local viewportSettingsPanel
 local qualityDropdownController

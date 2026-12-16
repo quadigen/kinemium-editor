@@ -565,18 +565,26 @@ return function(scroller)
                 if picker then picker:Destroy(); picker = nil end
                 local overlayRoot = UI.widgetOverlay()
                 local window = workspace:GetWindowDimensions()
-                local x = math.max(0, math.min(tintSwatch.AbsolutePosition.X - 232, window.X - 232))
-                local y = math.max(0, math.min(tintSwatch.AbsolutePosition.Y, window.Y - 300))
+                local x = math.max(0, math.min(tintSwatch.AbsolutePosition.X - 260, window.X - 260))
+                local y = math.max(0, math.min(tintSwatch.AbsolutePosition.Y, window.Y - 466))
                 picker = UI.colorPicker(
                     overlayRoot,
                     UDim2.fromOffset(x, y),
-                    UDim2.fromOffset(226, 286),
+                    UI.colorPickerSize and UI.colorPickerSize() or UDim2.fromOffset(252, 458),
                     draft.backdrop.tintColor,
                     function(color)
                         draft.backdrop.tintColor = color
                         selectedSaved = nil
                         reflectTint(color)
-                    end
+                    end,
+                    {
+                        onConfirm = function()
+                            if picker then picker:Destroy(); picker = nil end
+                        end,
+                        onCancel = function()
+                            if picker then picker:Destroy(); picker = nil end
+                        end,
+                    }
                 )
                 local closePicker = UI.iconButton(
                     picker,
@@ -693,14 +701,21 @@ return function(scroller)
                             end
                             local overlay = UI.widgetOverlay()
                             local window = workspace:GetWindowDimensions()
-                            local x = math.max(0, math.min(swatch.AbsolutePosition.X - 232, window.X - 232))
-                            local y = math.max(0, math.min(swatch.AbsolutePosition.Y, window.Y - 300))
+                            local x = math.max(0, math.min(swatch.AbsolutePosition.X - 260, window.X - 260))
+                            local y = math.max(0, math.min(swatch.AbsolutePosition.Y, window.Y - 466))
                             picker = UI.colorPicker(overlay, UDim2.fromOffset(x, y),
-                                UDim2.fromOffset(226, 286), draft.color[token], function(color)
+                                UI.colorPickerSize and UI.colorPickerSize() or UDim2.fromOffset(252, 458), draft.color[token], function(color)
                                     draft.color[token] = color
                                     selectedSaved = nil
                                     reflectColor(color)
-                                end)
+                                end, {
+                                    onConfirm = function()
+                                        if picker then picker:Destroy(); picker = nil end
+                                    end,
+                                    onCancel = function()
+                                        if picker then picker:Destroy(); picker = nil end
+                                    end,
+                                })
                             -- colorPicker returns the picker frame as its first value.
                             local closePicker = UI.iconButton(picker,
                                 "builtin://global-icons/x.svg", UDim2.new(1, -25, 0, 5),

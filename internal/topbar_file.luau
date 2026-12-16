@@ -13,15 +13,23 @@ local Exit = require("@internal/editor_exit")
 local Project = game:GetService("Project")
 local Sync = require("@internal/project_sync")
 local Tools = require("@internal/project_tools")
-local nativeExit, exitEditor = pcall(function() return Project.ExitEditor end)
+local nativeExit, exitEditor = pcall(function()
+	return Project.ExitEditor
+end)
 nativeExit = nativeExit and type(exitEditor) == "function"
 
 local function saveProject()
-	if not Sync.available then return false end
+	if not Sync.available then
+		return false
+	end
 	local ok, saved = pcall(Project.SaveProject, Project)
 	if not ok or not saved then
-		UI.toast("project-save", { type = "error", title = "Could not save project",
-			message = "Check that the active project's folder is writable.", duration = 5 })
+		UI.toast("project-save", {
+			type = "error",
+			title = "Could not save project",
+			message = "Check that the active project's folder is writable.",
+			duration = 5,
+		})
 		return false
 	end
 	UI.toast("project-save", { type = "success", title = "Project saved", duration = 3 })
@@ -56,8 +64,7 @@ local menu = {
 					local imported = export_service:ImportFile(file)
 					if imported then
 						util.parent(imported)
-						if not imported:IsA("DataModel") and not imported:IsA("Service")
-							and imported.Parent ~= nil then
+						if not imported:IsA("DataModel") and not imported:IsA("Service") and imported.Parent ~= nil then
 							UI.history.recordParents("Import " .. imported.Name, {
 								{ object = imported, before = nil, after = imported.Parent },
 							})
@@ -106,47 +113,26 @@ local menu = {
 					success = export_service:ExportToDownload(file)
 				else
 					file = dialog:PickFile()
-					if file then success = export_service:ExportToFile(file) end
+					if file then
+						success = export_service:ExportToFile(file)
+					end
 				end
 				if success then
-						UI.toast("import", {
-							type = "success",
-							title = "Exported successfully!",
-							message = `Exported KINE file to {file}`,
-							details = ``,
-							detailsTitle = "",
-							backgroundTransparency = 0.4,
-							blur = true,
-							duration = 5,
-						})
-					end
+					UI.toast("import", {
+						type = "success",
+						title = "Exported successfully!",
+						message = `Exported KINE file to {file}`,
+						details = ``,
+						detailsTitle = "",
+						backgroundTransparency = 0.4,
+						blur = true,
+						duration = 5,
+					})
+				end
 			end,
 		},
 		{
 			type = "separator",
-		},
-		{
-			name = "Close Project",
-			callback = function()
-				if Sync.available and Project:GetActiveProject() then
-					Sync.step()
-					if not saveProject() then return end
-					Sync.stop()
-				end
-				Preferences.set("sessionProject", "")
-				UI.history.clear()
-				local gui = game.CoreGui.Home
-				if gui then
-					gui.Enabled = true
-					UI.root().Enabled = false
-					UI.RootOverlay().Enabled = false
-					UI.tooltipRoot().Enabled = false
-					UI.widgetOverlay().Enabled = false
-					if shared.ScriptLayer then
-						shared.ScriptLayer.Enabled = false
-					end
-				end
-			end,
 		},
 		{
 			name = "Exit",
@@ -163,7 +149,12 @@ if Sync.available then
 		{ name = "Migrate Sync Format", callback = Tools.migrateSync },
 		{ name = "Pause / Resume Source Sync", callback = Tools.toggleSync },
 		{ name = "Disable / Enable Source Sync", callback = Tools.toggleSyncDisabled },
-		{ name = "Sync Conflicts", callback = function() Tools.conflicts(1, true) end },
+		{
+			name = "Sync Conflicts",
+			callback = function()
+				Tools.conflicts(1, true)
+			end,
+		},
 	}
 	if Tools.backupsAvailable then
 		table.insert(tools, { name = "Restore Project Backup", callback = Tools.backups })

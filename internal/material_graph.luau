@@ -236,7 +236,7 @@ local function new(parent, graph, isVisible, onChange)
 		local _, _, controller = UI.prompt({
 			title = "Choose Color",
 			width = 294,
-			contentHeight = 286,
+			contentHeight = 424,
 			buttonLayout = "horizontal",
 			destroyOnClose = true,
 			buttons = {
@@ -249,8 +249,8 @@ local function new(parent, graph, isVisible, onChange)
 				end },
 			},
 			build = function(content)
-				local picker = UI.colorPicker(content, UDim2.new(0.5, -113, 0, 0), UDim2.fromOffset(226, 286), initial,
-					function(color) chosen = color end)
+				local picker = UI.colorPicker(content, UDim2.new(0.5, -126, 0, 0), UDim2.fromOffset(252, 424), initial,
+					function(color) chosen = color end, { footer = false })
 				picker.Visible, picker.Active, picker.InputSink = true, true, true
 				picker.ZIndex = content.ZIndex + 1
 				for _, child in ipairs(picker:GetDescendants()) do

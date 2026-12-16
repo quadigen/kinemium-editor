@@ -346,6 +346,19 @@ local newInstanceParent
 local newInstancePoint
 local function createInstance(className, parent)
 	if PlaytestTree.role then
+		local target = type(parent) == "table" and parent or selectedObject()
+		if type(target) ~= "table" then
+			UI.toast("playtest-create", {
+				type = "warning",
+				title = "Playtest",
+				message = "Select a service or instance in the live tree first.",
+			})
+			return
+		end
+		if PlaytestTree.create(target, className) then
+			expanded[target] = true
+			requestModelRefresh()
+		end
 		return
 	end
 	parent = parent or selectedObject() or workspace
@@ -1277,7 +1290,40 @@ local function createSelectionFolder(selected)
 end
 
 local function pasteInto(destination)
-	if destination == nil or PlaytestTree.role then
+	if PlaytestTree.role then
+		if type(destination) ~= "table" or PlaytestTree.nodes[destination.Id] ~= destination then
+			return
+		end
+		if PlaytestTree.copyPending then
+			UI.toast("playtest-copy", {
+				type = "info",
+				title = "Copy in progress",
+				message = "The playtest is still preparing the instance. Paste again after the copy finishes.",
+			})
+			return
+		end
+		if PlaytestTree.clipboard then
+			if PlaytestTree.insert(destination, PlaytestTree.clipboard) then
+				expanded[destination] = true
+			end
+			return
+		end
+		if clipboard == nil or #clipboard == 0 then
+			return
+		end
+		local ok, buffer = pcall(function()
+			return game:GetService("SerializationService"):SerializeInstancesAsync(clipboard)
+		end)
+		if not ok or typeof(buffer) ~= "buffer" then
+			UI.toast("playtest-paste", { type = "error", title = "Paste failed", message = tostring(buffer) })
+			return
+		end
+		if PlaytestTree.insert(destination, buffer) then
+			expanded[destination] = true
+		end
+		return
+	end
+	if destination == nil then
 		return
 	end
 	if PlaytestTree.copyPending then
@@ -1435,6 +1481,46 @@ local function selectAndReveal(index, extend)
 	end
 	tree:ScrollToIndex(index, "center")
 end
+local function countDescendants(node)
+	local count = 0
+	for _, child in ipairs(node:GetChildren()) do
+		count += 1 + countDescendants(child)
+	end
+	return count
+end
+local function confirmRemoteDestroy(node, childrenOnly)
+	if type(node) ~= "table" or PlaytestTree.nodes[node.Id] ~= node then
+		return
+	end
+	if not childrenOnly and not (node.Parent and node.Parent.Parent) then
+		UI.toast("playtest-delete", {
+			type = "warning",
+			title = "Playtest",
+			message = "Services and the DataModel root cannot be deleted from the live tree.",
+		})
+		return
+	end
+	local targets = childrenOnly and node:GetChildren() or { node }
+	if #targets == 0 then
+		return
+	end
+	local total = 0
+	for _, target in ipairs(targets) do
+		total += 1 + countDescendants(target)
+	end
+	UI.confirm(
+		childrenOnly and "Delete tree contents?" or "Delete live instance?",
+		childrenOnly and (`Delete {total} instance(s) under {node.Name} in the running game? This cannot be undone.`)
+			or (`Delete {node.Name} and {total - 1} descendant(s) from the running game? This cannot be undone.`),
+		function()
+			if childrenOnly then
+				PlaytestTree.destroyChildren(node)
+			else
+				PlaytestTree.destroy(node)
+			end
+		end
+	)
+end
 local contextMenu
 local contextMenuOptions
 local contextTarget = nil
@@ -1444,7 +1530,7 @@ openContextMenu = function(instance, screenPoint)
 	end
 	local remote = type(instance) == "table"
 	if remote then
-		if not PlaytestTree.role or not instance.Parent or not instance.Parent.Parent then
+		if not PlaytestTree.role or not instance.Parent then
 			return
 		end
 	elseif instance:IsA("DataModel") then
@@ -1470,8 +1556,24 @@ openContextMenu = function(instance, screenPoint)
 					return
 				end
 				if type(target) == "table" then
-					if action == "copy" and PlaytestTree.copy(target) then
-						clipboard = nil
+					if action == "copy" then
+						if PlaytestTree.copy(target) then
+							clipboard = nil
+						end
+					elseif action == "new_instance" then
+						newInstanceParent = target
+						newInstancePoint = UserInputService:GetMouseLocation()
+						addClassMenu:Open(addClassMenuPosition())
+					elseif action == "duplicate" then
+						if PlaytestTree.duplicate(target) and target.Parent then
+							expanded[target.Parent] = true
+						end
+					elseif action == "delete" then
+						confirmRemoteDestroy(target, false)
+					elseif action == "delete_children" then
+						confirmRemoteDestroy(target, true)
+					elseif action == "paste" then
+						pasteInto(target)
 					end
 					return
 				end
@@ -1556,9 +1658,23 @@ openContextMenu = function(instance, screenPoint)
 		local controller = UI.menu(contextMenuOptions)
 		contextMenu = controller
 	end
-	contextMenu:SetItems(remote and {
-		{ label = "Copy to Editor", value = "copy", icon = "builtin://global-icons/copy.svg" },
-	} or {
+	local remoteItems = {
+		{ label = "Add New Class…", value = "new_instance", icon = "builtin://global-icons/plus.svg" },
+	}
+	if remote and instance.Parent and instance.Parent.Parent then
+		table.insert(remoteItems, { label = "Duplicate", value = "duplicate", icon = "builtin://global-icons/plus.svg" })
+		table.insert(remoteItems, { label = "Delete", value = "delete", icon = "builtin://global-icons/x.svg" })
+	end
+	if remote and instance.children and #instance.children > 0 then
+		table.insert(remoteItems, {
+			label = "Delete Tree Contents…",
+			value = "delete_children",
+			icon = "builtin://global-icons/x.svg",
+		})
+	end
+	table.insert(remoteItems, { label = "Copy to Editor", value = "copy", icon = "builtin://global-icons/copy.svg" })
+	table.insert(remoteItems, { label = "Paste", value = "paste" })
+	contextMenu:SetItems(remote and remoteItems or {
 		{ label = "Add New Class…", value = "new_instance", icon = "builtin://global-icons/plus.svg" },
 		{ label = "Rename", value = "rename", icon = "builtin://global-icons/pencil.svg" },
 		{ label = "Duplicate", value = "duplicate", icon = "builtin://global-icons/plus.svg" },
@@ -1788,6 +1904,25 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 		then
 			if PlaytestTree.copy(PlaytestTree.selected) then
 				clipboard = nil
+			end
+		elseif
+			input.UserInputType == Enum.UserInputType.Keyboard
+			and explorerTabActive()
+			and not typing
+			and Preferences.get("enableKeyboardShortcuts")
+		then
+			if
+				(input.KeyCode == Enum.KeyCode.Delete or input.KeyCode == Enum.KeyCode.Backspace)
+				and PlaytestTree.selected
+			then
+				confirmRemoteDestroy(PlaytestTree.selected, false)
+			elseif input.KeyCode == Enum.KeyCode.D and ctrlHeld() and PlaytestTree.selected then
+				local selected = PlaytestTree.selected
+				if PlaytestTree.duplicate(selected) and selected.Parent then
+					expanded[selected.Parent] = true
+				end
+			elseif input.KeyCode == Enum.KeyCode.V and ctrlHeld() then
+				pasteInto(PlaytestTree.selected)
 			end
 		elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
 			local mouse = UserInputService:GetMouseLocation()
