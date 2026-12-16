@@ -1088,6 +1088,7 @@ do
 		local theme = {
 			name = name,
 			basedOn = spec.basedOn,
+			preserveColors = spec.preserveColors == true,
 			color = copyTable(spec.color or {}),
 			space = copyTable(spec.space or {}),
 			radius = copyTable(spec.radius or {}),
@@ -1159,7 +1160,9 @@ do
 			end
 		end
 
-		clampColorContrast(resolved.color)
+		if not theme.preserveColors then
+			clampColorContrast(resolved.color)
+		end
 
 		return resolved
 	end

@@ -6254,6 +6254,7 @@ function CodeEditor:updateFindCount()
 end
 
 function CodeEditor:runFind(direction)
+	local currentIndex = self.findIndex
 	self:scanFindMatches()
 
 	local total = #self.findMatches
@@ -6267,7 +6268,13 @@ function CodeEditor:runFind(direction)
 	local from = self:getSelection()
 	local chosen
 
-	if direction < 0 then
+	if direction < 0 and currentIndex > 0 then
+		chosen = currentIndex - 1
+
+		if chosen < 1 then
+			chosen = total
+		end
+	elseif direction < 0 then
 		for index = total, 1, -1 do
 			if self.findMatches[index][1] < from then
 				chosen = index
@@ -6447,14 +6454,38 @@ function CodeEditor:closeFind(skipFocus)
 		return
 	end
 
+	local cursor = self.TextBox.CursorPosition
+	local selectionStart = self.TextBox.SelectionStart
+	local selectionEnd = self.TextBox.SelectionEnd
+	local hasSelection = type(selectionStart) == "number"
+		and type(selectionEnd) == "number"
+		and selectionStart >= 0
+		and selectionEnd >= 0
+		and selectionStart ~= selectionEnd
+	local hasMatch = self.findMatches[self.findIndex] ~= nil
+
 	self.findVisible = false
 	self.Find.Visible = false
-	self.findMatches = {}
-	self.findIndex = 0
 
 	if not skipFocus then
 		self.TextBox:CaptureFocus()
+
+		if hasMatch then
+			self:selectFindMatch()
+		else
+			self.TextBox.CursorPosition = cursor
+
+			if hasSelection then
+				self.TextBox.SelectionStart = selectionStart
+				self.TextBox.SelectionEnd = selectionEnd
+			end
+
+			self:invalidateCursor()
+		end
 	end
+
+	self.findMatches = {}
+	self.findIndex = 0
 end
 
 function CodeEditor:findAction(id)
@@ -7956,8 +7987,8 @@ function CodeEditor:wireEditor()
 		local keyCode = input and input.KeyCode
 
 		if keyCode == Enum.KeyCode.Escape then
-			self:closeFind()
 			self.findInput.KeyHandled = true
+			self:closeFind()
 		elseif keyCode == Enum.KeyCode.Return or keyCode == Enum.KeyCode.KeypadEnter then
 			self:runFind(shiftHeld() and -1 or 1)
 			self.findInput.KeyHandled = true
@@ -7972,8 +8003,8 @@ function CodeEditor:wireEditor()
 		local keyCode = input and input.KeyCode
 
 		if keyCode == Enum.KeyCode.Escape then
-			self:closeFind()
 			self.replaceInput.KeyHandled = true
+			self:closeFind()
 		elseif keyCode == Enum.KeyCode.Return or keyCode == Enum.KeyCode.KeypadEnter then
 			if modifierHeld() then
 				self:replaceAll()

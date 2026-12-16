@@ -92,6 +92,16 @@ return function(scroller)
     local picker
     local sections = {}
     local sectionByCard = {}
+    local collapsedSections = {
+        ["Share Themes"] = true,
+        ["Typography"] = true,
+        ["Window Background"] = true,
+        ["Widget Backdrop"] = true,
+        ["Color Tokens"] = true,
+        ["Spacing Tokens"] = true,
+        ["Corner Radii"] = true,
+        ["Text Sizes"] = true,
+    }
     local sectionGap = UI.tokens.space.lg
     local rowGap = UI.tokens.space.xs
     local valueWidth = 220
@@ -116,9 +126,19 @@ return function(scroller)
     end
 
     local function measureSection(meta)
-        local slots = meta.description and 3 or 2
-        local outerHeight = 24 + (meta.description and 18 or 0)
-            + (slots - 1) * UI.tokens.space.sm + meta.cardHeight
+        local outerHeight = 24
+
+        if meta.description then
+            outerHeight += UI.tokens.space.sm + 18
+        end
+
+        if meta.collapsed then
+            meta.card.Visible = false
+        else
+            meta.card.Visible = true
+            outerHeight += UI.tokens.space.sm + meta.cardHeight
+        end
+
         meta.card.Size = UDim2.new(1, 0, 0, meta.cardHeight)
         meta.frame.Size = UDim2.new(1, 0, 0, outerHeight)
     end
@@ -127,13 +147,58 @@ return function(scroller)
         local frame = UI.frame(root, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 0), colors.panel)
         frame.BackgroundTransparency = 1
         UI.create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, UI.tokens.space.sm) }, frame)
-        local heading = UI.label(frame, title, UDim2.new(), UDim2.new(1, 0, 0, 24), UI.tokens.type.title, colors.text)
+
+        local meta = {
+            frame = frame,
+            description = description ~= nil,
+            cardHeight = UI.tokens.space.sm * 2,
+            count = 0,
+            collapsed = collapsedSections[title] == true,
+        }
+
+        local heading
+        local headingLabel
+        heading, headingLabel = UI.button(
+            frame,
+            (meta.collapsed and "▸  " or "▾  ") .. title,
+            UDim2.new(),
+            UDim2.new(1, 0, 0, 24),
+            function()
+                meta.collapsed = not meta.collapsed
+                collapsedSections[title] = meta.collapsed
+                if meta.collapsed and picker then
+                    picker:Destroy()
+                    picker = nil
+                end
+                if headingLabel then
+                    headingLabel.Text = (meta.collapsed and "▸  " or "▾  ") .. title
+                end
+                measureSection(meta)
+                updateCanvas()
+            end,
+            {
+                color = colors.panel,
+                hoverColor = colors.hover,
+                textColor = colors.text,
+                textSize = UI.tokens.type.title,
+                radius = UI.tokens.radius.xs,
+                border = false,
+                paddingX = 4,
+                textY = 1,
+            }
+        )
         heading.LayoutOrder = 1
+        if headingLabel then
+            headingLabel.TextXAlignment = Enum.TextXAlignment.Left
+            headingLabel.TextWrapped = false
+        end
+
         if description then
             local hint = UI.label(frame, description, UDim2.new(), UDim2.new(1, 0, 0, 18), UI.tokens.type.caption, colors.subtext)
             hint.LayoutOrder = 2
             hint.TextWrapped = false
         end
+
         local card = UI.card(frame, UDim2.new(), UDim2.new(1, 0, 0, 0), {
             color = colors.surface, radius = UI.tokens.radius.md, border = true,
             borderColor = colors.border, borderTransparency = 0.6,
@@ -144,10 +209,8 @@ return function(scroller)
             PaddingLeft = UDim.new(0, UI.tokens.space.md), PaddingRight = UDim.new(0, UI.tokens.space.md),
         }, card)
         UI.create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, rowGap) }, card)
-        local meta = {
-            frame = frame, card = card, description = description ~= nil,
-            cardHeight = UI.tokens.space.sm * 2, count = 0,
-        }
+
+        meta.card = card
         table.insert(sections, meta)
         sectionByCard[card] = meta
         measureSection(meta)

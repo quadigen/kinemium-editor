@@ -71,20 +71,6 @@ return function(UI)
 		return Color3.fromRGB(tonumber(r, 16), tonumber(g, 16), tonumber(b, 16))
 	end
 
-	local function linearChannel(value)
-		return value <= 0.04045 and value / 12.92 or ((value + 0.055) / 1.055) ^ 2.4
-	end
-
-	local function relativeLuminance(color)
-		return 0.2126 * linearChannel(color.R) + 0.7152 * linearChannel(color.G) + 0.0722 * linearChannel(color.B)
-	end
-
-	local function contrastRatio(a, b)
-		local lighter = math.max(relativeLuminance(a), relativeLuminance(b))
-		local darker = math.min(relativeLuminance(a), relativeLuminance(b))
-		return (lighter + 0.05) / (darker + 0.05)
-	end
-
 	local bounds = {
 		space = { 0, 48 },
 		radius = { 0, 64 },
@@ -118,7 +104,16 @@ return function(UI)
 		if type(source) ~= "table" then
 			return nil, "Theme tokens must be an object"
 		end
-		local result = { color = {}, space = {}, radius = {}, type = {}, font = {}, window = {}, backdrop = {} }
+		local result = {
+			color = {},
+			space = {},
+			radius = {},
+			type = {},
+			font = {},
+			window = {},
+			backdrop = {},
+			preserveColors = true,
+		}
 		for _, section in ipairs({ "color", "space", "radius", "type" }) do
 			local values = source[section]
 			if values ~= nil and type(values) ~= "table" then
@@ -158,44 +153,6 @@ return function(UI)
 				end
 			end
 		end
-		local panelColor = result.color.panel
-		if panelColor then
-			for _, key in ipairs({ "text", "subtext", "muted", "warning", "error", "success" }) do
-				local value = result.color[key]
-				if value and contrastRatio(value, panelColor) < 4.5 then
-					return nil, "Low contrast token: " .. key .. " on panel (needs 4.5:1)"
-				end
-			end
-
-			local selectionColor = result.color.selection
-			local textColor = result.color.text
-			if selectionColor and textColor and contrastRatio(textColor, selectionColor) < 4.5 then
-				return nil, "Low contrast token: text on selection (needs 4.5:1)"
-			end
-
-			if not serialized then
-				local foregroundPairs = {
-					{ "primaryForeground", "accent" },
-					{ "destructiveForeground", "destructive" },
-					{ "cardForeground", "card" },
-					{ "popoverForeground", "popover" },
-				}
-				for _, pair in ipairs(foregroundPairs) do
-					local foreground = result.color[pair[1]]
-					local background = result.color[pair[2]]
-					if foreground and background and contrastRatio(foreground, background) < 4.5 then
-						return nil, "Low contrast token: " .. pair[1] .. " on " .. pair[2] .. " (needs 4.5:1)"
-					end
-				end
-			end
-		end
-
-		if not serialized and result.radius.xs ~= nil and result.radius.sm ~= nil and result.radius.md ~= nil then
-			if result.radius.xs > result.radius.sm or result.radius.sm > result.radius.md then
-				return nil, "Radius tokens must be ordered xs <= sm <= md"
-			end
-		end
-
 		if source.font ~= nil and type(source.font) ~= "table" then
 			return nil, "Font must be an object"
 		end
