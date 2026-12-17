@@ -4037,6 +4037,10 @@ function CodeEditor:loadDocument(document)
 			self.TextBox.CursorPosition = math.min(document.cursor, #document.source + 1)
 		end)
 	end
+	pcall(function()
+		self.TextBox.ScrollX = math.max(tonumber(document.scrollX) or 0, 0)
+		self.TextBox.ScrollY = math.max(tonumber(document.scrollY) or 0, 0)
+	end)
 	self:invalidateCursor()
 
 	self:dismissSuggestions()
@@ -4062,6 +4066,10 @@ function CodeEditor:focusDocument(document)
 		self:unfoldAllFolds(self.activeDocument)
 		self.activeDocument.source = self.TextBox.Text
 		self.activeDocument.cursor = self.TextBox.CursorPosition
+		pcall(function()
+			self.activeDocument.scrollX = self.TextBox.ScrollX
+			self.activeDocument.scrollY = self.TextBox.ScrollY
+		end)
 
 		self:commitDocument(self.activeDocument)
 	end
@@ -4318,17 +4326,26 @@ function CodeEditor:GoToLine(line, column)
 		return
 	end
 
-	local text = self.TextBox.Text
-	local position = positionOfLine(text, math.max(1, math.floor(tonumber(line) or 1)))
+	local targetLine = math.max(1, math.floor(tonumber(line) or 1))
+	local targetColumn = math.max(1, math.floor(tonumber(column) or 1))
 
-	if column ~= nil then
-		local _, finish = lineBounds(text, position)
+	if type(self.TextBox.GoToLine) == "function" then
+		self.TextBox:GoToLine(targetLine, targetColumn, 0, true)
+	else
+		local text = self.TextBox.Text
+		local position = positionOfLine(text, targetLine)
 
-		position = math.min(position + math.max(column - 1, 0), finish)
+		if column ~= nil then
+			local _, finish = lineBounds(text, position)
+
+			position = math.min(position + math.max(column - 1, 0), finish)
+		end
+
+		self.TextBox.CursorPosition = position
+		self.TextBox:CaptureFocus()
 	end
 
-	self.TextBox.CursorPosition = position
-	self.TextBox:CaptureFocus()
+	self:invalidateCursor()
 end
 
 function CodeEditor:goToDiagnostic()

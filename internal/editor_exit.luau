@@ -44,6 +44,7 @@ function Exit.confirm()
 				text = "Exit without saving",
 				role = "danger",
 				callback = function()
+					Sync.stop()
 					Project:ExitEditor(true)
 				end,
 			},
