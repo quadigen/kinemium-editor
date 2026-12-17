@@ -19,7 +19,7 @@ local function createConsole()
 	local WINDOW_NAME = "Console"
 	local MAX_ENTRIES = 1600
 	local MAX_COMMAND_HISTORY = 50
-	local MAX_MESSAGES_PER_POLL = 320
+	local MAX_MESSAGES_PER_POLL = 4096
 	local MAX_LOG_CHARS = 131072
 	local MAX_PREVIEW_CHARS = 260
 	local MAX_SEARCH_CHARS = 8192
