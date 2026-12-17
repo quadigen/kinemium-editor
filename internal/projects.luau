@@ -736,7 +736,8 @@ return function(page, windowControls, gui)
 		end,
 	})
 
-	local deleteTarget = nil
+	local deleteTargets = nil
+	local deleteProjects
 
 	local _, _, deleteController = UI.prompt({
 		name = "DeleteProject",
@@ -744,7 +745,7 @@ return function(page, windowControls, gui)
 		title = "Remove Project",
 		description = "This action cannot be undone.",
 
-		size = UDim2.fromOffset(420, 190),
+		size = UDim2.fromOffset(420, 210),
 
 		modal = true,
 		dim = true,
@@ -769,6 +770,9 @@ return function(page, windowControls, gui)
 				id = "cancel",
 				text = "Cancel",
 				role = "secondary",
+				callback = function()
+					deleteTargets = nil
+				end,
 			},
 
 			{
@@ -777,23 +781,13 @@ return function(page, windowControls, gui)
 				role = "danger",
 
 				callback = function(controller)
-					if not deleteTarget then
+					if not deleteTargets or #deleteTargets == 0 then
 						return
 					end
 
-					local target = deleteTarget
-
-					local ok, err = Project:DeleteProject(target.Path)
-
-					if not ok then
-						notify("error", "Could not remove project", err or "Unknown error")
-						return false
-					end
-
-					deleteTarget = nil
-					refreshList()
-
-					notify("success", "Project removed", `Removed {target.Name or "project"}.`)
+					local targets = deleteTargets
+					deleteTargets = nil
+					deleteProjects(targets)
 				end,
 			},
 		},
@@ -896,7 +890,7 @@ return function(page, windowControls, gui)
 	controls.LayoutOrder = 0
 	controls.Parent = projectsList
 
-	local selectedProject = nil
+	local selectedPaths = {}
 	local cardEntries = {}
 	local emptyState
 
@@ -904,20 +898,107 @@ return function(page, windowControls, gui)
 	local editButton, editRecord, editIcon
 	local openButton, openRecord, openIcon
 
+	local function ctrlHeld()
+		return UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
+			or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
+	end
+
+	local function isSelected(project)
+		return project ~= nil and project.Path ~= nil and selectedPaths[project.Path] ~= nil
+	end
+
+	local function selectedList()
+		local selected = {}
+		for _, entry in ipairs(cardEntries) do
+			if isSelected(entry.project) then
+				table.insert(selected, entry.project)
+			end
+		end
+		return selected
+	end
+
+	local function setSingleSelection(project)
+		table.clear(selectedPaths)
+		if project and project.Path then
+			selectedPaths[project.Path] = project
+		end
+	end
+
+	local function toggleSelection(project)
+		if not project or not project.Path then
+			return
+		end
+		if selectedPaths[project.Path] then
+			selectedPaths[project.Path] = nil
+		else
+			selectedPaths[project.Path] = project
+		end
+	end
+
 	local function updateControls()
-		local enabled = selectedProject ~= nil
+		local count = #selectedList()
+		local canDelete = count > 0
+		local single = count == 1
 
-		deleteRecord.enabled = enabled
-		deleteButton.Active = enabled
-		deleteIcon.ImageTransparency = enabled and 0 or 0.6
+		deleteRecord.enabled = canDelete
+		deleteButton.Active = canDelete
+		deleteIcon.ImageTransparency = canDelete and 0 or 0.6
 
-		editRecord.enabled = enabled
-		editButton.Active = enabled
-		editIcon.ImageTransparency = enabled and 0 or 0.6
+		editRecord.enabled = single
+		editButton.Active = single
+		editIcon.ImageTransparency = single and 0 or 0.6
 
-		openRecord.enabled = enabled
-		openButton.Active = enabled
-		openIcon.ImageTransparency = enabled and 0 or 0.6
+		openRecord.enabled = single
+		openButton.Active = single
+		openIcon.ImageTransparency = single and 0 or 0.6
+	end
+
+	deleteProjects = function(targets)
+		local removedCount = 0
+		local lastRemoved = nil
+		local firstError = nil
+
+		for _, target in ipairs(targets) do
+			local ok, err = Project:DeleteProject(target.Path)
+			if ok then
+				removedCount += 1
+				lastRemoved = target
+			elseif not firstError then
+				firstError = err or "Unknown error"
+			end
+		end
+
+		refreshList()
+
+		if firstError then
+			notify(
+				"error",
+				removedCount > 0 and "Some projects could not be removed" or "Could not remove project",
+				firstError
+			)
+		end
+
+		if removedCount == 1 and lastRemoved then
+			notify("success", "Project removed", `Removed {lastRemoved.Name or "project"}.`)
+		elseif removedCount > 1 then
+			notify("success", "Projects removed", `Removed {removedCount} projects.`)
+		end
+	end
+
+	local function formatDeleteMessage(targets)
+		if #targets == 1 then
+			local target = targets[1]
+			return `Remove "{target.Name or "Untitled Project"}" from your projects?\n\n{target.Path or ""}`
+		end
+		local names = {}
+		local limit = math.min(#targets, 4)
+		for index = 1, limit do
+			table.insert(names, `• {targets[index].Name or "Untitled Project"}`)
+		end
+		if #targets > limit then
+			table.insert(names, `…and {#targets - limit} more`)
+		end
+		return `Remove {#targets} selected projects from your projects?\n\n{table.concat(names, "\n")}`
 	end
 
 	deleteButton, deleteRecord, deleteIcon = UI.iconButton(
@@ -926,24 +1007,18 @@ return function(page, windowControls, gui)
 		UDim2.new(1, -BUTTON_SIZE, 0, 0),
 		UDim2.fromOffset(BUTTON_SIZE, BUTTON_SIZE),
 		function()
-			if not selectedProject then
+			local targets = selectedList()
+			if #targets == 0 then
 				return
 			end
 
 			if not Preferences.get("confirmDelete") then
-				local target = selectedProject
-				local ok, err = Project:DeleteProject(target.Path)
-				if ok then
-					refreshList()
-				else
-					notify("error", "Could not remove project", err)
-				end
+				deleteProjects(targets)
 				return
 			end
-			deleteTarget = selectedProject
+			deleteTargets = targets
 
-			deleteController.message.Text =
-				`Remove "{selectedProject.Name or "Untitled Project"}" from your projects?\n\n{selectedProject.Path or ""}`
+			deleteController.message.Text = formatDeleteMessage(targets)
 
 			deleteController:Open()
 		end,
@@ -951,7 +1026,7 @@ return function(page, windowControls, gui)
 			bgTransparency = 0,
 		}
 	)
-	UI.tooltip(deleteButton, "Remove the selected project", { placement = "below" })
+	UI.tooltip(deleteButton, "Remove selected projects (Ctrl+Click to multi-select)", { placement = "below" })
 
 	editButton, editRecord, editIcon = UI.iconButton(
 		controls,
@@ -959,17 +1034,19 @@ return function(page, windowControls, gui)
 		UDim2.new(1, -(BUTTON_SIZE * 2 + GAP), 0, 0),
 		UDim2.fromOffset(BUTTON_SIZE, BUTTON_SIZE),
 		function()
-			if not selectedProject then
+			local selected = selectedList()
+			if #selected ~= 1 then
 				return
 			end
+			local target = selected[1]
 
-			editTarget = selectedProject
+			editTarget = target
 
 			editController:SetProjectProperties({
-				Name = selectedProject.Name,
-				Description = selectedProject.Description,
-				Icon = selectedProject.Icon,
-				FolderPath = selectedProject.Path,
+				Name = target.Name,
+				Description = target.Description,
+				Icon = target.Icon,
+				FolderPath = target.Path,
 			})
 
 			editController:Open()
@@ -986,8 +1063,9 @@ return function(page, windowControls, gui)
 		UDim2.new(1, -(BUTTON_SIZE * 3 + GAP * 2), 0, 0),
 		UDim2.fromOffset(BUTTON_SIZE, BUTTON_SIZE),
 		function()
-			if selectedProject then
-				openProject(selectedProject)
+			local selected = selectedList()
+			if #selected == 1 then
+				openProject(selected[1])
 			end
 		end,
 		{
@@ -1108,7 +1186,7 @@ return function(page, windowControls, gui)
 
 	local function applySelection()
 		for _, entry in ipairs(cardEntries) do
-			local selected = selectedProject ~= nil and entry.project.Path == selectedProject.Path
+			local selected = isSelected(entry.project)
 
 			UI.setButtonState(entry.record, selected and "selected" or nil)
 			entry.shadow.Enabled = selected
@@ -1122,6 +1200,13 @@ return function(page, windowControls, gui)
 
 		local card, _, record
 		card, _, record = UI.button(cards, "", UDim2.fromOffset(0, 0), UDim2.new(1, -8, 0, CARD_HEIGHT), function()
+			if ctrlHeld() then
+				lastClick = 0
+				toggleSelection(project)
+				applySelection()
+				return
+			end
+
 			local now = os.clock()
 
 			if now - lastClick < DOUBLE_CLICK then
@@ -1132,7 +1217,7 @@ return function(page, windowControls, gui)
 
 			lastClick = now
 
-			selectedProject = project
+			setSingleSelection(project)
 			applySelection()
 		end, {
 			color = tokens.color.surface,
@@ -1202,7 +1287,7 @@ return function(page, windowControls, gui)
 					{ value = "Client", label = "Client" },
 				},
 				onChanged = function(mode)
-					selectedProject = project
+					setSingleSelection(project)
 					applySelection()
 					if prepareProjectAction(project) then
 						-- Client-only joins a server already running on localhost.
@@ -1221,7 +1306,7 @@ return function(page, windowControls, gui)
 			UDim2.new(1, -(ACTION_RIGHT + ACTION_BUILD_WIDTH), 0, ACTION_TOP),
 			UDim2.fromOffset(ACTION_BUILD_WIDTH, ACTION_HEIGHT),
 			function()
-				selectedProject = project
+				setSingleSelection(project)
 				applySelection()
 				if prepareProjectAction(project) then
 					exporter.OpenFromHome(gui)
@@ -1252,7 +1337,7 @@ return function(page, windowControls, gui)
 		end)
 
 		card.MouseLeave:Connect(function()
-			projectsShadow.Enabled = selectedProject ~= nil and selectedProject.Path == project.Path
+			projectsShadow.Enabled = isSelected(project)
 		end)
 
 		table.insert(cardEntries, entry)
@@ -1277,7 +1362,7 @@ return function(page, windowControls, gui)
 		local showRecentProjects = Preferences.get("showRecentProjects")
 		local projects = showRecentProjects and allProjects or {}
 		local order = 0
-		local selectionStillVisible = false
+		local visiblePaths = {}
 
 		for _, project in pairs(projects) do
 			local haystack = string.lower((project.Name or "") .. " " .. (project.Description or ""))
@@ -1287,9 +1372,9 @@ return function(page, windowControls, gui)
 
 				addCard(project, order)
 
-				if selectedProject and selectedProject.Path == project.Path then
-					selectedProject = project
-					selectionStillVisible = true
+				if project.Path and selectedPaths[project.Path] then
+					selectedPaths[project.Path] = project
+					visiblePaths[project.Path] = true
 				end
 			end
 		end
@@ -1405,8 +1490,10 @@ return function(page, windowControls, gui)
 			cards.CanvasSize = UDim2.fromOffset(0, order * CARD_HEIGHT + math.max(order - 1, 0) * GAP)
 		end
 
-		if not selectionStillVisible then
-			selectedProject = nil
+		for path in pairs(selectedPaths) do
+			if not visiblePaths[path] then
+				selectedPaths[path] = nil
+			end
 		end
 
 		applySelection()
