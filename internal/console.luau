@@ -33,8 +33,12 @@ local function createConsole()
 	local TIMESTAMP_X = 41
 	local TIMESTAMP_WIDTH = 164
 	local MESSAGE_X = TIMESTAMP_X + TIMESTAMP_WIDTH + 4
-	local TOOLBAR_HEIGHT = 30
-	local COMMANDBAR_HEIGHT = 30
+	local TOOLBAR_TOP = 4
+	local TOOLBAR_GAP = 4
+	local COMMANDBAR_GAP = 4
+	local COMMANDBAR_BOTTOM = 4
+	local TOOLBAR_HEIGHT = TOOLBAR_TOP + math.max(UI.metrics.inputHeight, UI.metrics.buttonHeight) + TOOLBAR_GAP
+	local COMMANDBAR_HEIGHT = COMMANDBAR_GAP + UI.metrics.inputHeight + COMMANDBAR_BOTTOM
 	local POLL_INTERVAL = 0.15
 	local SEARCH_DELAY = 0.14
 	local OVERSCAN = 6
@@ -210,7 +214,7 @@ local function createConsole()
 	local scroll = UI.create("ScrollingFrame", {
 		Name = "Log",
 		Position = UDim2.fromOffset(inset, TOOLBAR_HEIGHT),
-		Size = UDim2.new(1, -inset * 2, 1, -(TOOLBAR_HEIGHT + COMMANDBAR_HEIGHT + 6)),
+		Size = UDim2.new(1, -inset * 2, 1, -(TOOLBAR_HEIGHT + COMMANDBAR_HEIGHT)),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		ScrollBarThickness = 5,
@@ -224,7 +228,7 @@ local function createConsole()
 	local command = UI.input(
 		content,
 		"Run a command…  (Shift+Enter for a new line)",
-		UDim2.new(0, PAD, 1, -(COMMANDBAR_HEIGHT - 3)),
+		UDim2.new(0, PAD, 1, -(UI.metrics.inputHeight + COMMANDBAR_BOTTOM)),
 		UDim2.new(1, -PAD * 2, 0, UI.metrics.inputHeight),
 		{ textSize = tokens.type.small, maxLength = 20000, focusColor = colors.accent }
 	)
@@ -239,8 +243,8 @@ local function createConsole()
 		local _, newlines = string.gsub(command.Text, "\n", "")
 		local extra = math.min(newlines, MAX_COMMAND_LINES - 1) * commandLineHeight
 		command.Size = UDim2.new(1, -PAD * 2, 0, UI.metrics.inputHeight + extra)
-		command.Position = UDim2.new(0, PAD, 1, -(COMMANDBAR_HEIGHT - 3) - extra)
-		scroll.Size = UDim2.new(1, -inset * 2, 1, -(TOOLBAR_HEIGHT + COMMANDBAR_HEIGHT + 6 + extra))
+		command.Position = UDim2.new(0, PAD, 1, -(UI.metrics.inputHeight + COMMANDBAR_BOTTOM) - extra)
+		scroll.Size = UDim2.new(1, -inset * 2, 1, -(TOOLBAR_HEIGHT + COMMANDBAR_HEIGHT + extra))
 	end
 
 	local months = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
