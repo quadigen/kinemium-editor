@@ -1139,6 +1139,7 @@ return function(page, windowControls, gui)
 			radius = 15,
 			hoverColor = tokens.color.surface,
 			pressedColor = tokens.color.surface,
+			activationCooldown = 0,
 		})
 		card.Parent = cards
 		card.LayoutOrder = order

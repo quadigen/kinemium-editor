@@ -112,8 +112,12 @@ return function(ctx)
 			return
 		end
 
+		local cooldown = record.activationCooldown
+		if cooldown == nil then
+			cooldown = 0.25
+		end
 		local now = os.clock()
-		if record._lastActivatedAt ~= nil and now - record._lastActivatedAt < 0.25 then
+		if cooldown > 0 and record._lastActivatedAt ~= nil and now - record._lastActivatedAt < cooldown then
 			return
 		end
 		record._lastActivatedAt = now
@@ -552,6 +556,8 @@ return function(ctx)
 			sizeName = sizeName,
 
 			loading = options.loading == true,
+
+			activationCooldown = options.activationCooldown,
 
 			enabled = enabled,
 		}

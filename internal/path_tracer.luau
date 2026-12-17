@@ -60,8 +60,15 @@ local EXPOSURE = 1.1
 local RESOLUTION_SCALE = 0.35
 local DENOISE_ENABLED = true
 local CONFIGURED_SPP = 4
+local DOF_ENABLED = false
+local APERTURE = 0.25
+local FOCUS_DISTANCE = 32
+local ATMOSPHERE_ENABLED = true
+local FOG_DENSITY = 0.006
+local BLOOM_ENABLED = true
+local SUBSURFACE_ENABLED = true
 local MAX_TRIANGLES = 450000
-local MATERIAL_STRIDE = 12
+local MATERIAL_STRIDE = 16
 local LIGHT_STRIDE = 16
 local MAX_LIGHTS = 48
 local BALL_RINGS = 12
@@ -117,6 +124,8 @@ local triMaterialBuffer = nil
 local materialsBuffer = nil
 local nodesBuffer = nil
 local orderedBuffer = nil
+local dummyTextureId = nil
+local boundTextures = {}
 local image = nil
 local preview = nil
 local status = nil
@@ -161,6 +170,15 @@ layout(set = 0, binding = 6, std430) readonly buffer BvhNodes {
 layout(set = 0, binding = 7, std430) readonly buffer BvhTriangles {
 	uint orderedData[];
 };
+
+layout(set = 0, binding = 8) uniform sampler2D matTex0;
+layout(set = 0, binding = 9) uniform sampler2D matTex1;
+layout(set = 0, binding = 10) uniform sampler2D matTex2;
+layout(set = 0, binding = 11) uniform sampler2D matTex3;
+layout(set = 0, binding = 12) uniform sampler2D matTex4;
+layout(set = 0, binding = 13) uniform sampler2D matTex5;
+layout(set = 0, binding = 14) uniform sampler2D matTex6;
+layout(set = 0, binding = 15) uniform sampler2D matTex7;
 
 layout(push_constant) uniform Params {
 	uint width;
@@ -542,6 +560,31 @@ float fbm3D(vec3 p3) {
 	return v;
 }
 
+vec4 sampleTexSlot(uint slot, vec2 uvCoord) {
+	if (slot == 1u) return texture(matTex0, uvCoord);
+	if (slot == 2u) return texture(matTex1, uvCoord);
+	if (slot == 3u) return texture(matTex2, uvCoord);
+	if (slot == 4u) return texture(matTex3, uvCoord);
+	if (slot == 5u) return texture(matTex4, uvCoord);
+	if (slot == 6u) return texture(matTex5, uvCoord);
+	if (slot == 7u) return texture(matTex6, uvCoord);
+	if (slot == 8u) return texture(matTex7, uvCoord);
+	return vec4(1.0);
+}
+
+vec2 triplanarUV(vec3 pWorld, vec3 nWorld, float uvScale) {
+	vec3 an = abs(nWorld);
+	vec2 uvCoord;
+	if (an.y >= an.x && an.y >= an.z) {
+		uvCoord = pWorld.xz;
+	} else if (an.x >= an.z) {
+		uvCoord = pWorld.zy;
+	} else {
+		uvCoord = pWorld.xy;
+	}
+	return uvCoord * uvScale;
+}
+
 void applyProceduralMaterial(uint patternId, vec3 hitPoint, vec3 geoNormal, inout vec3 normal, inout vec3 albedo, inout float roughness, inout float metallic, inout vec3 emission) {
 	if (patternId == 0u) {
 		return;
@@ -631,6 +674,34 @@ float geometrySmithGGX_VNDF(float nDotDirection, float alpha) {
 	return 2.0 / (1.0 + sqrt(1.0 + alpha2 * tan2));
 }
 
+vec2 concentricDiskSample(vec2 u) {
+	vec2 uOffset = 2.0 * u - 1.0;
+	if (uOffset.x == 0.0 && uOffset.y == 0.0) {
+		return vec2(0.0);
+	}
+	float theta, r;
+	if (abs(uOffset.x) > abs(uOffset.y)) {
+		r = uOffset.x;
+		theta = (PI * 0.25) * (uOffset.y / uOffset.x);
+	} else {
+		r = uOffset.y;
+		theta = (PI * 0.5) - (PI * 0.25) * (uOffset.x / uOffset.y);
+	}
+	return r * vec2(cos(theta), sin(theta));
+}
+
+float powerHeuristic(float pdfA, float pdfB) {
+	float a2 = pdfA * pdfA;
+	float b2 = pdfB * pdfB;
+	return a2 / max(a2 + b2, 1e-8);
+}
+
+float distributionGGX(float nDotH, float alpha) {
+	float a2 = alpha * alpha;
+	float denom = nDotH * nDotH * (a2 - 1.0) + 1.0;
+	return a2 / max(PI * denom * denom, 1e-6);
+}
+
 vec3 evaluateBRDF(vec3 normal, vec3 viewDirection, vec3 lightDirection, vec3 albedo, float metallic, float roughness, float reflectance, float transmission) {
 	float nDotL = max(dot(normal, lightDirection), 0.0);
 	float nDotV = max(dot(normal, viewDirection), 0.0);
@@ -716,6 +787,26 @@ vec3 getSunRadiance(vec3 sunDirection) {
 	return mix(warm, noon, smoothstep(0.0, 0.38, sunElev)) * (2.8 * visibility);
 }
 
+float henyeyGreenstein(float cosTheta, float g) {
+	float g2 = g * g;
+	return (1.0 - g2) / (4.0 * PI * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4), 1.5));
+}
+
+vec3 applyAtmosphere(vec3 color, vec3 rayDir, float dist, float originY, vec3 sunDir, float fogDensity, vec3 sunRad) {
+	if (fogDensity <= 1e-5) {
+		return color;
+	}
+	float clampedDist = min(dist, 420.0);
+	float heightFalloff = exp(-max(originY, 0.0) * 0.012);
+	float opticalDepth = clampedDist * fogDensity * heightFalloff;
+	float transmittance = exp(-opticalDepth);
+	float sunCos = dot(rayDir, sunDir);
+	float mie = henyeyGreenstein(sunCos, 0.68);
+	vec3 scatterSky = skyColor(rayDir, sunDir) * 0.65;
+	vec3 inScatter = scatterSky + sunRad * (mie * 1.4);
+	return mix(inScatter, color, transmittance);
+}
+
 vec3 toneMap(vec3 color) {
 	vec3 mapped = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
 	return pow(clamp(mapped, 0.0, 1.0), vec3(0.4545));
@@ -737,8 +828,16 @@ void main() {
 	uint pixelIndex = xy.y * p.width + xy.x;
 	uint pixelHash = (xy.x * 1973u + xy.y * 9277u + 1u) * 2654435761u;
 	vec2 pixelSeed = vec2(float(pixelHash & 0xffffu), float(pixelHash >> 16u)) / 65536.0;
-	uint spp = max(p.sunShadowFirstOnly >> 8u, 1u);
-	uint sunShadowFirst = p.sunShadowFirstOnly & 1u;
+	uint maxBounces = max(p.maxBounces & 0xffu, 1u);
+	float focusDist = float(max(p.maxBounces >> 8u, 4u));
+	uint flagsWord = p.sunShadowFirstOnly;
+	uint sunShadowFirst = flagsWord & 1u;
+	bool dofEnabled = (flagsWord & 2u) != 0u;
+	bool atmosphereEnabled = (flagsWord & 4u) != 0u;
+	bool subsurfaceEnabled = (flagsWord & 16u) != 0u;
+	uint spp = max((flagsWord >> 8u) & 0xffu, 1u);
+	float aperture = float((flagsWord >> 16u) & 0xffu) * 0.01;
+	float fogDensity = float((flagsWord >> 24u) & 0xffu) * (0.04 / 255.0);
 
 	vec3 cameraPosition = vec3(p.cameraX, p.cameraY, p.cameraZ);
 	vec3 cameraRight = normalize(vec3(p.rightX, p.rightY, p.rightZ));
@@ -746,6 +845,8 @@ void main() {
 	vec3 cameraForward = normalize(vec3(p.forwardX, p.forwardY, p.forwardZ));
 	vec3 sunDirection = normalize(vec3(p.sunX, p.sunY, p.sunZ));
 	float aspect = float(p.width) / float(p.height);
+	vec3 sunRadCached = getSunRadiance(sunDirection);
+	float sunConePdf = 1.0 / (2.0 * PI * (1.0 - sqrt(max(1.0 - SUN_ANGULAR_RADIUS * SUN_ANGULAR_RADIUS, 0.0))));
 
 	vec3 totalRadiance = vec3(0.0);
 	for (uint sampleIter = 0u; sampleIter < spp; sampleIter++) {
@@ -761,10 +862,20 @@ void main() {
 		);
 		vec3 origin = cameraPosition;
 		vec3 direction = normalize(cameraForward + cameraRight * uv.x + cameraUp * uv.y);
+		if (dofEnabled && aperture > 0.001) {
+			vec2 lens = concentricDiskSample(vec2(nextFloat(state), nextFloat(state))) * aperture;
+			float ft = focusDist / max(dot(direction, cameraForward), 0.1);
+			vec3 focusPoint = origin + direction * ft;
+			origin += cameraRight * lens.x + cameraUp * lens.y;
+			direction = normalize(focusPoint - origin);
+		}
 
 		vec3 throughput = vec3(1.0);
 		vec3 radiance = vec3(0.0);
-	for (uint bounce = 0u; bounce < p.maxBounces; bounce++) {
+		float primaryDist = p.farPlane;
+		float prevBrdfPdf = 1.0;
+		bool prevSpecular = true;
+		for (uint bounce = 0u; bounce < maxBounces; bounce++) {
 		float hitT = 0.0;
 		uint hitTriangle = 0u;
 		float hitU = 0.0;
@@ -772,14 +883,20 @@ void main() {
 		if (!traceScene(origin, direction, p.farPlane, hitT, hitTriangle, hitU, hitV)) {
 			vec3 sky = skyColor(direction, sunDirection);
 			if (bounce > 0u) {
+				float misW = prevSpecular ? 1.0 : powerHeuristic(prevBrdfPdf, sunConePdf);
+				float isSun = smoothstep(0.9994, 0.99985, dot(direction, sunDirection));
+				sky = mix(sky, sky * misW, isSun);
 				sky = min(sky, vec3(8.0));
 			}
 			radiance += throughput * sky;
 			break;
 		}
+		if (bounce == 0u) {
+			primaryDist = hitT;
+		}
 
 		uint materialIndex = materialOf[hitTriangle];
-		uint materialBase = materialIndex * 12u;
+		uint materialBase = materialIndex * 16u;
 		vec3 albedo = vec3(materialData[materialBase], materialData[materialBase + 1u], materialData[materialBase + 2u]);
 		float metallic = clamp(materialData[materialBase + 3u], 0.0, 1.0);
 		vec3 emission = vec3(materialData[materialBase + 4u], materialData[materialBase + 5u], materialData[materialBase + 6u]);
@@ -789,6 +906,9 @@ void main() {
 		float transmission = clamp(materialData[materialBase + 10u], 0.0, 1.0);
 		uint flags = uint(materialData[materialBase + 11u] + 0.5);
 		uint patternId = flags >> 1u;
+		float texUvScale = max(materialData[materialBase + 12u], 0.01);
+		uint packedTex1 = uint(materialData[materialBase + 13u] + 0.5);
+		uint packedTex2 = uint(materialData[materialBase + 14u] + 0.5);
 
 		uint triBase = hitTriangle * 3u;
 		uint i0 = indexData[triBase];
@@ -826,7 +946,52 @@ void main() {
 			continue;
 		}
 
-		applyProceduralMaterial(patternId, hitPoint, geoNormal, normal, albedo, roughness, metallic, emission);
+		uint albedoSlot = packedTex1 & 15u;
+		uint normalSlot = (packedTex1 >> 4u) & 15u;
+		uint roughSlot = (packedTex1 >> 8u) & 15u;
+		uint metalSlot = (packedTex1 >> 12u) & 15u;
+		uint ormSlot = packedTex2 & 15u;
+		uint emissiveSlot = (packedTex2 >> 4u) & 15u;
+		uint aoSlot = (packedTex2 >> 8u) & 15u;
+		if (packedTex1 != 0u || packedTex2 != 0u) {
+			vec2 mUv = triplanarUV(hitPoint, geoNormal, texUvScale);
+			if (albedoSlot > 0u) {
+				vec3 texAlbedo = pow(clamp(sampleTexSlot(albedoSlot, mUv).rgb, 0.0, 1.0), vec3(2.2));
+				albedo *= texAlbedo;
+			}
+			if (ormSlot > 0u) {
+				vec3 orm = sampleTexSlot(ormSlot, mUv).rgb;
+				albedo *= mix(0.35, 1.0, orm.r);
+				roughness = clamp(roughness * orm.g, 0.035, 1.0);
+				metallic = clamp(max(metallic, orm.b), 0.0, 1.0);
+			} else {
+				if (aoSlot > 0u) {
+					albedo *= mix(0.35, 1.0, sampleTexSlot(aoSlot, mUv).r);
+				}
+				if (roughSlot > 0u) {
+					roughness = clamp(roughness * sampleTexSlot(roughSlot, mUv).r, 0.035, 1.0);
+				}
+				if (metalSlot > 0u) {
+					metallic = clamp(max(metallic, sampleTexSlot(metalSlot, mUv).r), 0.0, 1.0);
+				}
+			}
+			if (emissiveSlot > 0u) {
+				vec3 texEm = pow(clamp(sampleTexSlot(emissiveSlot, mUv).rgb, 0.0, 1.0), vec3(2.2));
+				emission += texEm * 2.5;
+			}
+			if (normalSlot > 0u) {
+				vec3 nSample = sampleTexSlot(normalSlot, mUv).xyz * 2.0 - 1.0;
+				vec3 tAxis = abs(normal.y) < 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+				vec3 tVec = normalize(cross(normal, tAxis));
+				vec3 bVec = cross(normal, tVec);
+				normal = normalize(normal + (tVec * nSample.x + bVec * nSample.y) * 0.65);
+				if (dot(normal, geoNormal) < 0.0) {
+					normal = geoNormal;
+				}
+			}
+		} else {
+			applyProceduralMaterial(patternId, hitPoint, geoNormal, normal, albedo, roughness, metallic, emission);
+		}
 
 		if (patternId == 9u) {
 			// ForceField: Fresnel rim emission
@@ -868,16 +1033,26 @@ void main() {
 			continue;
 		}
 
-		vec3 sunRad = getSunRadiance(sunDirection);
+		vec3 sunRad = sunRadCached;
 		if (maxComponent(sunRad) > 0.0 && (sunShadowFirst == 0u || bounce == 0u)) {
 			vec3 jitteredSun = sampleConeDirection(sunDirection, SUN_ANGULAR_RADIUS, state);
 			float sunDot = max(dot(normal, jitteredSun), 0.0);
 			if (sunDot > 0.0 && dot(geoNormal, jitteredSun) > 0.0) {
 				vec3 shadowTransmittance = traceShadow(hitPoint + geoNormal * rayOffset, jitteredSun, FAR_DISTANCE);
 				if (maxComponent(shadowTransmittance) > 0.0) {
-					vec3 direct = throughput * evaluateBRDF(normal, viewDirection, jitteredSun, albedo, metallic, roughness, reflectance, transmission) * sunRad * shadowTransmittance * sunDot;
-					radiance += bounce > 0u ? min(direct, vec3(16.0)) : direct;
+					vec3 hSun = normalize(viewDirection + jitteredSun);
+					float alphaS = max(roughness * roughness, 0.0025);
+					float specPdf = distributionGGX(max(dot(normal, hSun), 0.0), alphaS) * max(dot(normal, hSun), 0.0) / max(4.0 * max(dot(viewDirection, hSun), 0.001), 0.001);
+					float diffPdf = sunDot / PI;
+					float brdfPdf = mix(diffPdf, specPdf, clamp(maxComponent(surfaceFresnel) + (1.0 - roughness) * 0.20, 0.20, 0.85));
+					float misW = powerHeuristic(sunConePdf, brdfPdf);
+					vec3 direct = throughput * evaluateBRDF(normal, viewDirection, jitteredSun, albedo, metallic, roughness, reflectance, transmission) * sunRad * shadowTransmittance * sunDot * misW;
+					radiance += bounce > 0u ? min(direct, vec3(12.0)) : direct;
 				}
+			} else if (subsurfaceEnabled && metallic < 0.1 && (patternId == 2u || patternId == 3u || patternId == 6u || patternId == 8u)) {
+				float wrapDot = clamp((dot(normal, jitteredSun) + 0.45) / 1.45, 0.0, 1.0);
+				float backLight = pow(clamp(dot(viewDirection, -jitteredSun), 0.0, 1.0), 3.0);
+				radiance += throughput * albedo * sunRad * ((wrapDot * 0.12 + backLight * 0.22) * (1.0 - metallic));
 			}
 		}
 
@@ -934,14 +1109,19 @@ void main() {
 			float alpha = max(roughness * roughness, 0.0025);
 			float vDotH = max(dot(viewDirection, halfway), 0.0);
 			float nDotL = max(dot(normal, direction), 0.0);
+			float nDotH = max(dot(normal, halfway), 0.0);
 			vec3 fresnelH = fresnelSchlick(vDotH, f0);
 			float g1L = geometrySmithGGX_VNDF(nDotL, alpha);
+			prevBrdfPdf = distributionGGX(nDotH, alpha) * nDotH / max(4.0 * max(vDotH, 0.001), 0.001) * specularProbability;
+			prevSpecular = roughness < 0.08;
 			throughput *= fresnelH * g1L / specularProbability;
 		} else {
 			direction = cosineDirection(normal, state);
 			if (dot(direction, geoNormal) <= 0.0) {
 				direction = cosineDirection(geoNormal, state);
 			}
+			prevBrdfPdf = max(dot(normal, direction), 0.001) / PI * (1.0 - specularProbability);
+			prevSpecular = false;
 			throughput *= albedo * (1.0 - metallic) * (1.0 - surfaceFresnel) / (1.0 - specularProbability);
 		}
 		origin = hitPoint + geoNormal * rayOffset;
@@ -955,6 +1135,36 @@ void main() {
 		}
 	}
 
+		if (atmosphereEnabled && fogDensity > 1e-5) {
+			vec3 camDir = normalize(cameraForward + cameraRight * uv.x + cameraUp * uv.y);
+			float clampedDist = min(primaryDist, 420.0);
+			float avgHeight = 0.5 * (cameraPosition.y + (cameraPosition.y + camDir.y * clampedDist));
+			float heightFalloff = exp(-max(avgHeight, 0.0) * 0.012);
+			float opticalDepth = clampedDist * fogDensity * heightFalloff;
+			float transmittance = exp(-opticalDepth);
+			vec3 scatterSky = skyColor(camDir, sunDirection) * 0.55;
+			vec3 volSun = vec3(0.0);
+			if (maxComponent(sunRadCached) > 0.0 && sunDirection.y > -0.15) {
+				float marchDist = min(primaryDist, 180.0);
+				const uint VOL_STEPS = 8u;
+				float stepLen = marchDist / float(VOL_STEPS);
+				float sunCos = dot(camDir, sunDirection);
+				float mie = henyeyGreenstein(sunCos, 0.72);
+				vec3 sunInScatter = vec3(0.0);
+				float accumDepth = 0.0;
+				for (uint vs = 0u; vs < VOL_STEPS; vs++) {
+					float tSample = (float(vs) + nextFloat(state)) * stepLen;
+					vec3 samplePos = cameraPosition + camDir * tSample;
+					float stepFalloff = exp(-max(samplePos.y, 0.0) * 0.012);
+					float stepOpt = stepLen * fogDensity * stepFalloff;
+					vec3 sunVis = traceShadow(samplePos, sunDirection, FAR_DISTANCE);
+					sunInScatter += sunVis * (exp(-accumDepth) * stepOpt);
+					accumDepth += stepOpt;
+				}
+				volSun = sunRadCached * (sunInScatter * mie * 5.2);
+			}
+			radiance = mix(scatterSky, radiance, transmittance) + volSun;
+		}
 		totalRadiance += min(radiance, vec3(24.0));
 	}
 
@@ -1035,6 +1245,14 @@ float luminance(vec3 c) {
 	return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
+vec3 clampFirefly(vec3 c, float maxLum) {
+	float l = luminance(c);
+	if (l > maxLum) {
+		return c * (maxLum / max(l, 1e-4));
+	}
+	return c;
+}
+
 void main() {
 	ivec2 xy = ivec2(gl_GlobalInvocationID.xy);
 	if (xy.x >= int(p.width) || xy.y >= int(p.height)) {
@@ -1046,39 +1264,104 @@ void main() {
 	vec3 centerColor = centerAccum.rgb / centerCount;
 	float centerLum = luminance(centerColor);
 
-	float sampleT = clamp(centerCount / 48.0, 0.0, 1.0);
-	float sigmaColor = mix(0.22, 0.06, sampleT);
-	float invTwoSigmaSpace2 = 1.0 / (2.0 * 1.8 * 1.8);
+	// Pass 1: 3x3 local statistics with min/max trimming for firefly rejection & guide color
+	vec3 sumTm = vec3(0.0);
+	vec3 sumTm2 = vec3(0.0);
+	float sumLum = 0.0;
+	float minLum = 1e9;
+	float maxLum = -1.0;
+	vec3 minTm = vec3(0.0);
+	vec3 maxTm = vec3(0.0);
+
+	for (int dy = -1; dy <= 1; dy++) {
+		int ny = clamp(xy.y + dy, 0, int(p.height) - 1);
+		for (int dx = -1; dx <= 1; dx++) {
+			int nx = clamp(xy.x + dx, 0, int(p.width) - 1);
+			vec4 nAcc = values[uint(ny) * p.width + uint(nx)];
+			vec3 nc = nAcc.rgb / max(nAcc.a, 1.0);
+			float nl = luminance(nc);
+			vec3 ntm = toneMap(nc * p.exposure);
+			sumTm += ntm;
+			sumTm2 += ntm * ntm;
+			sumLum += nl;
+			if (nl < minLum) { minLum = nl; minTm = ntm; }
+			if (nl > maxLum) { maxLum = nl; maxTm = ntm; }
+		}
+	}
+
+	vec3 trimmedMeanTm = (sumTm - minTm - maxTm) / 7.0;
+	vec3 meanTm = sumTm / 9.0;
+	vec3 varTm = max(sumTm2 / 9.0 - meanTm * meanTm, vec3(0.0));
+	float localStd = sqrt(dot(varTm, vec3(0.333333)));
+	float trimmedMeanLum = max((sumLum - minLum - maxLum) / 7.0, 0.0);
+	float fireflyCeil = trimmedMeanLum * 2.4 + 0.14;
+
+	vec3 centerClamped = clampFirefly(centerColor, fireflyCeil);
+	vec3 centerTm = toneMap(centerClamped * p.exposure);
+	vec3 guideTm = mix(trimmedMeanTm, clamp(centerTm, trimmedMeanTm - 0.16, trimmedMeanTm + 0.16), 0.35);
+
+	float sigmaColor = clamp(localStd * 1.45 + 0.16 / sqrt(centerCount), 0.045, 0.36);
+	float invTwoSigmaSpace2 = 1.0 / (2.0 * 2.5 * 2.5);
 	float invTwoSigmaColor2 = 1.0 / (2.0 * sigmaColor * sigmaColor + 1e-5);
 
-	vec3 sumColor = centerColor;
+	bool bloomEnabled = (p.sunShadowFirstOnly & 8u) != 0u;
+	vec3 sumColor = centerClamped;
 	float sumWeight = 1.0;
+	vec3 bloomSum = vec3(0.0);
+	float bloomWeight = 0.0;
 
-	for (int dy = -2; dy <= 2; dy++) {
+	// Pass 2: 7x7 dense joint-bilateral filter guided by trimmed neighborhood
+	for (int dy = -3; dy <= 3; dy++) {
 		int ny = clamp(xy.y + dy, 0, int(p.height) - 1);
-		for (int dx = -2; dx <= 2; dx++) {
+		for (int dx = -3; dx <= 3; dx++) {
 			if (dx == 0 && dy == 0) {
 				continue;
 			}
 			int nx = clamp(xy.x + dx, 0, int(p.width) - 1);
 			vec4 nAccum = values[uint(ny) * p.width + uint(nx)];
 			vec3 nColor = nAccum.rgb / max(nAccum.a, 1.0);
+			float spaceDist2 = float(dx * dx + dy * dy);
 
-			float nLum = luminance(nColor);
-			if (nLum > centerLum * 3.0 + 0.25) {
-				nColor *= (centerLum * 3.0 + 0.25) / max(nLum, 1e-4);
+			if (bloomEnabled) {
+				float nPeak = max(nColor.r, max(nColor.g, nColor.b));
+				float bw = exp(-spaceDist2 * 0.18);
+				if (nPeak > 1.15) {
+					bloomSum += (nColor * ((nPeak - 1.15) / max(nPeak, 1e-4))) * bw;
+				}
+				bloomWeight += bw;
 			}
 
-			vec3 diff = toneMap(nColor * p.exposure) - toneMap(centerColor * p.exposure);
+			vec3 nClamped = clampFirefly(nColor, fireflyCeil * 1.15);
+			vec3 diff = toneMap(nClamped * p.exposure) - guideTm;
 			float colorDist2 = dot(diff, diff);
-			float spaceDist2 = float(dx * dx + dy * dy);
 			float w = exp(-spaceDist2 * invTwoSigmaSpace2 - colorDist2 * invTwoSigmaColor2);
-			sumColor += nColor * w;
+			sumColor += nClamped * w;
 			sumWeight += w;
 		}
 	}
 
-	vec3 denoised = mix(sumColor / max(sumWeight, 1e-4), centerColor, sampleT * 0.65);
+	// Wide strided taps for smooth low-frequency gradients on flat surfaces
+	const ivec2 wideOffsets[8] = ivec2[8](
+		ivec2(-5, 0), ivec2(5, 0), ivec2(0, -5), ivec2(0, 5),
+		ivec2(-4, -4), ivec2(4, -4), ivec2(-4, 4), ivec2(4, 4)
+	);
+	for (int i = 0; i < 8; i++) {
+		ivec2 ncCoord = clamp(xy + wideOffsets[i], ivec2(0), ivec2(int(p.width) - 1, int(p.height) - 1));
+		vec4 nAccum = values[uint(ncCoord.y) * p.width + uint(ncCoord.x)];
+		vec3 nColor = clampFirefly(nAccum.rgb / max(nAccum.a, 1.0), fireflyCeil * 1.15);
+		vec3 diff = toneMap(nColor * p.exposure) - guideTm;
+		float colorDist2 = dot(diff, diff);
+		float spaceDist2 = float(wideOffsets[i].x * wideOffsets[i].x + wideOffsets[i].y * wideOffsets[i].y);
+		float w = exp(-spaceDist2 * invTwoSigmaSpace2 - colorDist2 * invTwoSigmaColor2) * 0.75;
+		sumColor += nColor * w;
+		sumWeight += w;
+	}
+
+	float detailBlend = smoothstep(128.0, 1024.0, centerCount) * 0.45;
+	vec3 denoised = mix(sumColor / max(sumWeight, 1e-4), centerClamped, detailBlend);
+	if (bloomEnabled && bloomWeight > 0.0) {
+		denoised += (bloomSum / bloomWeight) * 0.22;
+	}
 	pixels[idx] = packColor(toneMap(denoised * p.exposure));
 }
 ]]
@@ -1367,39 +1650,31 @@ local function emitMeshPart(builder, part, materialIndex, maxRemainingTris)
 
 	local scale = V(1, 1, 1)
 	local centerOffset = V(0, 0, 0)
-	if fromAsset then
-		local minX, minY, minZ = math.huge, math.huge, math.huge
-		local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
-		for i = 0, vertexCount - 1 do
-			local off = i * stride
-			local x = buffer.readf32(sourceVertices, off)
-			local y = buffer.readf32(sourceVertices, off + 4)
-			local z = buffer.readf32(sourceVertices, off + 8)
-			if x < minX then
-				minX = x
-			end
-			if y < minY then
-				minY = y
-			end
-			if z < minZ then
-				minZ = z
-			end
-			if x > maxX then
-				maxX = x
-			end
-			if y > maxY then
-				maxY = y
-			end
-			if z > maxZ then
-				maxZ = z
-			end
-		end
-		local extX = math.max(maxX - minX, 1e-4)
-		local extY = math.max(maxY - minY, 1e-4)
-		local extZ = math.max(maxZ - minZ, 1e-4)
-		local partSize = part.Size
+	local partSize = part.Size
+	local minX, minY, minZ = math.huge, math.huge, math.huge
+	local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
+	for i = 0, vertexCount - 1 do
+		local off = i * stride
+		local x = buffer.readf32(sourceVertices, off)
+		local y = buffer.readf32(sourceVertices, off + 4)
+		local z = buffer.readf32(sourceVertices, off + 8)
+		if x < minX then minX = x end
+		if y < minY then minY = y end
+		if z < minZ then minZ = z end
+		if x > maxX then maxX = x end
+		if y > maxY then maxY = y end
+		if z > maxZ then maxZ = z end
+	end
+	local extX = maxX - minX
+	local extY = maxY - minY
+	local extZ = maxZ - minZ
+	if extX > 1e-4 and extY > 1e-4 and extZ > 1e-4 then
 		scale = V(partSize.X / extX, partSize.Y / extY, partSize.Z / extZ)
-		centerOffset = V((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5)
+		if fromAsset or part:IsA("PartOperation") or math.abs(scale.X - 1) > 0.002 or math.abs(scale.Y - 1) > 0.002 or math.abs(scale.Z - 1) > 0.002 then
+			centerOffset = V((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5)
+		else
+			scale = V(1, 1, 1)
+		end
 	end
 
 	local partCFrame = part.CFrame
@@ -1595,22 +1870,44 @@ end
 
 local function collectMaterialVariants()
 	local variants = {}
-	pcall(function()
-		for _, obj in ipairs(game:GetDescendants()) do
-			if obj:IsA("MaterialVariant") then
-				local ok, enabled = pcall(function()
-					return obj.Enabled
-				end)
-				if ok and enabled then
-					variants[obj.Name] = obj
+	local function scanRoot(root)
+		pcall(function()
+			for _, obj in ipairs(root:GetDescendants()) do
+				if obj:IsA("MaterialVariant") then
+					local ok, enabled = pcall(function()
+						return obj.Enabled
+					end)
+					if not ok or enabled ~= false then
+						variants[obj.Name] = obj
+					end
 				end
 			end
-		end
+		end)
+	end
+	pcall(function()
+		scanRoot(game:GetService("MaterialService"))
 	end)
+	scanRoot(game)
 	return variants
 end
 
-local function partMaterialValues(part, materialVariants)
+local function allocTextureSlot(texId, texPool)
+	if type(texId) ~= "number" or texId <= 0 or not texPool then
+		return 0
+	end
+	for idx, existing in ipairs(texPool) do
+		if existing == texId then
+			return idx
+		end
+	end
+	if #texPool >= 8 then
+		return 0
+	end
+	table.insert(texPool, texId)
+	return #texPool
+end
+
+local function partMaterialValues(part, materialVariants, texPool)
 	local color = part.Color
 	local r, g, b = colorToLinear(color)
 	local materialName = part.Material.Name
@@ -1661,6 +1958,35 @@ local function partMaterialValues(part, materialVariants)
 		castsShadow = part.CastShadow
 	end)
 
+	local uvScale = 0.2
+	local packedTex1 = 0
+	local packedTex2 = 0
+	if compute and texPool then
+		pcall(function()
+			local variantName = part.MaterialVariant
+			if type(variantName) == "string" and variantName ~= "" and materialVariants[variantName] then
+				local variant = materialVariants[variantName]
+				local texInfo = compute:GetMaterialTextures(variant)
+				if type(texInfo) == "table" then
+					if type(texInfo.UVScale) == "number" and texInfo.UVScale > 0 then
+						uvScale = texInfo.UVScale
+					elseif type(variant.StudsPerTile) == "number" and variant.StudsPerTile > 0 then
+						uvScale = 1 / variant.StudsPerTile
+					end
+					local sAlbedo = allocTextureSlot(texInfo.Albedo, texPool)
+					local sNormal = allocTextureSlot(texInfo.Normal, texPool)
+					local sRough = allocTextureSlot(texInfo.RoughnessMap, texPool)
+					local sMetal = allocTextureSlot(texInfo.MetallicMap, texPool)
+					local sOrm = allocTextureSlot(texInfo.ORM, texPool)
+					local sEmissive = allocTextureSlot(texInfo.Emissive, texPool)
+					local sAo = allocTextureSlot(texInfo.AO, texPool)
+					packedTex1 = sAlbedo + sNormal * 16 + sRough * 256 + sMetal * 4096
+					packedTex2 = sOrm + sEmissive * 16 + sAo * 256
+				end
+			end
+		end)
+	end
+
 	local flags = patternId * 2 + (if castsShadow then 1 else 0)
 
 	return {
@@ -1676,6 +2002,10 @@ local function partMaterialValues(part, materialVariants)
 		opacity,
 		transmission,
 		flags,
+		uvScale,
+		packedTex1,
+		packedTex2,
+		0,
 	}
 end
 
@@ -1741,6 +2071,10 @@ local function terrainMaterialValues(terrain, matEnum)
 		1,
 		transmission,
 		flags,
+		0.2,
+		0,
+		0,
+		0,
 	}
 end
 
@@ -2082,6 +2416,7 @@ local function collectScene()
 	local builder = newSceneBuilder()
 	local materialVariants = collectMaterialVariants()
 	local materials = {}
+	local sceneTextures = {}
 	local lights = {}
 	local partCount = 0
 	local skipped = 0
@@ -2108,7 +2443,7 @@ local function collectScene()
 					partCount += 1
 				end
 			end
-		elseif object:IsA("BasePart") and object.Transparency < 0.999 then
+		elseif object:IsA("BasePart") and not object:IsA("NegateOperation") and object.Transparency < 0.999 then
 			local remaining = MAX_TRIANGLES - builder.TriangleCount
 			if remaining <= 0 then
 				skipped += 1
@@ -2124,7 +2459,7 @@ local function collectScene()
 				if emitted and emitted < 0 then
 					skipped += 1
 				elseif emitted and emitted > 0 then
-					local materialValues = partMaterialValues(object, materialVariants)
+					local materialValues = partMaterialValues(object, materialVariants, sceneTextures)
 					local materialOffset = #materials
 					for i = 1, MATERIAL_STRIDE do
 						materials[materialOffset + i] = materialValues[i] or 0
@@ -2276,6 +2611,7 @@ local function collectScene()
 		PartCount = partCount,
 		LightCount = lightCount,
 		LightDataOffset = lightDataOffset,
+		Textures = sceneTextures,
 	}
 end
 
@@ -2349,6 +2685,13 @@ local function cleanup(destroyInterface)
 				end)
 			end
 		end
+		if dummyTextureId then
+			pcall(function()
+				compute:DestroyTexture(dummyTextureId)
+			end)
+			dummyTextureId = nil
+		end
+		table.clear(boundTextures)
 		pcall(function()
 			compute:Destroy()
 		end)
@@ -2431,6 +2774,18 @@ local function applyScene(sceneData, releasePrevious)
 	scenePartCount = sceneData.PartCount
 	sceneLightCount = sceneData.LightCount or 0
 	sceneLightDataOffset = sceneData.LightDataOffset or 0
+	local sceneTexList = sceneData.Textures or {}
+	for slot = 1, 8 do
+		local texId = sceneTexList[slot] or dummyTextureId
+		if texId and boundTextures[slot] ~= texId then
+			local okTex = pcall(function()
+				compute:BindTexture(7 + slot, texId)
+			end)
+			if okTex then
+				boundTextures[slot] = texId
+			end
+		end
+	end
 	if releasePrevious then
 		for _, oldBuffer in ipairs(previous) do
 			if oldBuffer then
@@ -2562,7 +2917,8 @@ local function writePushConstants(camera)
 	buffer.writeu32(pushConstants, 0, WIDTH)
 	buffer.writeu32(pushConstants, 4, HEIGHT)
 	buffer.writeu32(pushConstants, 8, dispatchCounter)
-	buffer.writeu32(pushConstants, 12, currentBounces)
+	local focusQ = math.clamp(math.floor(FOCUS_DISTANCE + 0.5), 1, 1024)
+	buffer.writeu32(pushConstants, 12, bit32.bor(bit32.band(currentBounces, 0xff), bit32.lshift(focusQ, 8)))
 	buffer.writeu32(pushConstants, 16, sceneTriangleCount)
 	buffer.writeu32(pushConstants, 20, sceneUseBVH)
 	buffer.writef32(pushConstants, 24, lightingExposure())
@@ -2590,7 +2946,20 @@ local function writePushConstants(camera)
 	buffer.writeu32(pushConstants, 104, maxX)
 	buffer.writeu32(pushConstants, 108, maxY)
 	buffer.writeu32(pushConstants, 112, samples + 1)
-	buffer.writeu32(pushConstants, 116, bit32.bor(SUN_SHADOW_MODE, bit32.lshift(lastDispatchedSpp, 8)))
+	local flagsWord = SUN_SHADOW_MODE
+		+ (DOF_ENABLED and 2 or 0)
+		+ (ATMOSPHERE_ENABLED and 4 or 0)
+		+ (BLOOM_ENABLED and 8 or 0)
+		+ (SUBSURFACE_ENABLED and 16 or 0)
+	local apertureQ = math.clamp(math.floor(APERTURE * 100 + 0.5), 0, 255)
+	local fogQ = math.clamp(math.floor(FOG_DENSITY * (255 / 0.04) + 0.5), 0, 255)
+	local packedFlags = bit32.bor(
+		flagsWord,
+		bit32.lshift(bit32.band(lastDispatchedSpp, 0xff), 8),
+		bit32.lshift(apertureQ, 16),
+		bit32.lshift(fogQ, 24)
+	)
+	buffer.writeu32(pushConstants, 116, packedFlags)
 	buffer.writeu32(pushConstants, 120, sceneLightCount)
 	buffer.writeu32(pushConstants, 124, sceneLightDataOffset)
 	return compute:SetPushConstants(pushConstants)
@@ -2711,8 +3080,36 @@ function PathTracer.Start(surface)
 		return false, "GPUCompute is not available: " .. tostring(reason)
 	end
 
+	pcall(function()
+		local px = buffer.create(4)
+		buffer.writeu32(px, 0, 0xFFFFFFFF)
+		local tid = compute:CreateTexture(1, 1, px)
+		if type(tid) == "number" and tid > 0 then
+			dummyTextureId = tid
+		end
+	end)
+
+	local ptLayout = {
+		[0] = "StorageBuffer",
+		[1] = "StorageBuffer",
+		[2] = "StorageBuffer",
+		[3] = "StorageBuffer",
+		[4] = "StorageBuffer",
+		[5] = "StorageBuffer",
+		[6] = "StorageBuffer",
+		[7] = "StorageBuffer",
+		[8] = "SampledTexture",
+		[9] = "SampledTexture",
+		[10] = "SampledTexture",
+		[11] = "SampledTexture",
+		[12] = "SampledTexture",
+		[13] = "SampledTexture",
+		[14] = "SampledTexture",
+		[15] = "SampledTexture",
+	}
+
 	local compileOk, compiled, compileError = pcall(function()
-		return compute:CreatePipeline(SHADER_SOURCE, 8)
+		return compute:CreatePipeline(SHADER_SOURCE, ptLayout)
 	end)
 	if compileOk and compiled then
 		tracePipeline = compiled
@@ -2725,7 +3122,7 @@ function PathTracer.Start(surface)
 		compute:UsePipeline(tracePipeline)
 	else
 		local okFallback, compiledFallback, errFallback = pcall(function()
-			return compute:CompileShader(SHADER_SOURCE, 8)
+			return compute:CompileShader(SHADER_SOURCE, ptLayout)
 		end)
 		if not okFallback or not compiledFallback then
 			stopRendering(okFallback and errFallback or compiledFallback)
@@ -3000,6 +3397,13 @@ function PathTracer.GetSettings()
 		Denoise = DENOISE_ENABLED,
 		Adaptive = ADAPTIVE,
 		Exposure = EXPOSURE,
+		DepthOfField = DOF_ENABLED,
+		Aperture = APERTURE,
+		FocusDistance = FOCUS_DISTANCE,
+		Atmosphere = ATMOSPHERE_ENABLED,
+		FogDensity = FOG_DENSITY,
+		Bloom = BLOOM_ENABLED,
+		Subsurface = SUBSURFACE_ENABLED,
 	}
 end
 
@@ -3048,6 +3452,33 @@ function PathTracer.Configure(options)
 			EXPOSURE = nextExp
 			needsReset = true
 		end
+	end
+	if type(options.DepthOfField) == "boolean" then
+		DOF_ENABLED = options.DepthOfField
+		needsReset = true
+	end
+	if type(options.Aperture) == "number" then
+		APERTURE = math.clamp(options.Aperture, 0, 2.55)
+		needsReset = true
+	end
+	if type(options.FocusDistance) == "number" then
+		FOCUS_DISTANCE = math.clamp(options.FocusDistance, 1, 1024)
+		needsReset = true
+	end
+	if type(options.Atmosphere) == "boolean" then
+		ATMOSPHERE_ENABLED = options.Atmosphere
+		needsReset = true
+	end
+	if type(options.FogDensity) == "number" then
+		FOG_DENSITY = math.clamp(options.FogDensity, 0, 0.04)
+		needsReset = true
+	end
+	if type(options.Bloom) == "boolean" then
+		BLOOM_ENABLED = options.Bloom
+	end
+	if type(options.Subsurface) == "boolean" then
+		SUBSURFACE_ENABLED = options.Subsurface
+		needsReset = true
 	end
 
 	if active then

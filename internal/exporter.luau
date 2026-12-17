@@ -1396,6 +1396,7 @@ return {
 
 		syncGameSettings()
 		panel.Visible = true
+		UI.bringWindowToFront(panel)
 	end,
 
 	OpenFromHome = function(homeGui)
@@ -1406,6 +1407,7 @@ return {
 		panel.Parent = UI.isAlive(homeGui) and homeGui or UI.widgetOverlay()
 		syncGameSettings()
 		panel.Visible = true
+		UI.bringWindowToFront(panel)
 	end,
 
 	UseEditorOverlay = function()
@@ -1432,6 +1434,7 @@ return {
 		panel.Visible = not panel.Visible
 		if panel.Visible then
 			syncGameSettings()
+			UI.bringWindowToFront(panel)
 		end
 	end,
 

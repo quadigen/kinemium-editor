@@ -1606,14 +1606,17 @@ settingsSection("Path Tracing")
 settingsRowOrder += 1
 settingsContentHeight += UI.metrics.propertyRow
 
-local pathTracingEnabled = false
-local pathTracingActive = false
-local pathTracingPaused = false
+local rtUI = {
+	ptEnabled = false,
+	ptActive = false,
+	ptPaused = false,
+	ptCtrl = nil,
+}
 
 local function stopPathTracing()
 	PathTracer.Stop()
-	pathTracingActive = false
-	pathTracingPaused = false
+	rtUI.ptActive = false
+	rtUI.ptPaused = false
 	pathTracerLayer.Visible = false
 end
 
@@ -1632,8 +1635,8 @@ local function startPathTracing()
 	end
 	if not started then
 		PathTracer.Stop()
-		pathTracingActive = false
-		pathTracingPaused = false
+		rtUI.ptActive = false
+		rtUI.ptPaused = false
 		pathTracerLayer.Visible = false
 		UI.toast("viewport-pathtracer", {
 			type = "error",
@@ -1643,28 +1646,29 @@ local function startPathTracing()
 		return false
 	end
 
-	pathTracingActive = true
-	pathTracingPaused = false
+	rtUI.ptActive = true
+	rtUI.ptPaused = false
 	pathTracerLayer.Visible = true
 	return true
 end
 
-local pathContainer, pathTracerController
-pathContainer, pathTracerController = UI.checkbox(
+do
+local pathContainer
+pathContainer, rtUI.ptCtrl = UI.checkbox(
 	settingsContent,
 	"Path Tracing",
 	UDim2.fromOffset(0, 0),
-	pathTracingEnabled,
+	rtUI.ptEnabled,
 	function(value)
 		if value then
 			if startPathTracing() then
-				pathTracingEnabled = true
+				rtUI.ptEnabled = true
 			else
-				pathTracingEnabled = false
-				pathTracerController:SetValue(false, true)
+				rtUI.ptEnabled = false
+				rtUI.ptCtrl:SetValue(false, true)
 			end
 		else
-			pathTracingEnabled = false
+			rtUI.ptEnabled = false
 			stopPathTracing()
 		end
 	end,
@@ -1742,6 +1746,15 @@ pathTracerSlider("PT Samples / Frame", "SamplesPerDispatch", 1, 16, 1)
 pathTracerSlider("PT Exposure", "Exposure", 0.2, 3.0, 0.1)
 pathTracerCheckbox("PT Denoise", "Denoise")
 pathTracerCheckbox("PT Adaptive Quality", "Adaptive")
+
+pathTracerCheckbox("PT Depth of Field", "DepthOfField")
+pathTracerSlider("PT Aperture", "Aperture", 0.0, 1.5, 0.05)
+pathTracerSlider("PT Focus Distance", "FocusDistance", 4, 250, 2)
+pathTracerCheckbox("PT Atmosphere", "Atmosphere")
+pathTracerSlider("PT Fog Density", "FogDensity", 0.0, 0.04, 0.002)
+pathTracerCheckbox("PT Bloom", "Bloom")
+pathTracerCheckbox("PT Subsurface", "Subsurface")
+end
 
 settingsSection("Viewport")
 settingsCheckbox("Grid", "viewportGrid")
@@ -2109,21 +2122,21 @@ renderer.Pool.new("2d", function()
 		end
 
 		breadcrumb.Visible = not hasDocument and renderer.Dimension == "3D"
-		if pathTracingActive and not PathTracer.IsActive() then
-			pathTracingActive = false
-			pathTracingEnabled = false
+		if rtUI.ptActive and not PathTracer.IsActive() then
+			rtUI.ptActive = false
+			rtUI.ptEnabled = false
 			pathTracerLayer.Visible = false
-			pathTracerController:SetValue(false, true)
+			rtUI.ptCtrl:SetValue(false, true)
 		end
-		local pathTracerVisible = pathTracingActive
+		local pathTracerVisible = rtUI.ptActive
 			and not hasDocument
 			and panel.Visible
 			and rootOverlay.Enabled
 		pathTracerLayer.Visible = pathTracerVisible
-		if pathTracingActive then
+		if rtUI.ptActive then
 			local shouldPause = not pathTracerVisible
-			if shouldPause ~= pathTracingPaused then
-				pathTracingPaused = shouldPause
+			if shouldPause ~= rtUI.ptPaused then
+				rtUI.ptPaused = shouldPause
 				PathTracer.SetPaused(shouldPause)
 			end
 		end
