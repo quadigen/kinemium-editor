@@ -40,23 +40,6 @@ local menu = {
 	name = "File",
 	buttons = {
 		{
-			name = "Project Settings",
-			callback = function()
-				local ok, settings = pcall(require, "@internal/game_settings")
-				if not ok then
-					warn("Could not open Project Settings: " .. tostring(settings))
-					return
-				end
-				settings.openWindow()
-			end,
-		},
-		{
-			name = "Report Bug",
-			callback = function()
-				HttpService:OpenURL("https://github.com/quadigen/canary-recode/issues/new")
-			end,
-		},
-		{
 			name = "Import Object",
 			callback = function()
 				local file = dialog:PickFile()
@@ -130,14 +113,6 @@ local menu = {
 					})
 				end
 			end,
-		},
-		{
-			type = "separator",
-		},
-		{
-			name = "Exit",
-			route = not nativeExit and "exit" or nil,
-			callback = nativeExit and Exit.request or nil,
 		},
 	},
 }

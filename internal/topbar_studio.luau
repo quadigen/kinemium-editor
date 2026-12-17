@@ -2,11 +2,18 @@ if (IsServer or IsClient) or IsPlaytest then
 	return nil
 end
 
+local HttpService = game:GetService("HttpService")
 local Preferences = require("@internal/preferences")
 local UI = require("@internal/editor_ui")
 local plugin_marketplace = require("@internal/marketplace")
 local credits_page = require("@internal/credits")
 local user = require("@internal/user")
+local Project = game:GetService("Project")
+local nativeExit, exitEditor = pcall(function()
+	return Project.ExitEditor
+end)
+nativeExit = nativeExit and type(exitEditor) == "function"
+local Exit = require("@internal/editor_exit")
 
 local size = UDim2.new(0, 600, 0.6, 0)
 local position = UDim2.new(0.5, 0, 0.5, 0)
@@ -45,6 +52,17 @@ user(Settings_windowControls.pages.Settings, false)
 local category = {
 	name = "Editor",
 	buttons = {
+		{
+			name = "Report Bug",
+			callback = function()
+				HttpService:OpenURL("https://github.com/quadigen/canary-recode/issues/new")
+			end,
+		},
+		{
+			name = "Exit",
+			route = not nativeExit and "exit" or nil,
+			callback = nativeExit and Exit.request or nil,
+		},
 		{
 			name = "Settings",
 			callback = function()
