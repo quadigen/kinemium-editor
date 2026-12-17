@@ -3029,6 +3029,7 @@ function CodeEditor.new(parent)
 		Size = UDim2.new(1, 0, 1, -(TAB_STRIP_HEIGHT + STATUS_HEIGHT)),
 		Position = UDim2.fromOffset(0, TAB_STRIP_HEIGHT),
 		CodeEditor = true,
+		AutoClose = false,
 		Visible = false,
 		Active = true,
 		AutoIndent = true,
@@ -6808,8 +6809,14 @@ function CodeEditor:autoEnd(text, cursor)
 
 	local indent = string.match(prevLine, "^[ \t]*") or ""
 
+	local prevSuppress = self.suppressTextSync
+	self.suppressTextSync = true
 	box:ReplaceRange(cursor, cursor, "\n" .. indent .. closer)
 	box.CursorPosition = cursor
+	self.suppressTextSync = prevSuppress
+	self._cursorCache = cursor
+	self._cursorAt = os.clock()
+	self._selCacheAt = nil
 	self.lastText = box.Text
 end
 
@@ -6852,7 +6859,14 @@ function CodeEditor:autoEdit(newText, oldText, cursorParam)
 		if self.pendingCloser == cursor - 1 and after == typed then
 			if (closeBrackets and CLOSE_BRACKETS[typed] ~= nil) or (closeQuotes and QUOTES[typed]) then
 				self.pendingCloser = nil
+				local prevSuppress = self.suppressTextSync
+				self.suppressTextSync = true
 				box:ReplaceRange(cursor, cursor + 1, "")
+				box.CursorPosition = cursor
+				self.suppressTextSync = prevSuppress
+				self._cursorCache = cursor
+				self._cursorAt = os.clock()
+				self._selCacheAt = nil
 				self.lastText = box.Text
 
 				return true
@@ -6886,8 +6900,14 @@ function CodeEditor:autoEdit(newText, oldText, cursorParam)
 			return
 		end
 
+		local prevSuppress = self.suppressTextSync
+		self.suppressTextSync = true
 		box:ReplaceRange(cursor, cursor, OPEN_BRACKETS[typed] or typed)
 		box.CursorPosition = cursor
+		self.suppressTextSync = prevSuppress
+		self._cursorCache = cursor
+		self._cursorAt = os.clock()
+		self._selCacheAt = nil
 		self.pendingCloser = cursor
 		self.lastText = box.Text
 
@@ -6918,7 +6938,14 @@ function CodeEditor:autoEdit(newText, oldText, cursorParam)
 				or (closeQuotes and QUOTES[removed] and removed == after)
 			)
 		then
+			local prevSuppress = self.suppressTextSync
+			self.suppressTextSync = true
 			box:ReplaceRange(cursor, cursor + 1, "")
+			box.CursorPosition = cursor
+			self.suppressTextSync = prevSuppress
+			self._cursorCache = cursor
+			self._cursorAt = os.clock()
+			self._selCacheAt = nil
 			self.lastText = box.Text
 
 			return true
@@ -7941,7 +7968,11 @@ function CodeEditor:wireEditor()
 			text = self.lastText
 		end
 
-		local autoChanged = self:autoEdit(text, previousText, cursorPos)
+		local actualCursor = self.TextBox.CursorPosition
+		self._cursorCache = actualCursor
+		self._cursorAt = os.clock()
+		self._selCacheAt = nil
+		local autoChanged = self:autoEdit(text, previousText, actualCursor)
 
 		if self.activeDocument ~= nil then
 			self.activeDocument.source = text
