@@ -41,7 +41,6 @@ local function createConsole()
 	local COMMANDBAR_HEIGHT = COMMANDBAR_GAP + UI.metrics.inputHeight + COMMANDBAR_BOTTOM
 	local POLL_INTERVAL = 0.15
 	local SEARCH_DELAY = 0.14
-	local OVERSCAN = 6
 
 	local KIND_COLORS = {
 		Log = colors.text,
@@ -649,8 +648,6 @@ local function createConsole()
 		end
 	end
 
-	local renderedFirst = -1
-	local renderedLast = -1
 	local renderVersion = 0
 	local boundVersion = -1
 	local rendering = false
@@ -660,48 +657,18 @@ local function createConsole()
 		if rendering or not panel.Visible or not content.Visible then
 			return
 		end
-		local size = scroll.AbsoluteSize
-		if size.Y <= 0 then
-			for _, slot in ipairs(rowPool) do
-				slot.node = nil
-				slot.row.Visible = false
-			end
+		if not force and boundVersion == renderVersion then
 			return
 		end
 		rendering = true
-		local fromY = math.max(0, scroll.CanvasPosition.Y - ROW_HEIGHT * OVERSCAN)
-		local toY = scroll.CanvasPosition.Y + size.Y + ROW_HEIGHT * OVERSCAN
-		local lo, hi = 1, #visibleRows
-		while lo <= hi do
-			local mid = (lo + hi) // 2
-			local item = visibleRows[mid]
-			if item.y + item.height < fromY then
-				lo = mid + 1
-			else
-				hi = mid - 1
-			end
-		end
-		local first = lo
-		local last = first - 1
-		for i = first, #visibleRows do
-			if visibleRows[i].y > toY then
-				break
-			end
-			last = i
-		end
-		if not force and first == renderedFirst and last == renderedLast and boundVersion == renderVersion then
-			rendering = false
-			return
-		end
-		renderedFirst, renderedLast = first, last
 		boundVersion = renderVersion
-		local needed = math.max(0, last - first + 1)
-		while #rowPool < needed do
+		while #rowPool < #visibleRows do
 			rowPool[#rowPool + 1] = createRowSlot()
 		end
 		for index, slot in ipairs(rowPool) do
-			if index <= needed then
-				bindRow(slot, visibleRows[first + index - 1], first + index - 1)
+			local record = visibleRows[index]
+			if record then
+				bindRow(slot, record, index - 1)
 			else
 				slot.node = nil
 				slot.binding = nil
