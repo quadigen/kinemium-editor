@@ -65,15 +65,15 @@ local function createConsole()
 
 	local activeFilter = "All"
 	local searchQuery = ""
+	local collapseRepeats = false
 	local entries = {}
 	local visibleRows = {}
-	local rowPool = {}
+	local rowMap = {}
 	local lastSeenCount = 0
 	local historyGeneration = LogService.HistoryGeneration
 	local commandHistory = {}
 	local historyIndex = 0
 	local rebuild
-	local renderViewport
 
 	local gui = UI.widgetOverlay()
 
@@ -100,11 +100,12 @@ local function createConsole()
 
 	local BUTTON_WIDTH, PAD = 52, 6
 	local FILTER_SIZE = UI.metrics.buttonHeight
+	local COLLAPSE_SIZE = UI.metrics.buttonHeight
 	local search = UI.input(
 		content,
 		"Search…",
 		UDim2.fromOffset(PAD, 4),
-		UDim2.new(1, -(BUTTON_WIDTH + FILTER_SIZE + PAD * 4), 0, UI.metrics.inputHeight),
+		UDim2.new(1, -(BUTTON_WIDTH + FILTER_SIZE + COLLAPSE_SIZE + PAD * 5), 0, UI.metrics.inputHeight),
 		{ textSize = tokens.type.small }
 	)
 
@@ -186,6 +187,25 @@ local function createConsole()
 		filterMenu = { backdrop = backdrop, popup = popup }
 	end
 
+	local collapseButton, collapseRecord
+	local function updateCollapseButton()
+		UI.setButtonState(collapseRecord, collapseRepeats and "selected" or nil)
+	end
+
+	collapseButton, collapseRecord = UI.iconButton(
+		content,
+		"builtin://icons/UIStackLayout.svg",
+		UDim2.new(1, -(PAD * 3 + BUTTON_WIDTH + FILTER_SIZE + COLLAPSE_SIZE), 0, 4),
+		UDim2.fromOffset(COLLAPSE_SIZE, UI.metrics.buttonHeight),
+		function()
+			collapseRepeats = not collapseRepeats
+			updateCollapseButton()
+			rebuild(false)
+		end,
+		{ iconSize = 14 }
+	)
+	UI.tooltip(collapseButton, "Collapse repeated logs", { placement = "below" })
+
 	filterButton, filterRecord = UI.iconButton(
 		content,
 		"builtin://global-icons/filter.svg",
@@ -216,10 +236,13 @@ local function createConsole()
 		Size = UDim2.new(1, -inset * 2, 1, -(TOOLBAR_HEIGHT + COMMANDBAR_HEIGHT)),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
+		CanvasPosition = Vector2.new(0, 0),
+		CanvasSize = UDim2.new(1, 0, 0, 0),
+		ScrollingEnabled = true,
+		VirtualizedScrolling = false,
 		ScrollBarThickness = 5,
 		ScrollBarImageColor3 = tokens.color.subtext,
 		ScrollBarImageTransparency = 0.4,
-		CanvasSize = UDim2.new(0, 0, 0, 0),
 		ClipsDescendants = true,
 	}, content)
 	UI.corner(scroll, tokens.radius.md)
@@ -457,52 +480,89 @@ local function createConsole()
 		scroll.CanvasPosition = Vector2.new(0, math.max(0, scroll.CanvasSize.Y.Offset - scroll.AbsoluteSize.Y))
 	end
 
-	local function appendNode(model, node, depth, y)
+	local function appendNode(model, node, depth, y, repeats, displayTime)
 		if #model >= MAX_VISIBLE_ROWS then
 			return y
 		end
 		local height = node.type == "chunk" and TEXT_ROW_HEIGHT or ROW_HEIGHT
-		model[#model + 1] = { node = node, depth = depth, y = y, height = height }
+		model[#model + 1] = {
+			node = node,
+			depth = depth,
+			y = y,
+			height = height,
+			repeats = repeats or 1,
+			displayTime = displayTime,
+		}
 		return y + height
+	end
+
+	local function canCollapseEntries(previous, current)
+		return collapseRepeats
+			and previous ~= nil
+			and not previous.truncated
+			and not current.truncated
+			and previous.kind == current.kind
+			and previous.value == current.value
 	end
 
 	local function rebuildModel()
 		local model = {}
 		local y = 0
 		local remainingRoots = 0
+		local lastRoot = nil
 		for _, entry in ipairs(entries) do
 			if passes(entry) then
-				remainingRoots += 1
+				if not canCollapseEntries(lastRoot, entry) then
+					remainingRoots += 1
+					lastRoot = entry
+				end
 			end
 		end
+		lastRoot = nil
+		local lastRootRecord = nil
 		for _, entry in ipairs(entries) do
 			if passes(entry) then
-				remainingRoots -= 1
-				y = appendNode(model, entry, 0, y)
-				if entry.expanded then
-					local stack = { { node = entry, depth = 0, index = 1 } }
-					while #stack > 0 and #model < MAX_VISIBLE_ROWS - remainingRoots do
-						local top = stack[#stack]
-						local parent = top.node
-						local children = parent.children or {}
-						if top.index <= #children then
-							local child = children[top.index]
-							top.index += 1
-							y = appendNode(model, child, top.depth + 1, y)
-							if child.expanded and child.canExpand then
-								stack[#stack + 1] = { node = child, depth = top.depth + 1, index = 1 }
-							end
-						elseif parent.hasMore and not top.moreShown then
-							top.moreShown = true
-							y = appendNode(model, {
-								type = "more",
-								text = "Show next "
+				if canCollapseEntries(lastRoot, entry) and lastRootRecord then
+					lastRootRecord.repeats += 1
+					lastRootRecord.displayTime = entry.time
+				else
+					remainingRoots -= 1
+					y = appendNode(model, entry, 0, y, 1, entry.time)
+					lastRoot = entry
+					lastRootRecord = model[#model]
+					if entry.expanded then
+						local stack = { { node = entry, depth = 0, index = 1 } }
+						while #stack > 0 and #model < MAX_VISIBLE_ROWS - remainingRoots do
+							local top = stack[#stack]
+							local parent = top.node
+							local children = parent.children or {}
+							if top.index <= #children then
+								local child = children[top.index]
+								top.index += 1
+								y = appendNode(model, child, top.depth + 1, y)
+								if child.expanded and child.canExpand then
+									stack[#stack + 1] = { node = child, depth = top.depth + 1, index = 1 }
+								end
+							elseif parent.hasMore and not top.moreShown then
+								top.moreShown = true
+								local moreText = "Show next "
 									.. (typeof(parent.value) == "table" and TABLE_PAGE_SIZE or TEXT_PAGE_SIZE)
-									.. " items…",
-								parent = parent,
-							}, top.depth + 1, y)
-						else
-							stack[#stack] = nil
+									.. " items…"
+								local moreNode = parent.moreNode
+								if not moreNode then
+									moreNode = {
+										type = "more",
+										text = moreText,
+										parent = parent,
+									}
+									parent.moreNode = moreNode
+								else
+									moreNode.text = moreText
+								end
+								y = appendNode(model, moreNode, top.depth + 1, y)
+							else
+								stack[#stack] = nil
+							end
 						end
 					end
 				end
@@ -528,7 +588,7 @@ local function createConsole()
 		rebuild(false)
 	end
 
-	local function createRowSlot()
+	local function createRow(node)
 		local row = UI.create("TextButton", {
 			Name = "Row",
 			Text = "",
@@ -540,7 +600,7 @@ local function createConsole()
 			AutoButtonColor = false,
 			Active = true,
 			Selectable = true,
-			Visible = false,
+			Visible = true,
 			ClipsDescendants = true,
 		}, scroll)
 		local arrow = UI.image(
@@ -559,6 +619,26 @@ local function createConsole()
 			tokens.type.small,
 			colors.subtext
 		)
+		local repeatBadge = UI.frame(
+			row,
+			UDim2.fromOffset(MESSAGE_X, math.floor((ROW_HEIGHT - 16) / 2)),
+			UDim2.fromOffset(28, 16),
+			colors.accent,
+			8
+		)
+		repeatBadge.Name = "RepeatBadge"
+		repeatBadge.Visible = false
+		local repeatLabel = UI.label(
+			repeatBadge,
+			"",
+			UDim2.fromOffset(6, 0),
+			UDim2.new(1, -12, 1, 0),
+			tokens.type.caption,
+			colors.primaryForeground or colors.text
+		)
+		repeatLabel.TextXAlignment = Enum.TextXAlignment.Center
+		repeatLabel.TextYAlignment = Enum.TextYAlignment.Center
+		repeatLabel.TextTruncate = Enum.TextTruncate.None
 		local message = UI.label(
 			row,
 			"",
@@ -569,21 +649,21 @@ local function createConsole()
 		)
 		if UI.registerFocusable then UI.registerFocusable(row) end
 		if UI.setAccessibleName then UI.setAccessibleName(row, "Console entry") end
-		local focusStroke = UI.focusRing(row, { color = colors.focus, thickness = UI.metrics.ringWidth or 2 })
+		UI.focusRing(row, { color = colors.focus, thickness = UI.metrics.ringWidth or 2 })
 		local slot = {
 			row = row,
 			arrow = arrow,
 			icon = icon,
 			timestamp = timestamp,
+			repeatBadge = repeatBadge,
+			repeatLabel = repeatLabel,
 			message = message,
-			node = nil,
+			node = node,
+			index = 0,
 			hovering = false,
 		}
 		row.Activated:Connect(function()
-			local current = slot.node
-			if current then
-				toggleNode(current)
-			end
+			toggleNode(node)
 		end)
 		row.MouseEnter:Connect(function()
 			slot.hovering = true
@@ -591,23 +671,16 @@ local function createConsole()
 		end)
 		row.MouseLeave:Connect(function()
 			slot.hovering = false
-			local binding = slot.binding
-			if binding then
-				row.BackgroundColor3 = binding.index % 2 == 0 and tokens.color.rowEven or tokens.color.rowOdd
-			end
+			row.BackgroundColor3 = slot.index % 2 == 0 and tokens.color.rowEven or tokens.color.rowOdd
 		end)
 		return slot
 	end
 
-	local function bindRow(slot, record, index)
+	local function updateRow(slot, record, index)
 		local node = record.node
 		local depth = record.depth
 		local row = slot.row
-		if slot.node ~= node then
-			slot.hovering = false
-		end
-		slot.node = node
-		slot.binding = { index = index }
+		slot.index = index
 		row.Visible = true
 		row.Position = UDim2.fromOffset(1, record.y)
 		row.Size = UDim2.new(1, -2, 0, record.height)
@@ -631,15 +704,35 @@ local function createConsole()
 		slot.timestamp.Visible = isEntry
 		if isEntry then
 			slot.icon.Image = KIND_ICONS[node.kind]
-			slot.timestamp.Text = node.time
+			slot.timestamp.Text = record.displayTime or node.time
 		end
 
-		local x = isEntry and MESSAGE_X or 26 + indent
+		local repeats = isEntry and (record.repeats or 1) or 1
+		local badgeWidth = 0
+		if repeats > 1 then
+			local badgeText = tostring(repeats) .. "x"
+			badgeWidth = math.max(24, #badgeText * 7 + 12)
+			slot.repeatBadge.Visible = true
+			slot.repeatBadge.Position = UDim2.fromOffset(MESSAGE_X, math.floor((record.height - 16) / 2))
+			slot.repeatBadge.Size = UDim2.fromOffset(badgeWidth, 16)
+			slot.repeatBadge.BackgroundColor3 = colors.accent
+			slot.repeatLabel.TextColor3 = colors.primaryForeground or colors.text
+			slot.repeatLabel.Text = badgeText
+		else
+			slot.repeatBadge.Visible = false
+		end
+
+		local x = isEntry and (MESSAGE_X + (badgeWidth > 0 and (badgeWidth + 6) or 0)) or 26 + indent
 		slot.message.Position = UDim2.fromOffset(x, 2)
 		slot.message.Size = UDim2.new(1, -x - 8, 0, record.height - 4)
 		slot.message.TextColor3 = isEntry and node.color or (node.type == "more" and colors.accent or colors.text)
-		slot.message.Text = node.text .. (isEntry and node.repeats > 1 and ("  (" .. node.repeats .. " repeats)") or "")
-		if UI.setAccessibleName then UI.setAccessibleName(slot.row, slot.message.Text) end
+		slot.message.Text = node.text
+		if UI.setAccessibleName then
+			UI.setAccessibleName(
+				slot.row,
+				repeats > 1 and (slot.message.Text .. " (" .. repeats .. " repeats)") or slot.message.Text
+			)
+		end
 		slot.message.TextWrapped = node.type == "chunk"
 		if node.type == "chunk" then
 			slot.message.TextYAlignment = Enum.TextYAlignment.Top
@@ -648,78 +741,45 @@ local function createConsole()
 		end
 	end
 
-	local renderVersion = 0
-	local boundVersion = -1
-	local rendering = false
-	local pendingRebuild = false
-
-	renderViewport = function(force)
-		if rendering or not panel.Visible or not content.Visible then
-			return
-		end
-		if not force and boundVersion == renderVersion then
-			return
-		end
-		rendering = true
-		boundVersion = renderVersion
-		while #rowPool < #visibleRows do
-			rowPool[#rowPool + 1] = createRowSlot()
-		end
-		for index, slot in ipairs(rowPool) do
-			local record = visibleRows[index]
-			if record then
-				bindRow(slot, record, index - 1)
-			else
-				slot.node = nil
-				slot.binding = nil
-				slot.row.Visible = false
-			end
-		end
-		rendering = false
-	end
-
 	rebuild = function(stickToBottom, resetPosition)
-		if not panel.Visible or not content.Visible then
-			pendingRebuild = true
-			return
-		end
-		pendingRebuild = false
 		local oldY = resetPosition and 0 or scroll.CanvasPosition.Y
 		local height = rebuildModel()
-		renderVersion += 1
-		scroll.CanvasSize = UDim2.fromOffset(0, height)
+		scroll.CanvasSize = UDim2.new(1, 0, 0, height)
+		local activeNodes = {}
+		for index, record in ipairs(visibleRows) do
+			local node = record.node
+			activeNodes[node] = true
+			local slot = rowMap[node]
+			if not slot then
+				slot = createRow(node)
+				rowMap[node] = slot
+			end
+			updateRow(slot, record, index - 1)
+		end
+		for node, slot in pairs(rowMap) do
+			if not activeNodes[node] then
+				slot.row:Destroy()
+				rowMap[node] = nil
+			end
+		end
 		if stickToBottom then
 			scrollToBottom()
 		else
 			local maximum = math.max(0, height - scroll.AbsoluteSize.Y)
 			scroll.CanvasPosition = Vector2.new(0, math.clamp(oldY, 0, maximum))
 		end
-		renderViewport(true)
 	end
 
-	scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
-		renderViewport(false)
-	end)
 	scroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-		renderViewport(true)
+		local maximum = math.max(0, scroll.CanvasSize.Y.Offset - scroll.AbsoluteSize.Y)
+		if scroll.CanvasPosition.Y > maximum then
+			scroll.CanvasPosition = Vector2.new(0, maximum)
+		end
 	end)
 
 	local function appendBatch(batch)
 		for _, node in ipairs(batch) do
-			local previous = entries[#entries]
-			if
-				previous
-				and not previous.truncated
-				and not node.truncated
-				and previous.kind == node.kind
-				and previous.value == node.value
-			then
-				previous.repeats += 1
-				previous.timestamp = node.timestamp
-				previous.time = node.time
-			else
-				entries[#entries + 1] = node
-			end
+			entries[#entries + 1] = node
 		end
 		local excess = #entries - MAX_ENTRIES
 		if excess > 0 then
@@ -932,8 +992,8 @@ local function createConsole()
 			closeFilterMenu()
 			search:ReleaseFocus()
 			command:ReleaseFocus()
-		elseif pendingRebuild then
-			rebuild(isNearBottom())
+		else
+			poll()
 		end
 		if terminalPage then
 			Terminal.SetActive(panel.Visible and terminalPage.Visible, panel.Visible and not wasVisible)
@@ -949,6 +1009,7 @@ local function createConsole()
 		connection:Disconnect()
 		heartbeat:Disconnect()
 		closeFilterMenu()
+		table.clear(rowMap)
 		if currentConsole and currentConsole.window == panel then
 			currentConsole = nil
 		end
