@@ -8,6 +8,7 @@ local defaults = {
 	appearanceDensity = "Theme Default",
 	appearanceTextSize = "Theme Default",
 	widgetBackdrops = false,
+	allowThemeCode = false,
 	monochrome = false,
 	reduceMotion = false,
 	pageZoom = "100%",

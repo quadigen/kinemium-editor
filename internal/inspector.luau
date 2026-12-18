@@ -242,7 +242,7 @@ local TOGGLE_INFO = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirect
 
 local outerLayout = UI.create("UIListLayout", {
 	SortOrder = Enum.SortOrder.LayoutOrder,
-	Padding = UDim.new(0, BUBBLE_GAP),
+	Padding = UDim.new(0, UI.variant("group") == "card" and BUBBLE_GAP or 0),
 }, list)
 
 local animations = {}
@@ -3173,16 +3173,20 @@ local function createCategoryBubble(parent, object, category, group, order)
 
 	local startHeight = heights[category] or targetHeight
 
+	local groupVariant = UI.variant("group")
+
 	local bubble = UI.group(parent, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, startHeight), {
 		color = tokens.color.panel,
-		radius = tokens.radius.md,
+		radius = groupVariant == "card" and tokens.radius.md or 0,
 	})
 
 	bubble.Name = category .. "Category"
 	bubble.LayoutOrder = order
 	bubble.ClipsDescendants = true
 
-	UI.stroke(bubble, tokens.color.border, 1, 0)
+	if groupVariant == "card" then
+		UI.stroke(bubble, tokens.color.border, 1, 0)
+	end
 
 	local layout = Instance.new("UIListLayout")
 	layout.FillDirection = Enum.FillDirection.Vertical
@@ -3213,7 +3217,9 @@ local function createCategoryBubble(parent, object, category, group, order)
 			setCanvas(true)
 		end,
 		{
-			color = tokens.color.panelRaised,
+			color = groupVariant == "flat" and tokens.color.surfaceAlt
+				or groupVariant == "bare" and tokens.color.panel
+				or tokens.color.panelRaised,
 			hoverColor = tokens.color.hover,
 			textSize = tokens.type.small,
 			textColor = tokens.color.text,
@@ -3272,12 +3278,16 @@ local function setListCanvasHeight(height)
 end
 
 local function createEmptyMessage(text)
+	local groupVariant = UI.variant("group")
+
 	local empty = UI.group(list, UDim2.fromOffset(0, 0), UDim2.new(1, -8, 0, 44), {
 		color = tokens.color.panel,
-		radius = tokens.radius.md,
+		radius = groupVariant == "card" and tokens.radius.md or 0,
 	})
 
-	UI.stroke(empty, tokens.color.border, 1, 0)
+	if groupVariant == "card" then
+		UI.stroke(empty, tokens.color.border, 1, 0)
+	end
 
 	UI.label(empty, text, UDim2.fromOffset(10, 12), UDim2.new(1, -20, 0, 20), tokens.type.small, colors.subtext)
 
@@ -3290,6 +3300,8 @@ local function rebuildUnchecked(object, visible)
 	end
 
 	rebuilding = true
+
+	outerLayout.Padding = UDim.new(0, UI.variant("group") == "card" and BUBBLE_GAP or 0)
 
 	UI.closeDropdown(true)
 
@@ -3427,6 +3439,7 @@ end
 
 local lastRuntimeRole
 local lastSelectedCount
+local lastLayoutKey = ""
 renderer.Pool.new("2d", function()
 	if not UI.isAlive(panel) then
 		return
@@ -3446,6 +3459,12 @@ renderer.Pool.new("2d", function()
 		objectPreview.clear()
 		lastStructure = ""
 		signatureClock = SIGNATURE_INTERVAL
+	end
+
+	local layoutKey = UI.variant("group") .. "|" .. UI.variant("property") .. "|" .. UI.variant("input")
+	if layoutKey ~= lastLayoutKey then
+		lastLayoutKey = layoutKey
+		lastStructure = ""
 	end
 	objectPreview.update(
 		list,

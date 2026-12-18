@@ -87,7 +87,18 @@ return function(ctx)
 		local activeText = options.activeTabTextColor or colors.text
 		local inactiveText = options.inactiveTabTextColor or colors.muted
 
+		local tabVariant = options.tabVariant or UI.variant("tabs")
+		local tabRadiusEff = tabRadius
+
+		if options.tabTop == nil and tabVariant ~= "fillet" then
+			tabTop = 0
+		end
+
 		local tabHeight = barHeight - tabTop
+
+		if options.tabRadius == nil and tabVariant ~= "fillet" then
+			tabRadiusEff = 0
+		end
 
 		local container = nil
 		local bar = options.barFrame
@@ -127,7 +138,7 @@ return function(ctx)
 
 		local indicator =
 			UI.tabShape(bar, UDim2.fromOffset(startX, tabTop), UDim2.fromOffset(0, tabHeight), activeTabColor, {
-				radius = tabRadius,
+				radius = tabRadiusEff,
 				filletRadius = filletRadius,
 				barColor = barColor,
 				accentColor = options.tabAccentColor,
@@ -135,6 +146,16 @@ return function(ctx)
 
 		indicator.Name = "TabIndicator"
 		indicator.Visible = false
+
+		local underline = UI.frame(
+			bar,
+			UDim2.new(0, startX, 1, -2),
+			UDim2.new(0, 0, 0, 2),
+			options.tabAccentColor or UI.tokens.color.accent,
+			0
+		)
+		underline.Name = "TabUnderline"
+		underline.Visible = false
 
 		local function getTabName(tab)
 			if type(tab) == "table" then
@@ -195,12 +216,13 @@ return function(ctx)
 				end
 
 				data.label.TextColor3 = inactiveText:Lerp(activeText, data.activeAlpha)
-				data.button.BackgroundTransparency = 1 - data.hoverAlpha
+				data.button.BackgroundTransparency = tabVariant == "underline" and 1 or (1 - data.hoverAlpha)
 			end
 
 			local current = selectedTab and tabButtons[selectedTab]
 
-			indicator.Visible = current ~= nil
+			indicator.Visible = current ~= nil and tabVariant ~= "underline"
+			underline.Visible = current ~= nil and tabVariant == "underline"
 			if current then
 
 				if snap then
@@ -218,6 +240,8 @@ return function(ctx)
 
 				indicator.Position = UDim2.fromOffset(anim.x, tabTop)
 				indicator.Size = UDim2.fromOffset(anim.w, tabHeight)
+				underline.Position = UDim2.new(0, anim.x, 1, -2)
+				underline.Size = UDim2.new(0, anim.w, 0, 2)
 			end
 
 			anim.snap = false
@@ -339,6 +363,92 @@ return function(ctx)
 			wake()
 		end
 
+		local function applyTabVariant(nextVariant)
+			if nextVariant then
+				tabVariant = nextVariant
+			end
+
+			if options.tabTop == nil then
+				tabTop = tabVariant == "fillet" and 4 or 0
+			end
+
+			tabHeight = barHeight - tabTop
+
+			if options.tabRadius == nil then
+				tabRadiusEff = tabVariant == "fillet" and tabRadius or 0
+			end
+
+			local indicatorCorner = indicator:FindFirstChildOfClass("UISquircle")
+				or indicator:FindFirstChildOfClass("UICorner")
+				or UI.corner(indicator, tabRadiusEff)
+			UI.setCornerRadius(indicatorCorner, tabRadiusEff)
+
+			for _, side in ipairs({ "FilletLeft", "FilletRight" }) do
+				local fillet = indicator:FindFirstChild(side)
+				if fillet then
+					fillet.Visible = tabVariant == "fillet"
+				end
+			end
+
+			underline.Visible = false
+			underline.BackgroundColor3 = options.tabAccentColor or UI.tokens.color.accent
+
+			for _, data in pairs(tabButtons) do
+				data.button.Position = UDim2.fromOffset(data.x, tabTop)
+				data.button.Size = UDim2.fromOffset(data.width, tabHeight)
+
+				local corner = data.button:FindFirstChildOfClass("UISquircle")
+					or data.button:FindFirstChildOfClass("UICorner")
+					or UI.corner(data.button, tabRadiusEff)
+				UI.setCornerRadius(corner, tabRadiusEff)
+			end
+
+			anim.snap = true
+			wake()
+		end
+
+		function controller.setBarHeight(height)
+			if type(height) == "number" and height > 0 then
+				barHeight = height
+				applyTabVariant(tabVariant)
+			end
+		end
+
+		function controller.setStartX(x)
+			if type(x) ~= "number" then
+				return
+			end
+
+			startX = x
+			local cursor = x
+
+			for _, tab in ipairs(tabs) do
+				local name = getTabName(tab)
+				local data = tabButtons[name]
+
+				if data and not detached[name] then
+					data.x = cursor
+					data.button.Position = UDim2.fromOffset(cursor, tabTop)
+					cursor += data.width + tabGap
+				end
+			end
+
+			anim.snap = true
+			wake()
+		end
+
+		function controller.setVariant(variant)
+			applyTabVariant(variant)
+		end
+
+		applyTabVariant(tabVariant)
+
+		UI.registerLayoutRestyler(bar, function(layout)
+			if not options.tabVariant then
+				applyTabVariant(layout.tabs or tabVariant)
+			end
+		end)
+
 		local x = startX
 
 		for index, tab in ipairs(tabs) do
@@ -383,7 +493,7 @@ return function(ctx)
 					textColor = inactiveText,
 					textSize = options.tabTextSize or UI.tokens.type.small,
 					textY = 0,
-					radius = tabRadius,
+					radius = tabRadiusEff,
 					border = false,
 					paddingX = tabPaddingX,
 				}

@@ -53,6 +53,39 @@ return function(ctx)
 			BorderSizePixel = 0,
 		}, row)
 
+		local wasDefaultSize = size == nil
+
+		local function applyPropertyVariant(layout)
+			local variant = options.variant or (layout and layout.property) or UI.variant("property")
+			local panelHeight = UI.metrics.propertyRow
+
+			if variant == "stacked" then
+				label.Position = UDim2.fromOffset(padding, 1)
+				label.Size = UDim2.new(1, -padding * 2, 0, 15)
+				holder.Position = UDim2.fromOffset(padding, 18)
+				holder.Size = UDim2.new(1, -padding * 2, 0, math.max(panelHeight - 2, 4))
+
+				if wasDefaultSize then
+					row.Size = UDim2.new(1, 0, 0, panelHeight + 18)
+				end
+			else
+				label.Position = UDim2.fromOffset(padding, 0)
+				label.Size = labelSize
+				holder.Position = areaPosition
+				holder.Size = areaSize
+
+				if wasDefaultSize then
+					row.Size = UDim2.new(1, 0, 0, panelHeight)
+				end
+			end
+		end
+
+		applyPropertyVariant(UI.tokens.layout)
+
+		if options.variant == nil then
+			UI.registerLayoutRestyler(row, applyPropertyVariant)
+		end
+
 		local controller = {
 			frame = row,
 			label = label,

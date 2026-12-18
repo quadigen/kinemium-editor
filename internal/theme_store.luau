@@ -6,8 +6,10 @@ return function(UI)
 	local STORAGE_KEY = "Editor.customThemes.v1"
 	local FORMAT = "kinemium-theme"
 	local VERSION = 1
-	local MAX_FILE_BYTES = 128 * 1024
+	local MAX_FILE_BYTES = 512 * 1024
 	local MAX_THEMES = 48
+	local MAX_COMPONENTS = 8
+	local MAX_COMPONENT_BYTES = 96 * 1024
 	local DEFAULT = UI.getThemeSpec("Dark")
 	local custom = {}
 	local builtin = {}
@@ -15,19 +17,17 @@ return function(UI)
 		builtin[name] = true
 	end
 
-	local fonts = {
-		"Montserrat-Regular.ttf",
-		"Roboto-Regular.ttf",
-		"SourceSans3-Regular.ttf",
-		"Nunito-Regular.ttf",
-		"Ubuntu-Regular.ttf",
-		"Arimo-Regular.ttf",
-		"GoogleSansCode-Regular.ttf",
-		"RobotoMono-Regular.ttf",
-	}
-	local allowedFonts = {}
-	for _, filename in ipairs(fonts) do
-		allowedFonts["builtin://fonts/" .. filename] = true
+	local function validFontFamily(family)
+		if UI.isValidFontFamily then
+			return UI.isValidFontFamily(family)
+		end
+
+		if type(family) ~= "string" then
+			return false
+		end
+
+		local lower = family:lower()
+		return lower:sub(-4) == ".ttf" or lower:sub(-4) == ".otf"
 	end
 	local weights = {
 		Thin = true,
@@ -112,6 +112,7 @@ return function(UI)
 			font = {},
 			window = {},
 			backdrop = {},
+			layout = {},
 			preserveColors = true,
 		}
 		for _, section in ipairs({ "color", "space", "radius", "type" }) do
@@ -163,8 +164,8 @@ return function(UI)
 			end
 		end
 		local family = font.family or DEFAULT.font.family
-		if not allowedFonts[family] then
-			return nil, "Font must be a supported built-in font"
+		if not validFontFamily(family) then
+			return nil, "Font must be a built-in, project, or file-path TTF/OTF font"
 		end
 		local weight = font.weight or Enum.FontWeight.Regular
 		local style = font.style or Enum.FontStyle.Normal
@@ -269,6 +270,75 @@ return function(UI)
 			end
 			result.backdrop[key] = value
 		end
+
+		if source.layout ~= nil and type(source.layout) ~= "table" then
+			return nil, "Layout options must be an object"
+		end
+		local layout = source.layout or {}
+		local allowedVariants = UI.layoutVariants or {}
+		for key in pairs(layout) do
+			if DEFAULT.layout[key] == nil then
+				return nil, "Unknown layout option: " .. tostring(key)
+			end
+		end
+		for key, defaultValue in pairs(DEFAULT.layout) do
+			local value = layout[key]
+			if value == nil then
+				value = defaultValue
+			end
+			local allowed = allowedVariants[key] or {}
+			local valid = false
+			for _, variant in ipairs(allowed) do
+				if variant == value then
+					valid = true
+					break
+				end
+			end
+			if not valid then
+				return nil, "Unknown layout variant: " .. key .. "." .. tostring(value)
+			end
+			result.layout[key] = value
+		end
+
+		if source.components ~= nil and type(source.components) ~= "table" then
+			return nil, "Theme components must be an object"
+		end
+		local components = source.components or {}
+		local componentCount = 0
+		for name, entry in pairs(components) do
+			componentCount += 1
+			if
+				type(name) ~= "string"
+				or #name < 1
+				or #name > 48
+				or not name:match("^[%w_%-]+$")
+			then
+				return nil, "Invalid theme component name: " .. tostring(name)
+			end
+			if componentCount > MAX_COMPONENTS then
+				return nil, "Too many theme components (max " .. MAX_COMPONENTS .. ")"
+			end
+			local code, path
+			if type(entry) == "string" then
+				code, path = entry, ""
+			elseif type(entry) == "table" then
+				for key in pairs(entry) do
+					if key ~= "code" and key ~= "path" then
+						return nil, "Unknown theme component field: " .. tostring(key)
+					end
+				end
+				code, path = entry.code or "", entry.path or ""
+			else
+				return nil, "Theme component '" .. name .. "' must be code or an object"
+			end
+			if type(code) ~= "string" or #code > MAX_COMPONENT_BYTES or code:find("\0") then
+				return nil, "Theme component '" .. name .. "' code is missing or too large"
+			end
+			if type(path) ~= "string" or #path > 1024 or path:find("[%c]") then
+				return nil, "Theme component '" .. name .. "' has an invalid file path"
+			end
+			result.components[name] = { code = code, path = path }
+		end
 		return result
 	end
 
@@ -293,6 +363,8 @@ return function(UI)
 				type = normalized.type,
 				window = normalized.window,
 				backdrop = {},
+				layout = normalized.layout,
+				components = normalized.components,
 			},
 		}
 		for key, value in pairs(normalized.backdrop) do

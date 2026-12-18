@@ -17,6 +17,7 @@ local shared = {
 	themeObjects = setmetatable({}, { __mode = "k" }),
 	themeBindings = setmetatable({}, { __mode = "k" }),
 	themeSpacingBindings = setmetatable({}, { __mode = "k" }),
+	layoutRestylers = setmetatable({}, { __mode = "k" }),
 	themeBackdropBindings = setmetatable({}, { __mode = "k" }),
 	backdropSurfaces = setmetatable({}, { __mode = "k" }),
 	autoWidgetBackdrops = setmetatable({}, { __mode = "k" }),
@@ -27,6 +28,7 @@ local shared = {
 	themeOrder = {},
 	themeListeners = {},
 	themeName = "Dark",
+	allowThemeCode = false,
 	appearanceOptions = {
 		font = "Theme Default",
 		corners = "Theme Default",
@@ -414,6 +416,21 @@ UI.tokens = {
 		contentTransparency = 0.78,
 	},
 	backdrop = copyTable(DEFAULT_BACKDROP),
+	layout = {
+		window = "tabbed",
+		tabs = "fillet",
+		button = "filled",
+		input = "boxed",
+		group = "card",
+		property = "split",
+		windowControls = "auto",
+		windowDrag = "auto",
+		windowBorder = "auto",
+		windowShadow = "auto",
+		windowRadius = "auto",
+		titleAlign = "auto",
+		headerHeight = "auto",
+	},
 }
 
 clampColorContrast(UI.tokens.color)
@@ -427,6 +444,27 @@ local function themedFont(font)
 		pcall(Font.new, font.family, font.weight or Enum.FontWeight.Regular, font.style or Enum.FontStyle.Normal)
 
 	return ok and face or nil
+end
+
+function UI.isValidFontFamily(family)
+	if type(family) ~= "string" or family == "" or #family > 1024 or family:find("[%c]") then
+		return false
+	end
+
+	local lower = family:lower()
+	if lower:sub(-4) ~= ".ttf" and lower:sub(-4) ~= ".otf" then
+		return false
+	end
+
+	if family:sub(1, 10) == "builtin://" then
+		return family:sub(1, 16) == "builtin://fonts/" and family:match("^builtin://fonts/[%w_%-%.]+$") ~= nil
+	end
+
+	if family:sub(1, 10) == "project://" then
+		return family:match("^project://[%w_%-%.%/]+$") ~= nil
+	end
+
+	return family:find("://") == nil
 end
 
 local function fontFaceKey(face)
@@ -928,6 +966,21 @@ do
 				contentTransparency = 0.78,
 			},
 			backdrop = copyTable(DEFAULT_BACKDROP),
+			layout = {
+				window = "tabbed",
+				tabs = "fillet",
+				button = "filled",
+				input = "boxed",
+				group = "card",
+				property = "split",
+				windowControls = "auto",
+				windowDrag = "auto",
+				windowBorder = "auto",
+				windowShadow = "auto",
+				windowRadius = "auto",
+				titleAlign = "auto",
+				headerHeight = "auto",
+			},
 		}
 	end
 
@@ -1096,6 +1149,8 @@ do
 			font = copyTable(spec.font or {}),
 			window = copyTable(spec.window or {}),
 			backdrop = copyTable(spec.backdrop or {}),
+			layout = copyTable(spec.layout or {}),
+			components = copyTable(spec.components or {}),
 		}
 
 		if not shared.themes[name] then
@@ -1112,9 +1167,21 @@ do
 	end
 
 	local function mergeSpec(base, overrides)
-		local result = { color = {}, space = {}, radius = {}, type = {}, font = {}, window = {}, backdrop = {} }
+		local result = {
+			color = {},
+			space = {},
+			radius = {},
+			type = {},
+			font = {},
+			window = {},
+			backdrop = {},
+			layout = {},
+			components = {},
+		}
 
-		for _, section in ipairs({ "color", "space", "radius", "type", "font", "window", "backdrop" }) do
+		for _, section in ipairs({
+			"color", "space", "radius", "type", "font", "window", "backdrop", "layout", "components",
+		}) do
 			for key, value in pairs(base[section] or {}) do
 				result[section][key] = value
 			end
@@ -1420,6 +1487,11 @@ do
 	local function applyAppearanceOptions(spec)
 		local options = shared.appearanceOptions
 		local family = APPEARANCE_FONTS[options.font]
+
+		if not family and UI.isValidFontFamily(options.font) then
+			family = options.font
+		end
+
 		if family then
 			spec.font.family = family
 		end
@@ -1859,9 +1931,305 @@ do
 		for key, value in pairs(spec.backdrop or DEFAULT_BACKDROP) do
 			UI.tokens.backdrop[key] = value
 		end
+		for key, value in pairs(spec.layout or {}) do
+			UI.tokens.layout[key] = value
+		end
+	end
+
+	local installedComponentCodes = {}
+	local installedComponentRecord = nil
+	local themeComponentError = nil
+
+	local function componentCodeOf(entry)
+		if type(entry) == "string" then
+			return entry
+		end
+		if type(entry) == "table" and type(entry.code) == "string" then
+			return entry.code
+		end
+
+		return ""
+	end
+
+	local function componentPathOf(entry)
+		if type(entry) == "table" and type(entry.path) == "string" then
+			return entry.path
+		end
+
+		return ""
+	end
+
+	local function componentCodesEqual(a, b)
+		for name, code in pairs(a) do
+			if b[name] ~= code then
+				return false
+			end
+		end
+
+		for name in pairs(b) do
+			if a[name] == nil then
+				return false
+			end
+		end
+
+		return true
+	end
+
+	local function effectiveComponentCodes(target)
+		local effective = {}
+
+		for name, entry in pairs(target or {}) do
+			effective[name] = componentCodeOf(entry)
+		end
+
+		return effective
+	end
+
+	local function snapshotUI()
+		local snapshot = {}
+
+		for key, value in pairs(UI) do
+			snapshot[key] = value
+		end
+
+		return snapshot
+	end
+
+	local function restoreUI(snapshot)
+		for key in pairs(UI) do
+			if snapshot[key] == nil then
+				UI[key] = nil
+			end
+		end
+
+		for key, value in pairs(snapshot) do
+			UI[key] = value
+		end
+	end
+
+	local function destroyComponentModule(instance)
+		if instance then
+			pcall(function()
+				instance:Destroy()
+			end)
+		end
+	end
+
+	local function unloadThemeComponents()
+		local record = installedComponentRecord
+
+		installedComponentRecord = nil
+		installedComponentCodes = {}
+
+		if not record then
+			return
+		end
+
+		restoreUI(record.snapshot)
+
+		for _, module in ipairs(record.modules) do
+			destroyComponentModule(module)
+		end
+	end
+
+	local function mountComponentModule(module)
+		local mounted = pcall(function()
+			UI.mountSceneHelper(module)
+		end)
+
+		if not mounted or module.Parent == nil then
+			pcall(function()
+				module.Parent = workspace
+			end)
+		end
+	end
+
+	local function readComponentCode(entry)
+		local path = componentPathOf(entry)
+
+		if path ~= "" then
+			local fsOk, filesystem = pcall(function()
+				return game:GetService("Filesystem")
+			end)
+
+			if not fsOk or not filesystem then
+				return nil, "Filesystem service unavailable for component file: " .. path
+			end
+
+			local readOk, data = pcall(function()
+				return filesystem:ReadFile(path)
+			end)
+
+			if not readOk or type(data) ~= "string" then
+				return nil, "Could not read component file: " .. path
+			end
+
+			return data
+		end
+
+		return componentCodeOf(entry)
+	end
+
+	local function installThemeComponents(target)
+		target = target or {}
+
+		local effective = {}
+		for name, entry in pairs(target) do
+			local code, err = readComponentCode(entry)
+
+			if code == nil then
+				themeComponentError = err
+				return false, err
+			end
+
+			effective[name] = code
+		end
+
+		if componentCodesEqual(effective, installedComponentCodes) then
+			themeComponentError = nil
+			return true
+		end
+
+		local names = {}
+		for name in pairs(effective) do
+			table.insert(names, name)
+		end
+		table.sort(names)
+
+		local modules = {}
+		local installers = {}
+
+		for _, name in ipairs(names) do
+			local module = Instance.new("ModuleScript")
+			module.Name = "ThemeComponent_" .. name
+			module.Source = effective[name]
+			mountComponentModule(module)
+
+			local ok, result = pcall(require, module)
+			local installer = nil
+
+			if ok then
+				if type(result) == "function" then
+					installer = result
+				elseif type(result) == "table" and type(result.install) == "function" then
+					installer = result.install
+				end
+			end
+
+			if not installer then
+				destroyComponentModule(module)
+
+				for _, pending in ipairs(modules) do
+					destroyComponentModule(pending)
+				end
+
+				themeComponentError = "Theme component '" .. name .. "' failed to load: "
+					.. (ok and "chunk must return an install function" or tostring(result))
+
+				return false, themeComponentError
+			end
+
+			table.insert(modules, module)
+			installers[name] = installer
+		end
+
+		unloadThemeComponents()
+
+		local snapshot = snapshotUI()
+		local ctx = {
+			UI = UI,
+			shared = shared,
+			tooltipSmoothTowards = tooltipSmoothTowards,
+			animations = UI.animations,
+			isVisible = function(gui)
+				local current = gui
+
+				while current do
+					if current:IsA("GuiObject") and not current.Visible then
+						return false
+					end
+					if current:IsA("ScreenGui") then
+						return current.Enabled and current.Parent ~= nil
+					end
+					current = current.Parent
+				end
+
+				return false
+			end,
+		}
+
+		for _, name in ipairs(names) do
+			local ok, err = pcall(installers[name], ctx)
+
+			if not ok then
+				restoreUI(snapshot)
+
+				for _, module in ipairs(modules) do
+					destroyComponentModule(module)
+				end
+
+				themeComponentError = "Theme component '" .. name .. "' failed to install: " .. tostring(err)
+
+				return false, themeComponentError
+			end
+		end
+
+		installedComponentRecord = { modules = modules, snapshot = snapshot }
+		installedComponentCodes = effective
+		themeComponentError = nil
+
+		return true
+	end
+
+	local function targetComponentsFor(spec)
+		if not shared.allowThemeCode then
+			return {}
+		end
+
+		return (spec and spec.components) or {}
+	end
+
+	function UI.reloadThemeComponents()
+		local spec = resolveTheme(shared.themeName)
+
+		if not spec then
+			return false, "unknown theme: " .. tostring(shared.themeName)
+		end
+
+		spec = applyAppearanceOptions(spec)
+
+		return installThemeComponents(targetComponentsFor(spec))
+	end
+
+	function UI.getThemeComponentError()
+		return themeComponentError
+	end
+
+	function UI.getThemeComponents()
+		local names = {}
+
+		for name in pairs(installedComponentCodes) do
+			table.insert(names, name)
+		end
+
+		table.sort(names)
+
+		return names
+	end
+
+	function UI.areThemeComponentsAllowed()
+		return shared.allowThemeCode == true
 	end
 
 	local function notifyThemeChanged(name)
+		for instance, apply in pairs(shared.layoutRestylers) do
+			if isAlive(instance) then
+				pcall(apply, UI.tokens.layout)
+			else
+				shared.layoutRestylers[instance] = nil
+			end
+		end
+
 		for _, callback in ipairs(shared.themeListeners) do
 			pcall(callback, name, UI.tokens)
 		end
@@ -2016,11 +2384,29 @@ do
 		local radiusMap = buildNumberMap(old.radius, spec.radius)
 		local typeMap = buildNumberMap(old.type, spec.type)
 
+		local layoutChanged = false
+		for key, value in pairs(spec.layout or {}) do
+			if UI.tokens.layout[key] ~= value then
+				layoutChanged = true
+				break
+			end
+		end
+
+		local targetComponents = targetComponentsFor(spec)
+		local componentsChanged =
+			not componentCodesEqual(effectiveComponentCodes(targetComponents), installedComponentCodes)
+
 		local animate = not instant
+			and not layoutChanged
+			and not componentsChanged
 			and THEME_ANIMATION_DURATION > 0
 			and not shared.reduceMotion
 			and mapsHaveChanges(maps)
 			and next(shared.themeObjects) ~= nil
+
+		if componentsChanged then
+			installThemeComponents(targetComponents)
+		end
 
 		if not animate then
 			applyThemeNow(spec, maps, radiusMap, typeMap)
@@ -2044,7 +2430,7 @@ do
 		if value ~= "Theme Default" then
 			local options =
 				{ font = APPEARANCE_FONTS, corners = CORNER_STYLES, density = DENSITY_STYLES, textSize = TEXT_STYLES }
-			if not options[key][value] then
+			if not options[key][value] and not (key == "font" and UI.isValidFontFamily(value)) then
 				return false, "unknown appearance value"
 			end
 		end
@@ -2057,6 +2443,28 @@ do
 
 	function UI.getAppearanceOption(key)
 		return shared.appearanceOptions[key]
+	end
+
+	function UI.registerAppearanceFont(name, family)
+		if type(name) ~= "string" or name == "" or #name > 64 or not UI.isValidFontFamily(family) then
+			return false, "invalid appearance font"
+		end
+
+		APPEARANCE_FONTS[name] = family
+
+		return true
+	end
+
+	function UI.getAppearanceFonts()
+		local names = {}
+
+		for name in pairs(APPEARANCE_FONTS) do
+			table.insert(names, name)
+		end
+
+		table.sort(names)
+
+		return names
 	end
 
 	function UI.setMonochrome(value)
@@ -2128,6 +2536,66 @@ do
 
 						break
 					end
+				end
+			end,
+		}
+	end
+
+	UI.layoutVariants = {
+		window = { "tabbed", "docktab", "flatbar" },
+		tabs = { "fillet", "flat", "underline" },
+		button = { "filled", "flat", "outline" },
+		input = { "boxed", "inset", "underline" },
+		group = { "card", "flat", "bare" },
+		property = { "split", "stacked" },
+		windowControls = { "auto", "right", "left", "hidden" },
+		windowDrag = { "auto", "grip", "header", "both", "none" },
+		windowBorder = { "auto", "full", "bottom", "none" },
+		windowShadow = { "auto", "on", "off" },
+		windowRadius = { "auto", "square", "rounded" },
+		titleAlign = { "auto", "left", "center" },
+		headerHeight = { "auto", "compact", "standard", "spacious" },
+	}
+
+	local LAYOUT_DEFAULTS = {
+		window = "tabbed",
+		tabs = "fillet",
+		button = "filled",
+		input = "boxed",
+		group = "card",
+		property = "split",
+		windowControls = "auto",
+		windowDrag = "auto",
+		windowBorder = "auto",
+		windowShadow = "auto",
+		windowRadius = "auto",
+		titleAlign = "auto",
+		headerHeight = "auto",
+	}
+
+	function UI.variant(key)
+		return UI.tokens.layout[key] or LAYOUT_DEFAULTS[key]
+	end
+
+	function UI.registerLayoutRestyler(instance, apply)
+		if not instance or type(apply) ~= "function" then
+			return {
+				Disconnect = function() end,
+			}
+		end
+
+		shared.layoutRestylers[instance] = apply
+
+		instance.Destroying:Connect(function()
+			if shared.layoutRestylers[instance] == apply then
+				shared.layoutRestylers[instance] = nil
+			end
+		end)
+
+		return {
+			Disconnect = function()
+				if shared.layoutRestylers[instance] == apply then
+					shared.layoutRestylers[instance] = nil
 				end
 			end,
 		}
@@ -2563,6 +3031,9 @@ if StudioAvailable and Studio then
 				shared.themeOverride = nil
 				UI.setTheme(value)
 			end
+		elseif key == "allowThemeCode" then
+			shared.allowThemeCode = Studio:GetSetting(key, false) == true
+			UI.reloadThemeComponents()
 		end
 	end
 
@@ -2579,6 +3050,7 @@ if StudioAvailable and Studio then
 		"appearanceCorners",
 		"appearanceDensity",
 		"appearanceTextSize",
+		"allowThemeCode",
 	}) do
 		applyStudioPreference(key)
 	end

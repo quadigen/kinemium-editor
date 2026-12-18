@@ -330,6 +330,31 @@ return function(ctx)
 			}
 		end
 
+		if name == nil then
+			local themeVariant = UI.variant("button")
+
+			if themeVariant == "flat" then
+				return {
+					bg = colors.surface,
+					hover = colors.hover,
+					pressed = colors.pressed,
+					text = colors.text,
+					borderColor = colors.border,
+				}
+			elseif themeVariant == "outline" then
+				return {
+					bg = colors.panelRaised,
+					hover = colors.hover,
+					pressed = colors.pressed,
+					text = colors.text,
+					borderColor = colors.border,
+					bgTransparency = 1,
+					hoverTransparency = 0,
+					pressedTransparency = 0,
+				}
+			end
+		end
+
 		return {
 			bg = colors.panelRaised,
 			hover = colors.hover,
@@ -441,7 +466,11 @@ return function(ctx)
 
 		UI.registerFocusable(button)
 
-		local radius = options.radius or UI.tokens.radius.sm
+		local radius = options.radius
+			or (
+				options.variant == nil and UI.variant("button") ~= "filled" and UI.tokens.radius.xs
+				or UI.tokens.radius.sm
+			)
 
 		if options.radius == nil or (radius and radius > 0) then
 			UI.corner(button, radius, options.radius == nil and "sm" or nil)
@@ -560,6 +589,14 @@ return function(ctx)
 			activationCooldown = options.activationCooldown,
 
 			enabled = enabled,
+
+			themeDefault = options.variant == nil
+				and options.color == nil
+				and options.hoverColor == nil
+				and options.pressedColor == nil
+				and options.textColor == nil,
+
+			explicitRadius = options.radius ~= nil,
 		}
 
 		table.insert(shared.buttons, record)
@@ -575,5 +612,49 @@ return function(ctx)
 		end
 
 		return button, label, record
+	end
+
+	if not shared.buttonLayoutConnection then
+		shared.buttonLayoutConnection = UI.onThemeChanged(function()
+			local palette = variantPalette(nil, UI.tokens.color)
+			local buttonVariant = UI.variant("button")
+
+			for _, record in ipairs(shared.buttons) do
+				if record.themeDefault and not record.destroyed and UI.isAlive(record.gui) then
+					record.defaultColor = palette.bg
+					record.defaultHoverColor = palette.hover
+					record.pressedColor = palette.pressed
+					record.bgTransparency = palette.bgTransparency
+					record.hoverTransparency = palette.hoverTransparency
+					record.pressedTransparency = palette.pressedTransparency
+					record.defaultTextColor = palette.text
+
+					local stroke = record.gui:FindFirstChildOfClass("UIStroke")
+					if stroke and palette.borderColor then
+						stroke.Color = palette.borderColor
+					end
+
+					if not record.explicitRadius then
+						local corner = record.gui:FindFirstChildOfClass("UISquircle")
+							or record.gui:FindFirstChildOfClass("UICorner")
+						UI.setCornerRadius(
+							corner,
+							buttonVariant == "filled" and UI.tokens.radius.sm or UI.tokens.radius.xs
+						)
+					end
+
+					if not record.state then
+						record.color = record.defaultColor
+						record.hoverColor = record.defaultHoverColor
+						record.gui.BackgroundColor3 = record.color
+						record.gui.BackgroundTransparency = record.bgTransparency or 0
+
+						if record.label and UI.isAlive(record.label) then
+							record.label.TextColor3 = palette.text
+						end
+					end
+				end
+			end
+		end)
 	end
 end

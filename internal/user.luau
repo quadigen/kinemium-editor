@@ -96,17 +96,13 @@ local function buildCategories()
 							key = "appearanceFont",
 							title = "Interface Font",
 							description = "Override the theme font across Editor. Theme Default follows the preset.",
-							items = {
-								"Theme Default",
-								"Montserrat",
-								"Roboto",
-								"Source Sans 3",
-								"Nunito",
-								"Ubuntu",
-								"Arimo",
-								"Google Sans Code",
-								"Roboto Mono",
-							},
+							items = (function()
+								local items = { "Theme Default" }
+								for _, name in ipairs(UI.getAppearanceFonts()) do
+									table.insert(items, name)
+								end
+								return items
+							end)(),
 						},
 						{
 							kind = "dropdown",

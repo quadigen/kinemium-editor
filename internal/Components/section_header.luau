@@ -14,7 +14,22 @@ return function(ctx)
 			options.headerColor or colors.panelRaised
 		)
 
-		container.BackgroundTransparency = options.transparent and 1 or 0
+		local variant = options.variant or UI.variant("group")
+
+		container.BackgroundTransparency = options.transparent and 1
+			or (variant ~= "card" and options.headerColor == nil and 1 or 0)
+
+		if options.variant == nil and not options.transparent then
+			UI.registerLayoutRestyler(container, function(layout)
+				local nextVariant = layout.group or variant
+
+				container.BackgroundTransparency = nextVariant == "card" and 0 or 1
+
+				if options.headerColor == nil then
+					container.BackgroundColor3 = nextVariant == "flat" and colors.surfaceAlt or colors.panelRaised
+				end
+			end)
+		end
 
 		local label = UI.label(
 			container,

@@ -48,8 +48,10 @@ return function(ctx)
 			frame.LayoutOrder = options.layoutOrder
 		end
 
-		if options.border ~= false then
-			UI.stroke(frame, colors.borderStrong, 1, 0.6)
+		local stroke = nil
+
+		if options.border == true then
+			stroke = UI.stroke(frame, colors.borderStrong, 1, 0.6)
 		end
 
 		local controller = {
@@ -63,7 +65,7 @@ return function(ctx)
 
 		local labelX = options.icon and 30 or 10
 
-		local header, headerLabel = UI.button(
+		local header, headerLabel, headerRecord = UI.button(
 			frame,
 			title,
 			UDim2.fromOffset(0, 0),
@@ -122,6 +124,62 @@ return function(ctx)
 		controller.summary = summary
 		controller.chevron = chevron
 		controller.body = body
+
+		local bodySeparator = body:FindFirstChild("Separator")
+
+		local function applyCollapsibleVariant(layout)
+			local variant = options.variant or (layout and layout.group) or UI.variant("group")
+
+			local frameColor, frameTransparency, headerColorEff, radiusEff, arrowLeft
+			if variant == "flat" then
+				frameColor, frameTransparency, headerColorEff, radiusEff, arrowLeft =
+					colors.panel, 0, colors.surfaceAlt, 0, true
+			elseif variant == "bare" then
+				frameColor, frameTransparency, headerColorEff, radiusEff, arrowLeft =
+					colors.panel, 1, colors.panel, 0, true
+			else
+				frameColor, frameTransparency, headerColorEff, radiusEff, arrowLeft =
+					bgColor, 0, headerColor, radius, false
+			end
+
+			if options.color == nil then
+				frame.BackgroundColor3 = frameColor
+				frame.BackgroundTransparency = options.backdrop and frameTransparency or 1
+			end
+
+			if options.radius == nil then
+				local corner = frame:FindFirstChildOfClass("UISquircle")
+					or frame:FindFirstChildOfClass("UICorner")
+				UI.setCornerRadius(corner, radiusEff)
+
+				local headerCorner = header:FindFirstChildOfClass("UISquircle")
+					or header:FindFirstChildOfClass("UICorner")
+				UI.setCornerRadius(headerCorner, radiusEff)
+			end
+
+			shadow.Transparency = variant == "card" and options.color ~= nil and 0.8 or 1
+
+			if options.headerColor == nil and headerRecord then
+				headerRecord.defaultColor = headerColorEff
+				headerRecord.color = headerColorEff
+				header.BackgroundColor3 = headerColorEff
+				header.BackgroundTransparency = headerRecord.bgTransparency or 0
+			end
+
+			if bodySeparator then
+				bodySeparator.BackgroundColor3 = variant == "card" and colors.surface or colors.border
+			end
+
+			if arrowLeft then
+				chevron.Position = UDim2.new(0, 8, 0.5, -6)
+				headerLabel.Position = UDim2.fromOffset(24, 0)
+				headerLabel.Size = UDim2.new(1, -54, 1, 0)
+			else
+				chevron.Position = UDim2.new(1, -22, 0.5, -6)
+				headerLabel.Position = UDim2.fromOffset(labelX, 0)
+				headerLabel.Size = UDim2.new(1, -(labelX + 30), 1, 0)
+			end
+		end
 
 		local function apply()
 			local height = math.floor(current + 0.5)
@@ -278,6 +336,11 @@ return function(ctx)
 		end)
 
 		apply()
+		applyCollapsibleVariant(UI.tokens.layout)
+
+		if options.variant == nil then
+			UI.registerLayoutRestyler(frame, applyCollapsibleVariant)
+		end
 
 		if options.build then
 			options.build(body, controller)

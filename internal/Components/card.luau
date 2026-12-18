@@ -26,27 +26,70 @@ return function(ctx)
 		options = options or {}
 
 		local colors = UI.tokens.color
+		local variant = options.variant or UI.variant("group")
+		local isCard = variant == "card"
+
+		local function colorFor(v)
+			if v == "card" then
+				return options.color or colors.card or colors.surface
+			end
+
+			return options.color or colors.panel
+		end
+
+		local function radiusFor(v)
+			if options.radius ~= nil then
+				return options.radius
+			end
+
+			return v == "card" and UI.tokens.radius.md or 0
+		end
 
 		local card = UI.frame(
 			parent,
 			position,
 			size,
-			options.color or colors.card or colors.surface,
-			options.radius or UI.tokens.radius.md,
-			options.radius == nil and "md" or nil
+			colorFor(variant),
+			radiusFor(variant),
+			options.radius == nil and isCard and "md" or nil
 		)
 
 		if options.backdrop == true then
 			UI.backdrop(card, nil, nil, { transparency = options.backgroundTransparency })
 		end
 
+		local stroke = nil
+
 		if options.border ~= false then
-			UI.stroke(
+			stroke = UI.stroke(
 				card,
 				options.borderColor or colors.border,
 				options.borderThickness or 1,
 				options.borderTransparency or 0
 			)
+			stroke.Enabled = options.border == nil and isCard or options.border == true
+		end
+
+		if options.variant == nil then
+			UI.registerLayoutRestyler(card, function(layout)
+				local nextVariant = layout.group or variant
+
+				if options.color == nil then
+					card.BackgroundColor3 = colorFor(nextVariant)
+					card.BackgroundTransparency = nextVariant == "bare" and 1 or 0
+				end
+
+				if options.radius == nil then
+					local corner = card:FindFirstChildOfClass("UISquircle")
+						or card:FindFirstChildOfClass("UICorner")
+						or UI.corner(card, radiusFor(nextVariant))
+					UI.setCornerRadius(corner, radiusFor(nextVariant))
+				end
+
+				if stroke and options.border == nil then
+					stroke.Enabled = nextVariant == "card"
+				end
+			end)
 		end
 
 		if options.shadow then

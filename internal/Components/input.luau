@@ -41,6 +41,7 @@ return function(ctx)
 		local cell = UI.create("Frame", {
 			Name = "ComponentCell", Position = position, Size = size,
 			BackgroundColor3 = options.color or UI.tokens.color.input,
+			BackgroundTransparency = UI.variant("input") == "underline" and options.color == nil and 1 or 0,
 			BorderSizePixel = 0, ClipsDescendants = true, Active = false,
 		}, parent)
 		local box, _, stroke = UI.input(cell, options.placeholder or "",
@@ -142,8 +143,12 @@ return function(ctx)
 			state.invalid and (options.invalidColor or UI.tokens.color.error)
 				or (options.borderColor or UI.tokens.color.border),
 			options.strokeThickness or (state.invalid and (UI.metrics.ringWidth or 2) or (UI.metrics.strokeWidth or 1)),
-			options.strokeTransparency or 0
+			options.strokeTransparency or (UI.variant("input") == "boxed" and 0 or 1)
 		)
+
+		local underline = UI.frame(field, UDim2.new(0, 2, 1, -2), UDim2.new(1, -4, 0, 2), UI.tokens.color.border, 0)
+		underline.Name = "Underline"
+		underline.Visible = false
 
 		local animate = options.animate ~= false
 		local focusSpeed = options.focusSpeed or 16
@@ -164,7 +169,14 @@ return function(ctx)
 
 			local targetTransparency = options.focusTransparency or 0
 
-			stroke.Transparency = baseTransparency + (targetTransparency - baseTransparency) * focusAlpha
+			if UI.variant("input") == "underline" then
+				stroke.Transparency = 1
+			else
+				stroke.Transparency = baseTransparency + (targetTransparency - baseTransparency) * focusAlpha
+			end
+
+			underline.BackgroundColor3 = baseColor:Lerp(focusColor(), focusAlpha)
+			underline.Visible = UI.variant("input") == "underline"
 		end
 
 		local function repaint()
@@ -174,19 +186,33 @@ return function(ctx)
 			else
 				baseColor = options.borderColor or colors.border
 			end
-			baseTransparency = options.strokeTransparency or 0
+			baseTransparency = options.strokeTransparency or (UI.variant("input") == "boxed" and 0 or 1)
 			stroke.Thickness = options.strokeThickness
 				or (state.invalid and (UI.metrics.ringWidth or 2) or (UI.metrics.strokeWidth or 1))
 			field.TextEditable = state.enabled and options.textEditable ~= false
 			field.Active = state.enabled
 			field.Selectable = state.enabled
 			if state.enabled then
-				field.BackgroundTransparency = options.bgTransparency or 0
+				field.BackgroundTransparency = options.bgTransparency or (UI.variant("input") == "underline" and 1 or 0)
 				field.TextColor3 = options.textColor or colors.text
 			else
 				field.BackgroundTransparency = (options.bgTransparency or 0) + 0.35
 				field.TextColor3 = colors.muted
 			end
+			applyFocus()
+		end
+
+		local function applyInputVariant()
+			local variant = UI.variant("input")
+
+			if options.radius == nil then
+				local corner = field:FindFirstChildOfClass("UISquircle") or field:FindFirstChildOfClass("UICorner")
+				local radius = variant == "boxed" and UI.tokens.radius.sm
+					or variant == "inset" and UI.tokens.radius.xs
+					or 0
+				UI.setCornerRadius(corner, radius)
+			end
+
 			applyFocus()
 		end
 
@@ -276,6 +302,12 @@ return function(ctx)
 		end
 
 		repaint()
+		applyInputVariant()
+
+		UI.registerLayoutRestyler(field, function()
+			repaint()
+			applyInputVariant()
+		end)
 
 		return field, field, stroke, controller
 	end
