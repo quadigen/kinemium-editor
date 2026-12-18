@@ -305,6 +305,7 @@ addSignatures(
 	GetAttribute(attribute) GetAttributes(self) SetAttribute(attribute,value) IsA(className)
 	IsAncestorOf(instance) IsDescendantOf(instance) GetService(className)]]
 )
+addSignatures("Classes", [[define(name,spec) undefine(name) get(name) list() fire(instance,eventName,...)]])
 addSignatures(
 	"",
 	[[print(...) warn(...) error(message,level) assert(value,message) pcall(f,...) xpcall(f,handler) type(value)
@@ -334,7 +335,7 @@ local GLOBALS = {}
 
 for _, group in ipairs({
 	listOf("Global", "game workspace script shared _G"),
-	listOf("Table", "bit32 buffer coroutine debug math os string table task utf8 vector"),
+	listOf("Table", "Classes bit32 buffer coroutine debug math os string table task utf8 vector"),
 	listOf(
 		"Function",
 		[[assert delay error getmetatable ipairs next pairs pcall print rawequal rawget rawlen rawset require select
@@ -419,6 +420,7 @@ addMembers(
 	GetFullName:M GetAttribute:M GetAttributes:M SetAttribute:M IsA:M IsAncestorOf:M IsDescendantOf:M ClassName:P
 	Name:P Parent:P]]
 )
+addMembers("Classes", "define:F undefine:F get:F list:F fire:F")
 addMembers("Enum", "GetEnumItems:M")
 addMembers(
 	"math",
@@ -1687,8 +1689,331 @@ local function callReflection(service, methodNames, className)
 end
 
 local classListCache = nil
+local classListSource = nil
+local classListBuiltAt = 0
 local classParents = {}
+local classMemberCache = {}
+local customClassSource = nil
+local customClassCache = {}
 local apiCache
+
+local function skipTrivia(source, position, limit)
+	limit = limit or #source
+	while position <= limit do
+		local character = string.sub(source, position, position)
+		if string.match(character, "%s") ~= nil then
+			position += 1
+		elseif string.sub(source, position, position + 1) == "--" then
+			local level = string.match(string.sub(source, position), "^%-%-%[(=*)%[")
+			if level ~= nil then
+				local _, finish = string.find(source, "]" .. level .. "]", position, true)
+				position = (finish or limit) + 1
+			else
+				local newline = string.find(source, "\n", position, true)
+				position = (newline or limit) + 1
+			end
+		else
+			break
+		end
+	end
+	return position
+end
+
+local function readStringAt(source, position)
+	local quote = string.sub(source, position, position)
+	if quote ~= "\"" and quote ~= "'" then
+		return nil
+	end
+	local cursor = position + 1
+	while cursor <= #source do
+		local character = string.sub(source, cursor, cursor)
+		if character == "\\" then
+			cursor += 2
+		elseif character == quote then
+			return string.sub(source, position + 1, cursor - 1), cursor + 1
+		else
+			cursor += 1
+		end
+	end
+	return nil
+end
+
+local function functionEnd(code, brackets, start, limit)
+	local depth = 0
+	local pendingLoopDo = 0
+	local position = start
+	while position <= limit do
+		local character = string.sub(code, position, position)
+		if OPEN_BRACKETS[character] ~= nil and brackets[position] ~= nil then
+			position = brackets[position] + 1
+		else
+			local word = string.match(string.sub(code, position), "^([%a_][%w_]*)")
+			if word ~= nil then
+				if word == "function" or word == "if" then
+					depth += 1
+				elseif word == "for" or word == "while" then
+					depth += 1
+					pendingLoopDo += 1
+				elseif word == "do" then
+					if pendingLoopDo > 0 then
+						pendingLoopDo -= 1
+					else
+						depth += 1
+					end
+				elseif word == "end" then
+					depth -= 1
+					if depth <= 0 then
+						return position
+					end
+				end
+				position += #word
+			else
+				position += 1
+			end
+		end
+	end
+	return limit
+end
+
+local function skipExpression(source, code, brackets, position, limit)
+	position = skipTrivia(source, position, limit)
+	local first = string.sub(source, position, position)
+	if first == "\"" or first == "'" then
+		local _, finish = readStringAt(source, position)
+		return finish or (limit + 1)
+	end
+	if OPEN_BRACKETS[first] ~= nil and brackets[position] ~= nil then
+		return brackets[position] + 1
+	end
+	if string.sub(code, position, position + 7) == "function" then
+		return functionEnd(code, brackets, position, limit) + 1
+	end
+
+	while position <= limit do
+		local character = string.sub(source, position, position)
+		if character == "\"" or character == "'" then
+			local _, finish = readStringAt(source, position)
+			position = finish or (limit + 1)
+		elseif string.sub(source, position, position + 1) == "--" then
+			position = skipTrivia(source, position, limit)
+		elseif OPEN_BRACKETS[character] ~= nil and brackets[position] ~= nil then
+			position = brackets[position] + 1
+		elseif character == "," or character == ";" then
+			break
+		else
+			position += 1
+		end
+	end
+	return position
+end
+
+local function tableFieldRange(source, code, brackets, tableStart, wanted)
+	if tableStart == nil or string.sub(source, tableStart, tableStart) ~= "{" then
+		return nil
+	end
+	local limit = brackets[tableStart] or #source
+	local position = tableStart + 1
+	while position <= limit do
+		position = skipTrivia(source, position, limit)
+		local character = string.sub(source, position, position)
+		if character == "," or character == ";" then
+			position += 1
+		else
+			local name, afterName = string.match(string.sub(code, position), "^([%a_][%w_]*)()")
+			if name ~= nil then afterName += position - 1 end
+			if name ~= nil then
+				local equals = skipTrivia(source, afterName, limit)
+				if string.sub(source, equals, equals) == "=" then
+					local valueStart = skipTrivia(source, equals + 1, limit)
+					local valueEnd = skipExpression(source, code, brackets, valueStart, limit)
+					if name == wanted then
+						return valueStart, valueEnd
+					end
+					position = math.max(valueEnd, valueStart + 1)
+				else
+					position = afterName + 1
+				end
+			else
+				position = skipExpression(source, code, brackets, position, limit)
+				if position <= limit and string.sub(source, position, position) ~= "," and string.sub(source, position, position) ~= ";" then
+					position += 1
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function tableEntries(source, code, brackets, tableStart)
+	local entries = {}
+	if tableStart == nil or string.sub(source, tableStart, tableStart) ~= "{" then
+		return entries
+	end
+	local limit = brackets[tableStart] or #source
+	local position = tableStart + 1
+	while position <= limit do
+		position = skipTrivia(source, position, limit)
+		local character = string.sub(source, position, position)
+		if character == "," or character == ";" then
+			position += 1
+		else
+			local name, afterName = string.match(string.sub(code, position), "^([%a_][%w_]*)()")
+			if name ~= nil then afterName += position - 1 end
+			if name ~= nil then
+				local equals = skipTrivia(source, afterName, limit)
+				if string.sub(source, equals, equals) == "=" then
+					local valueStart = skipTrivia(source, equals + 1, limit)
+					local valueEnd = skipExpression(source, code, brackets, valueStart, limit)
+					table.insert(entries, { name = name, valueStart = valueStart, valueEnd = valueEnd })
+					position = math.max(valueEnd, valueStart + 1)
+				else
+					position = afterName + 1
+				end
+			else
+				position = skipExpression(source, code, brackets, position, limit)
+				if position <= limit and string.sub(source, position, position) ~= "," and string.sub(source, position, position) ~= ";" then
+					position += 1
+				end
+			end
+		end
+	end
+	return entries
+end
+
+local function readStringField(source, code, brackets, tableStart, name)
+	local valueStart = tableFieldRange(source, code, brackets, tableStart, name)
+	if valueStart == nil then
+		return nil
+	end
+	return readStringAt(source, valueStart)
+end
+
+local function functionParameters(source, code, brackets, valueStart)
+	local functionStart = string.find(code, "function", valueStart, true)
+	if functionStart == nil then
+		return nil, nil
+	end
+	local open = string.find(code, "(", functionStart + 8, true)
+	if open == nil or brackets[open] == nil then
+		return {}, nil
+	end
+	local close = brackets[open]
+	local raw = string.sub(source, open + 1, close - 1)
+	local parameterBrackets, parameterCode = bracketPairs(raw, true)
+	local params = {}
+	local start = 1
+	local position = 1
+	while position <= #raw + 1 do
+		local character = string.sub(parameterCode or raw, position, position)
+		if OPEN_BRACKETS[character] ~= nil and parameterBrackets[position] ~= nil then
+			position = parameterBrackets[position] + 1
+		elseif character == "," or position == #raw + 1 then
+			local parameter = string.match(string.sub(raw, start, position - 1), "^%s*(.-)%s*$")
+			if parameter ~= "" and parameter ~= "self" then
+				table.insert(params, parameter)
+			end
+			start = position + 1
+			position += 1
+		else
+			position += 1
+		end
+	end
+	local returns = string.match(string.sub(source, close + 1), "^%s*:%s*([%w_%.%?]+)")
+	return params, returns
+end
+
+local function collectCustomClasses(source)
+	source = type(source) == "string" and source or ""
+	if customClassSource == source then
+		return customClassCache
+	end
+	customClassSource = source
+	customClassCache = {}
+	if source == "" then
+		return customClassCache
+	end
+
+	local brackets, code = bracketPairs(source, true)
+	if code == nil then
+		return customClassCache
+	end
+	local position = 1
+	while position <= #code do
+		local callStart = string.find(code, "Classes%s*%.%s*define%s*%(", position)
+		if callStart == nil then
+			break
+		end
+		local open = string.find(code, "(", callStart, true)
+		if open == nil then
+			break
+		end
+		local namePosition = skipTrivia(source, open + 1, #source)
+		local name, nameEnd = readStringAt(source, namePosition)
+		if name ~= nil and string.match(name, "^[A-Z][%w_]*$") ~= nil then
+			local comma = string.find(code, ",", nameEnd, true)
+			local specStart = comma and skipTrivia(source, comma + 1, #source) or nil
+			local spec = {
+				parent = "Folder",
+				members = {},
+			}
+			if specStart ~= nil and string.sub(source, specStart, specStart) == "{" then
+				local parent = readStringField(source, code, brackets, specStart, "Extends")
+				if type(parent) == "string" and parent ~= "" then
+					spec.parent = parent
+				end
+
+				local propertiesStart = tableFieldRange(source, code, brackets, specStart, "Properties")
+				if propertiesStart ~= nil and string.sub(source, propertiesStart, propertiesStart) == "{" then
+					for _, property in ipairs(tableEntries(source, code, brackets, propertiesStart)) do
+						if string.match(property.name, "^[A-Z][%w_]*$") ~= nil then
+							local typeName = readStringField(source, code, brackets, property.valueStart, "Type")
+						local classFilter = readStringField(source, code, brackets, property.valueStart, "Class")
+						if typeName == "Instance" and type(classFilter) == "string" and classFilter ~= "" then
+							typeName = classFilter
+						elseif type(typeName) == "string" and string.sub(typeName, 1, 5) == "Enum." then
+							typeName = "EnumItem"
+						end
+						spec.members[property.name] = {
+							name = property.name,
+							kind = "Property",
+							detail = type(typeName) == "string" and typeName or "any",
+						}
+					end
+				end
+			end
+
+				local eventsStart = tableFieldRange(source, code, brackets, specStart, "Events")
+				if eventsStart ~= nil and string.sub(source, eventsStart, eventsStart) == "{" then
+					local eventsEnd = brackets[eventsStart] or #source
+					local eventText = string.sub(source, eventsStart + 1, eventsEnd - 1)
+					for eventName in string.gmatch(eventText, "[\\\"']([A-Z][%w_]*)[\\\"']") do
+						spec.members[eventName] = { name = eventName, kind = "Event", detail = "RBXScriptSignal" }
+					end
+				end
+
+				local methodsStart = tableFieldRange(source, code, brackets, specStart, "Methods")
+				if methodsStart ~= nil and string.sub(source, methodsStart, methodsStart) == "{" then
+					for _, method in ipairs(tableEntries(source, code, brackets, methodsStart)) do
+						local params, returns = functionParameters(source, code, brackets, method.valueStart)
+						if string.match(method.name, "^[A-Z][%w_]*$") ~= nil then
+							params = params or {}
+							spec.members[method.name] = {
+								name = method.name,
+								kind = "Method",
+								params = params,
+								returns = returns,
+								detail = returns and ("-> " .. returns) or "Custom class method",
+							}
+						end
+					end
+				end
+			end
+			customClassCache[name] = spec
+		end
+		position = open + 1
+	end
+	return customClassCache
+end
 local function apiDefinitions()
 	if apiCache then
 		return apiCache
@@ -1783,49 +2108,60 @@ local function allTypeCandidates()
 	return out, seen
 end
 
-local function loadClasses()
-	if classListCache ~= nil then
+local function loadClasses(source)
+	source = type(source) == "string" and source or ""
+	local now = os.clock()
+	if classListCache ~= nil and classListSource == source and now - classListBuiltAt < 2 then
 		return classListCache
 	end
 
+	classListSource = source
+	classListBuiltAt = now
 	classListCache = {}
+	classParents = {}
+	classMemberCache = {}
+	local seen = {}
+
+	local function add(name, parent, detail)
+		if type(name) ~= "string" or string.match(name, IDENTIFIER) == nil then
+			return
+		end
+		if not seen[name] then
+			seen[name] = true
+			table.insert(classListCache, { name = name, kind = "Type", detail = detail or "Class" })
+		end
+		if type(parent) == "string" and parent ~= "" and parent ~= name then
+			classParents[name] = parent
+		end
+	end
 
 	local service = reflectionService()
+	if service ~= nil then
+		local ok, classes = pcall(function()
+			return service:GetClasses()
+		end)
+		if ok and type(classes) == "table" then
+			for key, entry in next, classes do
+				local name = nil
+				local parent = nil
 
-	if service == nil then
-		return classListCache
-	end
+				if type(entry) == "string" then
+					name = entry
+				elseif type(entry) == "table" then
+					name = entry.Name
+					parent = describeType(entry.Superclass or entry.Parent or entry.Base)
+				end
 
-	local ok, classes = pcall(function()
-		return service:GetClasses()
-	end)
-
-	if not ok or type(classes) ~= "table" then
-		return classListCache
-	end
-
-	for key, entry in next, classes do
-		local name = nil
-		local parent = nil
-
-		if type(entry) == "string" then
-			name = entry
-		elseif type(entry) == "table" then
-			name = entry.Name
-			parent = describeType(entry.Superclass or entry.Parent or entry.Base)
-		end
-
-		if name == nil and type(key) == "string" then
-			name = key
-		end
-
-		if type(name) == "string" then
-			table.insert(classListCache, { name = name, kind = "Type", detail = "Class" })
-
-			if parent ~= nil and parent ~= "" and parent ~= name then
-				classParents[name] = parent
+				if name == nil and type(key) == "string" then
+					name = key
+				end
+				add(name, parent, "Class")
 			end
 		end
+	end
+
+	for name, definition in pairs(collectCustomClasses(source)) do
+		add(name, definition.parent, "Custom class")
 	end
 
 	table.sort(classListCache, function(a, b)
@@ -1841,8 +2177,6 @@ local MEMBER_LISTS = {
 	{ kind = "Event", methods = { "GetEventsOfClass" } },
 	{ kind = "Callback", methods = { "GetCallbacksOfClass" } },
 }
-
-local classMemberCache = {}
 
 local function buildMember(kind, member, key)
 	local name = nil
@@ -1887,7 +2221,8 @@ local function buildMember(kind, member, key)
 end
 
 -- { list = { entries... }, map = { [name] = entry } } including inherited members.
-local function classMembers(className)
+local function classMembers(className, source)
+	loadClasses(source)
 	local cached = classMemberCache[className]
 
 	if cached ~= nil then
@@ -1895,13 +2230,11 @@ local function classMembers(className)
 	end
 
 	local result = { list = {}, map = {} }
-
 	classMemberCache[className] = result
 
 	local service = reflectionService()
 	local api = apiDefinitions()
-	loadClasses()
-
+	local customClasses = collectCustomClasses(source)
 	local chain = {}
 	local current = className
 
@@ -1935,6 +2268,16 @@ local function classMembers(className)
 		end
 		if generated then
 			for member, entry in pairs(generated.members) do
+				if not result.map[member] then
+					result.map[member] = entry
+					table.insert(result.list, entry)
+				end
+			end
+		end
+
+		local custom = customClasses[name]
+		if custom ~= nil then
+			for member, entry in pairs(custom.members) do
 				if not result.map[member] then
 					result.map[member] = entry
 					table.insert(result.list, entry)
@@ -1992,7 +2335,7 @@ local function childEntries(instance, identifiersOnly)
 	return entries
 end
 
-local function instanceCandidates(instance, methodsOnly)
+local function instanceCandidates(instance, methodsOnly, source)
 	local members = {}
 
 	if not methodsOnly then
@@ -2004,7 +2347,7 @@ local function instanceCandidates(instance, methodsOnly)
 	local className = instanceClassName(instance)
 
 	if className ~= nil then
-		for _, entry in ipairs(classMembers(className).list) do
+		for _, entry in ipairs(classMembers(className, source).list) do
 			if not methodsOnly or entry.kind == "Method" then
 				table.insert(members, entry)
 			end
@@ -2304,7 +2647,7 @@ local function requireCandidates(prefix, document)
 	return candidates
 end
 
-local function valueCandidates(value, methodsOnly)
+local function valueCandidates(value, methodsOnly, source)
 	if getmetatable(value) == ModuleExports then
 		local result = {}
 		for _, entry in pairs(value.entries) do
@@ -2323,7 +2666,7 @@ local function valueCandidates(value, methodsOnly)
 	if isVirtual(value) then
 		typeName = value.typeName
 
-		local info = classMembers(typeName)
+		local info = classMembers(typeName, source)
 
 		if #info.list > 0 then
 			return methodsOnly and filterMethods(info.list) or info.list
@@ -2332,7 +2675,7 @@ local function valueCandidates(value, methodsOnly)
 		typeName = typeof(value)
 
 		if typeName == "Instance" then
-			return instanceCandidates(value, methodsOnly)
+			return instanceCandidates(value, methodsOnly, source)
 		end
 
 		if typeName == "table" then
@@ -2356,6 +2699,10 @@ local function firstStringArgument(args)
 end
 
 local function rootValue(name, document)
+	if name == "Classes" then
+		return virtualOf("Classes")
+	end
+
 	if name == "game" then
 		return game
 	end
@@ -2381,7 +2728,7 @@ end
 
 local PRIMITIVES = { ["nil"] = true, boolean = true, number = true, string = true, ["function"] = true, thread = true }
 
-local function step(value, segment)
+local function step(value, segment, source)
 	local name = segment.name
 
 	if segment.args ~= nil then
@@ -2392,7 +2739,7 @@ local function step(value, segment)
 			if argument and (name == "GetService" or name:find("OfClass", 1, true) or name:find("WhichIsA", 1, true)) then
 				return virtualOf(argument)
 			end
-			local entry = classMembers(value.typeName).map[name]
+			local entry = classMembers(value.typeName, source).map[name]
 			local returned = entry and typeNameOf(entry.returns)
 			return returned and virtualOf(returned) or nil
 		end
@@ -2411,7 +2758,7 @@ local function step(value, segment)
 		local argument = firstStringArgument(segment.args)
 
 		if method == nil or argument == nil then
-			local entry = className and classMembers(className).map[name]
+			local entry = className and classMembers(className, source).map[name]
 			local returned = entry and typeNameOf(entry.returns)
 			return returned and virtualOf(returned) or nil
 		end
@@ -2427,13 +2774,13 @@ local function step(value, segment)
 		if argument and (name == "GetService" or name:find("OfClass", 1, true) or name:find("WhichIsA", 1, true)) then
 			return virtualOf(argument)
 		end
-		local entry = className and classMembers(className).map[name]
+		local entry = className and classMembers(className, source).map[name]
 		local returned = entry and typeNameOf(entry.returns)
 		return returned and virtualOf(returned) or nil
 	end
 
 	if isVirtual(value) then
-		local entry = classMembers(value.typeName).map[name]
+		local entry = classMembers(value.typeName, source).map[name]
 		local propertyType = entry and typeNameOf(entry.detail)
 		if entry and (entry.kind == "Property" or entry.kind == "Event") and propertyType then
 			return virtualOf(propertyType)
@@ -2490,12 +2837,12 @@ local function step(value, segment)
 		return result
 	end
 	local className = valueType == "Instance" and instanceClassName(value) or valueType
-	local entry = className and classMembers(className).map[name]
+	local entry = className and classMembers(className, source).map[name]
 	local propertyType = entry and typeNameOf(entry.detail)
 	return propertyType and virtualOf(propertyType) or nil
 end
 
-local function evalChain(segments, count, aliases, document, depth)
+local function evalChain(segments, count, aliases, document, depth, source)
 	depth = depth or 0
 
 	if count < 1 or depth > 8 then
@@ -2517,7 +2864,7 @@ local function evalChain(segments, count, aliases, document, depth)
 		if path == nil or trailing then
 			return nil
 		end
-		value = moduleExports(evalChain(path, #path, aliases, document, depth + 1))
+		value = moduleExports(evalChain(path, #path, aliases, document, depth + 1, source))
 	elseif first.name == "Instance" and count >= 2 and second.name == "new" and second.args ~= nil then
 		local className = firstStringArgument(second.args)
 
@@ -2543,7 +2890,7 @@ local function evalChain(segments, count, aliases, document, depth)
 			if alias.typeName then
 				value = virtualOf(alias.typeName)
 			else
-				value = evalChain(alias, #alias, aliases, document, depth + 1)
+				value = evalChain(alias, #alias, aliases, document, depth + 1, source)
 			end
 		end
 
@@ -2563,7 +2910,7 @@ local function evalChain(segments, count, aliases, document, depth)
 	end
 
 	for index = startIndex, count do
-		value = step(value, segments[index])
+		value = step(value, segments[index], source)
 
 		if value == nil then
 			return nil
@@ -2668,7 +3015,7 @@ local function typeCheckResolver(document, source)
 	end
 end
 
-local function lookupSignature(callee, aliases, document)
+local function lookupSignature(callee, aliases, document, source)
 	if callee == nil then
 		return nil
 	end
@@ -2689,7 +3036,7 @@ local function lookupSignature(callee, aliases, document)
 	local name = segments[count].name
 
 	if count >= 2 then
-		local receiver = evalChain(segments, count - 1, aliases, document)
+		local receiver = evalChain(segments, count - 1, aliases, document, nil, source)
 
 		if getmetatable(receiver) == ModuleExports then
 			local entry = receiver.entries[name]
@@ -2712,7 +3059,7 @@ local function lookupSignature(callee, aliases, document)
 			end
 
 			if className ~= nil then
-				local entry = classMembers(className).map[name]
+				local entry = classMembers(className, source).map[name]
 
 				if entry ~= nil and entry.params ~= nil then
 					return entry.params, entry.returns
@@ -2735,7 +3082,7 @@ local function lookupSignature(callee, aliases, document)
 		end
 	end
 
-	local value = evalChain(segments, count, aliases, document)
+	local value = evalChain(segments, count, aliases, document, nil, source)
 
 	if type(value) == "function" then
 		local params = arityParams(value)
@@ -2749,7 +3096,7 @@ local function lookupSignature(callee, aliases, document)
 end
 
 -- Candidates for a string literal argument (see STRING_ARGUMENTS).
-local function stringCandidates(info, aliases, document)
+local function stringCandidates(info, aliases, document, source)
 	local provider = info.provider
 
 	if provider == "service" then
@@ -2757,7 +3104,7 @@ local function stringCandidates(info, aliases, document)
 	end
 
 	if provider == "class" then
-		return loadClasses()
+		return loadClasses(source)
 	end
 
 	local segments = info.segments
@@ -2767,7 +3114,7 @@ local function stringCandidates(info, aliases, document)
 		return nil
 	end
 
-	local receiver = evalChain(segments, receiverCount, aliases, document)
+	local receiver = evalChain(segments, receiverCount, aliases, document, nil, source)
 
 	if receiver == nil then
 		return nil
@@ -2796,7 +3143,7 @@ local function stringCandidates(info, aliases, document)
 
 		local out = {}
 
-		for _, entry in ipairs(classMembers(className).list) do
+		for _, entry in ipairs(classMembers(className, source).list) do
 			if entry.kind == "Property" then
 				table.insert(out, entry)
 			end
@@ -4742,6 +5089,7 @@ function CodeEditor:collectCandidates(chain)
 		return requireCandidates(chain.prefix, self.activeDocument)
 	end
 	local aliases = self:ensureAliases()
+	local source = self.lastText or self.TextBox.Text
 
 	if chain.receiverCount > 0 then
 		local segments = chain.segments
@@ -4778,11 +5126,11 @@ function CodeEditor:collectCandidates(chain)
 			end
 		end
 
-		local value = evalChain(segments, chain.receiverCount, aliases, self.activeDocument)
+		local value = evalChain(segments, chain.receiverCount, aliases, self.activeDocument, nil, source)
 		if chain.typePosition and getmetatable(value) == ModuleExports then
 			return value.types
 		end
-		local members = valueCandidates(value, methodsOnly)
+		local members = valueCandidates(value, methodsOnly, source)
 
 		if members ~= nil and #members > 0 then
 			return members
@@ -4794,7 +5142,7 @@ function CodeEditor:collectCandidates(chain)
 	local candidates = {}
 	if chain.typePosition then
 		local types, seen = allTypeCandidates()
-		for _, entry in ipairs(loadClasses()) do
+		for _, entry in ipairs(loadClasses(source)) do
 			if not seen[entry.name] then
 				seen[entry.name] = true
 				table.insert(types, entry)
@@ -5064,7 +5412,7 @@ function CodeEditor:stringArgumentAt(forced)
 end
 
 function CodeEditor:showStringList(info)
-	local candidates = stringCandidates(info, self:ensureAliases(), self.activeDocument)
+	local candidates = stringCandidates(info, self:ensureAliases(), self.activeDocument, self.lastText or self.TextBox.Text)
 	local ranked = {}
 
 	for _, candidate in ipairs(candidates or {}) do
@@ -5179,7 +5527,7 @@ function CodeEditor:renderArgumentHint()
 		return
 	end
 
-	local params, returns = lookupSignature(callee, aliases, self.activeDocument)
+	local params, returns = lookupSignature(callee, aliases, self.activeDocument, self.lastText or self.TextBox.Text)
 
 	if params == nil then
 		self:dismissArgumentHint()
@@ -8167,7 +8515,7 @@ function CodeEditor:wireEditor()
 			self.lastHoverDiagnostic = nil
 
 			local params, returns =
-				lookupSignature(receiver .. word, self:ensureAliases(), self.activeDocument)
+				lookupSignature(receiver .. word, self:ensureAliases(), self.activeDocument, self.lastText or self.TextBox.Text)
 			if params then
 				local diagnostic = {
 					Kind = "API documentation",
