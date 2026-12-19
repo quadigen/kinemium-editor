@@ -27,15 +27,20 @@ function Exit.confirm()
 			UI.toast("project-save", { type = "error", title = "Could not save project" })
 			return false
 		end
-		Project:ExitEditor()
+		Project:ExitEditor(true)
 	end
 	local _, _, controller = UI.prompt({
 		title = "Exit Engine?",
 		description = "The active project has unsaved changes.",
 		modal = true,
 		destroyOnClose = true,
-		onClose = function()
+		onClose = function(reason)
 			prompt = nil
+			if reason ~= "discard" and reason ~= "save" then
+				pcall(function()
+					Project:ResumeAutoSave()
+				end)
+			end
 		end,
 		buttons = {
 			{ id = "cancel", text = "Cancel" },
@@ -44,8 +49,23 @@ function Exit.confirm()
 				text = "Exit without saving",
 				role = "danger",
 				callback = function()
-					Sync.stop()
-					Project:ExitEditor(true)
+					-- Queue the exit before tearing down project synchronization so
+					-- a sync cleanup error cannot strand the editor in this prompt.
+					local ok, requested = pcall(function()
+						return Project:ExitEditor(true)
+					end)
+					if not ok or not requested then
+						UI.toast("project-exit", {
+							type = "error",
+							title = "Could not exit editor",
+							message = ok and "The engine rejected the exit request." or tostring(requested),
+						})
+						return false
+					end
+					local stopped, stopError = pcall(Sync.stop)
+					if not stopped then
+						warn("[editor-exit] project sync cleanup failed: " .. tostring(stopError))
+					end
 				end,
 			},
 			{ id = "save", text = "Save and exit", role = "primary", callback = saveAndExit },

@@ -5273,6 +5273,15 @@ function CodeEditor:updateSuggestionList()
 		return
 	end
 
+	-- Avoid covering the code for every one-letter identifier. Member access
+	-- (game.|) and explicitly requested completions still open immediately.
+	if not forced and directive == nil and not chain.moduleArgument
+		and (chain.receiverCount or 0) == 0 and #chain.prefix < 2
+	then
+		self:dismissSuggestions()
+		return
+	end
+
 	local ranked = {}
 
 	for _, candidate in ipairs(self:collectCandidates(chain)) do
@@ -7176,6 +7185,7 @@ function CodeEditor:autoEnd(text, cursor)
 
 	local prevSuppress = self.suppressTextSync
 	self.suppressTextSync = true
+	box:GroupUndoWithPrevious()
 	box:ReplaceRange(cursor, cursor, "\n" .. indent .. closer)
 	box.CursorPosition = cursor
 	self.suppressTextSync = prevSuppress
@@ -7226,6 +7236,7 @@ function CodeEditor:autoEdit(newText, oldText, cursorParam)
 				self.pendingCloser = nil
 				local prevSuppress = self.suppressTextSync
 				self.suppressTextSync = true
+				box:GroupUndoWithPrevious()
 				box:ReplaceRange(cursor, cursor + 1, "")
 				box.CursorPosition = cursor
 				self.suppressTextSync = prevSuppress
@@ -7267,6 +7278,7 @@ function CodeEditor:autoEdit(newText, oldText, cursorParam)
 
 		local prevSuppress = self.suppressTextSync
 		self.suppressTextSync = true
+		box:GroupUndoWithPrevious()
 		box:ReplaceRange(cursor, cursor, OPEN_BRACKETS[typed] or typed)
 		box.CursorPosition = cursor
 		self.suppressTextSync = prevSuppress
@@ -7305,6 +7317,7 @@ function CodeEditor:autoEdit(newText, oldText, cursorParam)
 		then
 			local prevSuppress = self.suppressTextSync
 			self.suppressTextSync = true
+			box:GroupUndoWithPrevious()
 			box:ReplaceRange(cursor, cursor + 1, "")
 			box.CursorPosition = cursor
 			self.suppressTextSync = prevSuppress
