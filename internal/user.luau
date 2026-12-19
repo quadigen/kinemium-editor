@@ -731,26 +731,26 @@ local function buildCategories()
 						getValue = function()
 							local readOk, value = pcall(function()
 								local current = nativeLoader:GetPluginSetting(extensionId, settingKey)
-							return current
-						end)
-						if readOk and value ~= nil then
-							return value
-						end
-						return setting.Value
+								return current
+							end)
+							if readOk and value ~= nil then
+								return value
+							end
+							return setting.Value
 						end,
 						setValue = function(value)
 							local writeOk, stored, err = pcall(function()
 								return nativeLoader:SetPluginSetting(extensionId, settingKey, value)
 							end)
-						if not writeOk or stored ~= true then
-							UI.toast("native-plugin-setting", {
-								type = "error",
-								title = "Could not save plugin setting",
-								message = tostring(writeOk and err or stored),
-							})
-							return false
-						end
-						return true
+							if not writeOk or stored ~= true then
+								UI.toast("native-plugin-setting", {
+									type = "error",
+									title = "Could not save plugin setting",
+									message = tostring(writeOk and err or stored),
+								})
+								return false
+							end
+							return true
 						end,
 					}
 					if settingType == "boolean" then
@@ -825,15 +825,15 @@ local function buildCategories()
 							local writeOk, stored, err = pcall(function()
 								return pluginService:SetPluginSetting(pluginId, settingKey, value)
 							end)
-						if not writeOk or stored ~= true then
-							UI.toast("luau-plugin-setting", {
-								type = "error",
-								title = "Could not save plugin setting",
-								message = tostring(writeOk and err or stored),
-							})
-							return false
-						end
-						return true
+							if not writeOk or stored ~= true then
+								UI.toast("luau-plugin-setting", {
+									type = "error",
+									title = "Could not save plugin setting",
+									message = tostring(writeOk and err or stored),
+								})
+								return false
+							end
+							return true
 						end,
 					}
 					if settingType == "boolean" then
@@ -900,6 +900,49 @@ return function(parent, createProfileButton)
 				controller:Close()
 			end
 		end
+	end
+
+	local function performLogout(session)
+		closeDropdowns()
+
+		session = session or shared.CurrentSession
+
+		if not session then
+			return
+		end
+
+		task.spawn(function()
+			local ok, err = MatrixService:Logout(session)
+
+			if not ok then
+				UI.toast("logout", {
+					type = "error",
+					title = "Could not log out",
+					message = tostring(err or "Try again."),
+				})
+				return
+			end
+
+			if shared.CurrentSession == session then
+				shared.CurrentSession = nil
+			end
+
+			if image then
+				image.Image = "builtin://icons/Player.svg"
+			end
+
+			if tooltip then
+				tooltip:SetText("Not logged in")
+			end
+
+			if not embedded then
+				settingsOpen = false
+
+				if settingsWindow then
+					settingsWindow.Visible = false
+				end
+			end
+		end)
 	end
 
 	local function buildSettings(page)
@@ -997,7 +1040,7 @@ return function(parent, createProfileButton)
 		list(navList, { Padding = UDim.new(0, 3) })
 
 		local logoutButton = UI.button(sidebar, "Log out", ORIGIN, UDim2.new(1, -INSET * 2, 0, 30), function()
-			performLogout(session)
+			performLogout(shared.CurrentSession)
 		end, {
 			color = colors.panel,
 			hoverColor = colors.hover,
@@ -1246,17 +1289,11 @@ return function(parent, createProfileButton)
 			end
 
 			if row.kind == "input" then
-				local input = UI.input(
-					holder,
-					"",
-					ORIGIN,
-					UDim2.fromOffset(width, UI.metrics.inputHeight),
-					{
-						text = tostring(readRowValue(row) or ""),
-						maxLength = row.valueType == "string" and 4096 or 32,
-						focusColor = colors.focus,
-					}
-				)
+				local input = UI.input(holder, "", ORIGIN, UDim2.fromOffset(width, UI.metrics.inputHeight), {
+					text = tostring(readRowValue(row) or ""),
+					maxLength = row.valueType == "string" and 4096 or 32,
+					focusColor = colors.focus,
+				})
 				input.FocusLost:Connect(function()
 					local value = input.Text
 					if row.valueType == "number" then
