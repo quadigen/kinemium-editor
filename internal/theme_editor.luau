@@ -2,7 +2,7 @@
 local UI = require("@internal/editor_ui")
 local Preferences = require("@internal/preferences")
 local Dialog = game:GetService("DialogService")
-local Filesystem = game:GetService("Filesystem")
+local Filesystem = require("@internal/filesystem_async")
 local TextService = game:GetService("TextService")
 local BackgroundBundle = require("@internal/theme_background_bundle")
 

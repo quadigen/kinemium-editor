@@ -483,6 +483,17 @@ local function canUseViewport(point: Vector2?): boolean
 			return false
 		end
 	end
+
+	-- Project ScreenGuis live under StarterGui rather than CoreGui. The
+	-- processed flag can still be set for the transparent viewport surface,
+	-- so include the project's actual GUI hit-test before allowing 3D picks.
+	local guiEditor = viewport.GetUIEditor and viewport.GetUIEditor()
+	if guiEditor then
+		local hit = guiEditor:findAt(point, true)
+		if hit and not guiEditor:isWorldObject(hit) then
+			return false
+		end
+	end
 	return true
 end
 

@@ -14,62 +14,94 @@ local function notify(kind, title, message)
 end
 
 function Tools.toggleSync()
-	if Sync.setPaused(not Sync.isPaused()) then
-		local paused = Sync.isPaused()
-		notify(
-			"success",
-			paused and "Source sync paused" or "Source sync resumed",
-			paused and "The editor and filesystem can be edited independently."
-				or "The editor is syncing with the filesystem."
-		)
-	end
+	task.spawn(function()
+		local callOK, changed = pcall(Sync.setPaused, not Sync.isPaused())
+		if not callOK then
+			notify("error", "Could not change source sync", tostring(changed))
+			return
+		end
+		if changed then
+			local paused = Sync.isPaused()
+			notify(
+				"success",
+				paused and "Source sync paused" or "Source sync resumed",
+				paused and "The editor and filesystem can be edited independently."
+					or "The editor is syncing with the filesystem."
+			)
+		end
+	end)
 end
 
 function Tools.toggleSyncDisabled()
-	local disabled = not Sync.isDisabled()
-	if Sync.setDisabled(disabled) then
-		notify(
-			"success",
-			disabled and "Source sync disabled" or "Source sync enabled",
-			disabled and "Sync will not read or write source folders for this project, even after reopening it."
-				or "Source sync is active again."
-		)
-	end
+	task.spawn(function()
+		local disabled = not Sync.isDisabled()
+		local callOK, changed = pcall(Sync.setDisabled, disabled)
+		if not callOK then
+			notify("error", "Could not change source sync", tostring(changed))
+			return
+		end
+		if changed then
+			notify(
+				"success",
+				disabled and "Source sync disabled" or "Source sync enabled",
+				disabled and "Sync will not read or write source folders for this project, even after reopening it."
+					or "Source sync is active again."
+			)
+		end
+	end)
 end
 
 function Tools.syncNow()
-	local ok, message = Sync.syncNow()
-	notify(ok and "success" or "warning", ok and "Source sync completed" or "Source sync", message)
+	task.spawn(function()
+		local callOK, ok, message = pcall(Sync.syncNow)
+		if not callOK then
+			notify("error", "Source sync failed", tostring(ok))
+			return
+		end
+		notify(ok and "success" or "warning", ok and "Source sync completed" or "Source sync", message)
+	end)
 end
 
 function Tools.migrateSync()
-	local summary, isError = Sync.migrationSummary()
-	if summary == nil then
-		notify("info", "Sync format", "This project already uses the per-scene sync format.")
-		return
-	end
-	if isError then
-		notify("error", "Sync format", summary)
-		return
-	end
-	UI.confirm(
-		"Migrate sync format?",
-		summary
-			.. "\n\nFolders move into scenes/<scene>/<service>. The project keeps its single .kine file, and source sync is paused while folders move.",
-		function()
-			local ok, message, report = Sync.migrateToSceneFormat()
-			notify(ok and "success" or "error", ok and "Sync format migrated" or "Sync format migration", message)
-			if report and #report > 0 then
-				UI.toast("project-tools", {
-					type = "info",
-					title = "Migration details",
-					message = table.concat(report, "\n"),
-					duration = 10,
-				})
-			end
-		end,
-		{ destructive = false }
-	)
+	task.spawn(function()
+		local summaryOK, summary, isError = pcall(Sync.migrationSummary)
+		if not summaryOK then
+			notify("error", "Sync format", tostring(summary))
+			return
+		end
+		if summary == nil then
+			notify("info", "Sync format", "This project already uses the per-scene sync format.")
+			return
+		end
+		if isError then
+			notify("error", "Sync format", summary)
+			return
+		end
+		UI.confirm(
+			"Migrate sync format?",
+			summary
+				.. "\n\nFolders move into scenes/<scene>/<service>. The project keeps its single .kine file, and source sync is paused while folders move.",
+			function()
+				task.spawn(function()
+					local callOK, ok, message, report = pcall(Sync.migrateToSceneFormat)
+					if not callOK then
+						notify("error", "Sync format migration", tostring(ok))
+						return
+					end
+					notify(ok and "success" or "error", ok and "Sync format migrated" or "Sync format migration", message)
+					if report and #report > 0 then
+						UI.toast("project-tools", {
+							type = "info",
+							title = "Migration details",
+							message = table.concat(report, "\n"),
+							duration = 10,
+						})
+					end
+				end)
+			end,
+			{ destructive = false }
+		)
+	end)
 end
 
 local manager
@@ -158,11 +190,17 @@ function Tools.mappings()
 			notify("warning", "Source mappings", "The active project changed.")
 			return
 		end
-		local ok, message = Sync.editMapping(entry, value)
-		notify(ok and "success" or "error", ok and "Mapping updated" or "Could not edit mapping", message)
-		if ok then
-			refresh()
-		end
+		task.spawn(function()
+			local callOK, ok, message = pcall(Sync.editMapping, entry, value)
+			if not callOK then
+				notify("error", "Could not edit mapping", tostring(ok))
+				return
+			end
+			notify(ok and "success" or "error", ok and "Mapping updated" or "Could not edit mapping", message)
+			if ok then
+				refresh()
+			end
+		end)
 	end
 	local _, _, created = UI.prompt({
 		name = "SourceMappingManager",
@@ -290,7 +328,15 @@ end
 
 function Tools.conflicts(index, refresh)
 	if refresh then
-		Sync.step()
+		task.spawn(function()
+			local ok, err = pcall(Sync.step)
+			if not ok then
+				notify("error", "Source sync failed", tostring(err))
+				return
+			end
+			Tools.conflicts(index, false)
+		end)
+		return
 	end
 	local conflicts = Sync.getConflicts()
 	if #conflicts == 0 then
@@ -300,14 +346,16 @@ function Tools.conflicts(index, refresh)
 	index = math.clamp(index or 1, 1, #conflicts)
 	local conflict = conflicts[index]
 	local function resolve(choice)
-		local ok, message = Sync.resolve(conflict, choice)
-		if not ok then
-			notify("error", "Could not resolve conflict", tostring(message))
-		end
-		task.defer(function()
-			if #Sync.getConflicts() > 0 then
-				Tools.conflicts(index)
+		task.spawn(function()
+			local callOK, ok, message = pcall(Sync.resolve, conflict, choice)
+			if not callOK or not ok then
+				notify("error", "Could not resolve conflict", tostring(callOK and message or ok))
 			end
+			task.defer(function()
+				if #Sync.getConflicts() > 0 then
+					Tools.conflicts(index)
+				end
+			end)
 		end)
 	end
 	UI.prompt({

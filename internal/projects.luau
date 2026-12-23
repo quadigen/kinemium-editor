@@ -8,6 +8,7 @@ local Playtest = require("@internal/playtest")
 local exporter = require("@internal/exporter")
 
 local Project = game.Project
+local Filesystem = require("@internal/filesystem_async")
 local Dialog = game.DialogService
 local UserInputService = game:GetService("UserInputService")
 local tokens = UI.tokens
@@ -110,7 +111,12 @@ return function(page, windowControls, gui)
 	local function showProject(project)
 		Preferences.set("lastProject", project.Path)
 		Preferences.set("sessionProject", project.Path)
-		Sync.start(project, true)
+		task.spawn(function()
+			local ok, err = pcall(Sync.start, project, true)
+			if not ok then
+				notify("error", "Project source sync failed", tostring(err))
+			end
+		end)
 		exporter.UseEditorOverlay()
 		Explorer.filesController.Refresh()
 		if UI.isAlive(gui) then
@@ -195,34 +201,42 @@ return function(page, windowControls, gui)
 		end
 	end
 
-	local function prepareProjectAction(project)
-		if type(project.Path) ~= "string" or project.Path == "" then
-			notify("error", "Project unavailable", "This project has no folder path.")
-			return false
-		end
+	local function prepareProjectAction(project, onReady)
+		task.spawn(function()
+			local ok, readyOrError = pcall(function()
+				if type(project.Path) ~= "string" or project.Path == "" then
+					error("This project has no folder path.")
+				end
 
-		local active = Project:GetActiveProject()
-		if not active or active.Path ~= project.Path then
-			if active and Project:HasUnsavedChanges() then
-				notify("warning", "Unsaved changes", "Open the editor and save your current project before switching.")
-				return false
-			end
+				local active = Project:GetActiveProject()
+				if not active or active.Path ~= project.Path then
+					if active and Project:HasUnsavedChanges() then
+						error("Save the current project before switching projects.")
+					end
+					local opened = Project:OpenProject(project.Path)
+					if not opened then
+						error("Could not load " .. project.Path)
+					end
+				end
 
-			local ok, opened = pcall(function()
-				return Project:OpenProject(project.Path)
+				-- Sync can wait for filesystem workers, so it runs on this task.
+				if Sync.available and not Sync.start(project) then
+					error("Resolve source conflicts before playtesting or building.")
+				end
+				return true
 			end)
-			if not ok or not opened then
-				notify("error", "Could not load project", ok and project.Path or tostring(opened))
-				return false
-			end
-		end
 
-		-- Synchronize disk-backed scripts before exporting the in-memory world.
-		if Sync.available and not Sync.start(project) then
-			notify("error", "Project source sync failed", "Resolve source conflicts before playtesting or building.")
-			return false
-		end
-		return true
+			if not ok or not readyOrError then
+				notify("error", "Project action unavailable", tostring(readyOrError))
+				return
+			end
+			if onReady then
+				local actionOK, actionError = pcall(onReady)
+				if not actionOK then
+					notify("error", "Project action failed", tostring(actionError))
+				end
+			end
+		end)
 	end
 
 	local function validateName(name)
@@ -1116,18 +1130,19 @@ return function(page, windowControls, gui)
 		if not path or path == "" then
 			return
 		end
-		local ok, manifest = pcall(function()
-			local source = game.Filesystem:ReadFile(path .. "/default.project.json")
-			if type(source) == "string" then
-				return game.HttpService:JSONDecode(source)
-			end
-			for _, entry in ipairs(Project:GetProjectEntries(path .. "/scenes")) do
-				if entry.Type == "Directory" then
-					local sceneSource = game.Filesystem:ReadFile(path .. "/scenes/" .. entry.Name .. "/default.project.json")
-					if type(sceneSource) == "string" then
-						local manifest = game.HttpService:JSONDecode(sceneSource)
+		task.spawn(function()
+			local ok, manifest = pcall(function()
+				local source = Filesystem:ReadFile(path .. "/default.project.json")
+				if type(source) == "string" then
+					return game.HttpService:JSONDecode(source)
+				end
+				for _, entry in ipairs(Filesystem:GetProjectEntries(path .. "/scenes")) do
+					if entry.Type == "Directory" then
+						local sceneSource = Filesystem:ReadFile(path .. "/scenes/" .. entry.Name .. "/default.project.json")
+						if type(sceneSource) == "string" then
+							local manifest = game.HttpService:JSONDecode(sceneSource)
 						pcall(function()
-							game.Filesystem:WriteFileAtomic(
+							Filesystem:WriteFileAtomic(
 								path .. "/default.project.json",
 								game.HttpService:JSONEncode({
 									name = manifest.name,
@@ -1136,27 +1151,23 @@ return function(page, windowControls, gui)
 							)
 						end)
 						return manifest
+						end
 					end
 				end
+				return nil
+			end)
+			if not ok or type(manifest) ~= "table" or type(manifest.name) ~= "string" or
+			   type(manifest.tree) ~= "table" or not Project:RegisterProject(path, manifest.name) then
+				notify(
+					"error",
+					"Could not add project",
+					"Choose an unregistered folder containing a default.project.json or scenes folder."
+				)
+				return
 			end
-			return nil
+			refreshList()
+			notify("success", "Project added", manifest.name)
 		end)
-		if
-			not ok
-			or type(manifest) ~= "table"
-			or type(manifest.name) ~= "string"
-			or type(manifest.tree) ~= "table"
-			or not Project:RegisterProject(path, manifest.name)
-		then
-			notify(
-				"error",
-				"Could not add project",
-				"Choose an unregistered folder containing a default.project.json or scenes folder."
-			)
-			return
-		end
-		refreshList()
-		notify("success", "Project added", manifest.name)
 	end
 
 	if Sync.available then
@@ -1289,10 +1300,10 @@ return function(page, windowControls, gui)
 				onChanged = function(mode)
 					setSingleSelection(project)
 					applySelection()
-					if prepareProjectAction(project) then
+					prepareProjectAction(project, function()
 						-- Client-only joins a server already running on localhost.
 						Playtest.start(mode, false)
-					end
+					end)
 				end,
 			}
 		)
@@ -1308,9 +1319,9 @@ return function(page, windowControls, gui)
 			function()
 				setSingleSelection(project)
 				applySelection()
-				if prepareProjectAction(project) then
+				prepareProjectAction(project, function()
 					exporter.OpenFromHome(gui)
-				end
+				end)
 			end,
 			{
 				icon = "builtin://icons/Process.svg",

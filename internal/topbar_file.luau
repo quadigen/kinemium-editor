@@ -82,8 +82,14 @@ local menu = {
 			name = "Save",
 			route = not Sync.available and "save_project" or nil,
 			callback = Sync.available and function()
-				Sync.step()
-				saveProject()
+				task.spawn(function()
+					local ok, err = pcall(Sync.step)
+					if not ok then
+						UI.toast("project-sync", { type = "error", title = "Project sync failed", message = tostring(err) })
+						return
+					end
+					saveProject()
+				end)
 			end or nil,
 		},
 		{

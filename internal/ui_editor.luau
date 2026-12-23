@@ -419,9 +419,8 @@ function Editor.new(options)
 		self:closeMenus()
 	end)
 
-	self.catcher.MouseButton2Down:Connect(function(x, y)
+	self.catcher.MouseButton2Down:Connect(function()
 		self:closeMenus()
-		self:onRightClick(Vector2.new(x, y))
 	end)
 
 	self.box.MouseButton1Down:Connect(function(x, y)
@@ -436,7 +435,7 @@ function Editor.new(options)
 	end)
 
 	self.box.MouseButton2Down:Connect(function(x, y)
-		self:onRightClick(Vector2.new(x, y))
+		self.rightPress = { point = Vector2.new(x, y), motion = 0 }
 	end)
 
 	self.box.MouseEnter:Connect(function()
@@ -449,7 +448,7 @@ function Editor.new(options)
 	end)
 
 	self.hit.MouseButton2Down:Connect(function(x, y)
-		self:onRightClick(Vector2.new(x, y))
+		self.rightPress = { point = Vector2.new(x, y), motion = 0 }
 	end)
 
 	self.hit.MouseMoved:Connect(function(x, y)
@@ -470,8 +469,13 @@ function Editor.new(options)
 	table.insert(
 		self.connections,
 		UserInputService.InputChanged:Connect(function(input)
-			if self.drag and input.UserInputType == Enum.UserInputType.MouseMovement then
-				self:applyDrag(UserInputService:GetMouseLocation())
+			if input.UserInputType == Enum.UserInputType.MouseMovement then
+				if self.rightPress then
+					self.rightPress.motion += math.abs(input.Delta.X) + math.abs(input.Delta.Y)
+				end
+				if self.drag then
+					self:applyDrag(UserInputService:GetMouseLocation())
+				end
 			end
 		end)
 	)
@@ -481,6 +485,12 @@ function Editor.new(options)
 		UserInputService.InputEnded:Connect(function(input)
 			if input.UserInputType == Enum.UserInputType.MouseButton1 then
 				self:endDrag()
+			elseif input.UserInputType == Enum.UserInputType.MouseButton2 and self.rightPress then
+				local press = self.rightPress
+				self.rightPress = nil
+				if press.motion <= 4 then
+					self:onRightClick(press.point)
+				end
 			end
 		end)
 	)
@@ -565,6 +575,9 @@ function Editor:screenGuiOf(obj)
 	local screenGui = obj:FindFirstAncestorWhichIsA("ScreenGui")
 
 	if screenGui and screenGui.Parent == StarterGui then
+		if StarterGui.ShowDevelopmentGui == false then
+			return nil
+		end
 		return screenGui
 	end
 
@@ -661,6 +674,7 @@ function Editor:SetEnabled(value)
 		self:cancelDrag()
 	end
 
+	self.rightPress = nil
 	self.enabled = value
 	self:wakeTick()
 end
@@ -743,8 +757,17 @@ end
 local function isVisibleChain(obj)
 	local current = obj
 
-	while current and current:IsA("GuiObject") do
-		if not current.Visible then
+	while current do
+		if current:IsA("ScreenGui") then
+			if current.Parent == StarterGui and StarterGui.ShowDevelopmentGui == false then
+				return false
+			end
+			if current.Enabled == false then
+				return false
+			end
+			break
+		end
+		if current:IsA("GuiObject") and not current.Visible then
 			return false
 		end
 
@@ -771,7 +794,11 @@ function Editor:findAt(point, includeLocked)
 	local order = 0
 
 	for _, screenGui in ipairs(StarterGui:GetChildren()) do
-		if screenGui:IsA("ScreenGui") and screenGui.Enabled ~= false then
+		if
+			screenGui:IsA("ScreenGui")
+			and screenGui.Enabled ~= false
+			and StarterGui.ShowDevelopmentGui ~= false
+		then
 			for _, obj in ipairs(screenGui:GetDescendants()) do
 				if obj:IsA("GuiObject") then
 					order += 1
@@ -1586,10 +1613,16 @@ end
 function Editor:SelectAll()
 	local all = {}
 
+	if StarterGui.ShowDevelopmentGui == false then
+		self:setSelection(all)
+		self:notify("Selected 0 objects")
+		return
+	end
+
 	for _, screenGui in ipairs(StarterGui:GetChildren()) do
-		if screenGui:IsA("ScreenGui") then
+		if screenGui:IsA("ScreenGui") and screenGui.Enabled ~= false then
 			for _, child in ipairs(screenGui:GetChildren()) do
-				if child:IsA("GuiObject") then
+				if child:IsA("GuiObject") and isVisibleChain(child) then
 					table.insert(all, child)
 				end
 			end

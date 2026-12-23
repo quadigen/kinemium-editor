@@ -1,7 +1,7 @@
 local Languages = {}
 
-local luau = { name = "Luau", lineComment = "--", luau = true }
-local plain = { name = "Plain text" }
+local luau = { name = "Luau", lineComment = "--", luau = true, monaco = "kinemium" }
+local plain = { name = "Plain text", monaco = "plaintext" }
 
 local shaderKeywords = [[
 	break case const continue default discard do else false for if in inout out return
@@ -15,6 +15,7 @@ local shaderTypes = [[
 
 local sksl = {
 	name = "SkSL",
+	monaco = "cpp",
 	lineComment = "//",
 	directives = true,
 	keywords = shaderKeywords,
@@ -26,6 +27,7 @@ local sksl = {
 
 local glsl = {
 	name = "GLSL",
+	monaco = "cpp",
 	lineComment = "//",
 	directives = true,
 	keywords = shaderKeywords .. " attribute varying layout buffer shared coherent readonly writeonly",
@@ -34,6 +36,7 @@ local glsl = {
 
 local filament = {
 	name = "Filament Material",
+	monaco = "cpp",
 	lineComment = "//",
 	directives = true,
 	keywords = glsl.keywords .. [[
@@ -45,6 +48,7 @@ local filament = {
 
 local c = {
 	name = "C / C++",
+	monaco = "cpp",
 	lineComment = "//",
 	directives = true,
 	keywords = [[
@@ -57,6 +61,7 @@ local c = {
 
 local csharp = {
 	name = "C#",
+	monaco = "csharp",
 	lineComment = "//",
 	directives = true,
 	keywords = [[
@@ -68,7 +73,7 @@ local csharp = {
 	types = "bool byte char decimal double float int long object sbyte short string uint ulong ushort void",
 }
 
-local json = { name = "JSON", keywords = "true false null" }
+local json = { name = "JSON", monaco = "json", keywords = "true false null" }
 
 local extensions = {
 	lua = luau,

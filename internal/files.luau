@@ -147,6 +147,40 @@ local function joinDir(parent, name)
 	return parent .. sep .. name
 end
 
+local function filesystemRequest(method, path, argument, content)
+	local requestId = filesystem:RequestAsync(
+		method,
+		type(path) == "string" and path or "",
+		type(argument) == "string" and argument or "",
+		type(content) == "string" and content or ""
+	)
+	if type(requestId) ~= "number" then
+		return nil
+	end
+
+	while true do
+		local complete, result, requestError = filesystem:PollAsync(requestId)
+		if complete then
+			if requestError ~= nil then
+				error(tostring(requestError), 2)
+			end
+			return result
+		end
+		task.wait()
+	end
+end
+
+local function awaitProjectEntries(path)
+	for attempt = 1, 200 do
+		local entries = Project:GetProjectEntriesAsync(path)
+		if type(entries) == "table" then
+			return entries
+		end
+		task.wait(0.025)
+	end
+	error("Timed out while reading project directory: " .. tostring(path), 2)
+end
+
 local function extractZip(ctx, intoSubfolder)
 	local parent = parentDir(ctx.Path)
 	local target = parent
@@ -156,7 +190,7 @@ local function extractZip(ctx, intoSubfolder)
 
 		local existing = {}
 		local ok, entries = pcall(function()
-			return Project:GetProjectEntries(parent)
+			return awaitProjectEntries(parent)
 		end)
 		if ok and type(entries) == "table" then
 			for _, e in ipairs(entries) do
@@ -172,7 +206,7 @@ local function extractZip(ctx, intoSubfolder)
 
 		local created
 		ok, created = pcall(function()
-			return filesystem:CreateFolder(parent, name)
+			return filesystemRequest("CreateFolder", parent, name)
 		end)
 		if not ok or type(created) ~= "string" or created == "" then
 			toastMessage("error", "Extract failed", `Could not create folder {name}.`)
@@ -182,7 +216,7 @@ local function extractZip(ctx, intoSubfolder)
 	end
 
 	local ok, result = pcall(function()
-		return zip:ExtractZip(ctx.Path, target)
+		return filesystemRequest("ExtractZip", ctx.Path, target)
 	end)
 
 	if ok and result then
@@ -476,6 +510,7 @@ return function(content, windowControls)
 	local renameCommit = nil
 	local pendingRebuild = false
 	local rebuilding = false
+	local directoryLoading = false
 	local lastHash = ""
 
 	local rowRegistry = {}
@@ -617,10 +652,13 @@ return function(content, windowControls)
 
 	local function readEntries(directory, unsorted)
 		local ok, entries = pcall(function()
-			return Project:GetProjectEntries(directory)
+			return Project:GetProjectEntriesAsync(directory)
 		end)
 
 		if not ok or type(entries) ~= "table" then
+			if ok and entries == nil then
+				directoryLoading = true
+			end
 			return nil
 		end
 		if unsorted then
@@ -639,6 +677,17 @@ return function(content, windowControls)
 		end)
 
 		return entries
+	end
+
+	local function awaitEntries(directory, unsorted)
+		for attempt = 1, 200 do
+			local entries = readEntries(directory, unsorted)
+			if entries ~= nil then
+				return entries
+			end
+			task.wait(0.025)
+		end
+		error("Timed out while reading project directory: " .. tostring(directory), 2)
 	end
 
 	local function entryIsDirectory(entry)
@@ -696,12 +745,10 @@ return function(content, windowControls)
 	local function uniqueNameFor(directory, baseName)
 		local existing = {}
 
-		local entries = readEntries(directory)
+		local entries = awaitEntries(directory)
 
-		if entries ~= nil then
-			for _, entry in ipairs(entries) do
-				existing[string.lower(entry.Name)] = true
-			end
+		for _, entry in ipairs(entries) do
+			existing[string.lower(entry.Name)] = true
 		end
 
 		local lower = string.lower(baseName)
@@ -972,7 +1019,7 @@ return function(content, windowControls)
 	local function moveEntry(source, target)
 		local name = nameOf(source)
 
-		for _, other in ipairs(readEntries(target) or {}) do
+		for _, other in ipairs(awaitEntries(target)) do
 			if string.lower(other.Name) == string.lower(name) then
 				toastMessage("warning", "Could not move", `"{name}" already exists in {nameOf(target)}.`)
 				return
@@ -980,7 +1027,7 @@ return function(content, windowControls)
 		end
 
 		local ok, moved = pcall(function()
-			return filesystem:MovePath(source, target)
+			return filesystemRequest("MovePath", source, target)
 		end)
 
 		if ok and moved then
@@ -1506,6 +1553,7 @@ return function(content, windowControls)
 		end
 
 		rebuilding = true
+		directoryLoading = false
 		matchCache = {}
 
 		animating = animateNext
@@ -1592,6 +1640,8 @@ return function(content, windowControls)
 
 		if rootPath == nil then
 			emptyLabel.Text = "No active project"
+		elseif directoryLoading then
+			emptyLabel.Text = "Loading project files…"
 		elseif isEmpty then
 			emptyLabel.Text = filter ~= "" and "No matching files" or "This folder is empty"
 		end
@@ -1608,11 +1658,7 @@ return function(content, windowControls)
 			return
 		end
 
-		local entries = readEntries(path)
-
-		if entries == nil then
-			return
-		end
+		local entries = awaitEntries(path)
 
 		for _, entry in ipairs(entries) do
 			closeDocumentsUnder(entry.Path, entryIsDirectory(entry))
@@ -1636,7 +1682,7 @@ return function(content, windowControls)
 		closeDocumentsUnder(path, isDirectoryPath(path))
 
 		local ok, deleted = pcall(function()
-			return filesystem:DeletePath(path)
+			return filesystemRequest("DeletePath", path)
 		end)
 
 		if not ok or not deleted then
@@ -1680,7 +1726,7 @@ return function(content, windowControls)
 		local parent = parentOf(path)
 
 		local ok, newPath = pcall(function()
-			return filesystem:CopyPath(path, parent)
+			return filesystemRequest("CopyPath", path, parent)
 		end)
 
 		if ok and type(newPath) == "string" and newPath ~= "" then
@@ -1703,7 +1749,7 @@ return function(content, windowControls)
 		end
 
 		local ok, newPath = pcall(function()
-			return filesystem:CopyPath(clipboard, directory)
+			return filesystemRequest("CopyPath", clipboard, directory)
 		end)
 
 		if ok and type(newPath) == "string" and newPath ~= "" then
@@ -1810,7 +1856,7 @@ return function(content, windowControls)
 					closeDocumentsUnder(path, isDir)
 
 					local ok, renamed = pcall(function()
-						return filesystem:RenamePath(path, text)
+						return filesystemRequest("RenamePath", path, text)
 					end)
 
 					if ok and renamed then
@@ -1964,10 +2010,10 @@ return function(content, windowControls)
 
 		local ok, created = pcall(function()
 			if isFolder then
-				return filesystem:CreateFolder(directory, unique)
+				return filesystemRequest("CreateFolder", directory, unique)
 			end
 
-			return filesystem:CreateFile(directory, unique)
+			return filesystemRequest("CreateFile", directory, unique)
 		end)
 
 		if not ok or type(created) ~= "string" or created == "" then
@@ -2056,7 +2102,7 @@ return function(content, windowControls)
 		end
 
 		local ok, newPath = pcall(function()
-			return filesystem:CopyPath(file, directory)
+			return filesystemRequest("CopyPath", file, directory)
 		end)
 
 		if ok and type(newPath) == "string" and newPath ~= "" then
@@ -2123,12 +2169,9 @@ return function(content, windowControls)
 
 	local function uniquePackageFolderName(directory, baseName)
 		local existing = {}
-		local entries = readEntries(directory)
-
-		if entries ~= nil then
-			for _, entry in ipairs(entries) do
-				existing[string.lower(entry.Name)] = true
-			end
+		local entries = awaitEntries(directory)
+		for _, entry in ipairs(entries) do
+			existing[string.lower(entry.Name)] = true
 		end
 
 		if not existing[string.lower(baseName)] then
@@ -2165,18 +2208,18 @@ return function(content, windowControls)
 		local folderName = uniquePackageFolderName(directory, folderBase)
 
 		local createOk, created = pcall(function()
-			return filesystem:CreateFolder(directory, folderName)
+			return filesystemRequest("CreateFolder", directory, folderName)
 		end)
 
 		if not createOk or type(created) ~= "string" or created == "" then
 			return nil, `Could not create {folderName}.`
 		end
 
-		local entries = readEntries(package.path)
+		local entries = awaitEntries(package.path)
 
 		if entries == nil then
 			pcall(function()
-				filesystem:DeletePath(created)
+				filesystemRequest("DeletePath", created)
 			end)
 
 			return nil, "Could not read the downloaded package."
@@ -2187,12 +2230,12 @@ return function(content, windowControls)
 		for _, entry in ipairs(entries) do
 			if entry.Name ~= ".kinemium-package" then
 				local copyOk, copiedPath = pcall(function()
-					return filesystem:CopyPath(entry.Path, created)
+					return filesystemRequest("CopyPath", entry.Path, created)
 				end)
 
 				if not copyOk or type(copiedPath) ~= "string" or copiedPath == "" then
 					pcall(function()
-						filesystem:DeletePath(created)
+						filesystemRequest("DeletePath", created)
 					end)
 
 					return nil, `Could not copy {entry.Name}.`
@@ -2204,7 +2247,7 @@ return function(content, windowControls)
 
 		if copied == 0 then
 			pcall(function()
-				filesystem:DeletePath(created)
+				filesystemRequest("DeletePath", created)
 			end)
 
 			return nil, "The downloaded package is empty."
@@ -2237,7 +2280,7 @@ return function(content, windowControls)
 		for _, package in ipairs(packages) do
 			if type(package) == "table" and type(package.path) == "string" and package.path ~= "" then
 				local dirOk, isDir = pcall(function()
-					return filesystem:IsDirectory(package.path)
+					return filesystemRequest("IsDirectory", package.path)
 				end)
 
 				if dirOk and isDir then
@@ -2398,17 +2441,23 @@ return function(content, windowControls)
 			if rootPath ~= projectRoot then
 				return
 			end
-			local ok, message = Sync.mapFolder(path, serviceName, asChild, previous)
-			local destination = serviceName .. (asChild and "." .. nameOf(path) or "")
-			toastMessage(
-				ok and "success" or "error",
-				ok and ("Mapped to " .. destination) or "Could not resolve folder",
-				tostring(message)
-			)
-			if ok then
-				lastHash = ""
-				rebuild()
-			end
+			task.spawn(function()
+				local callOK, ok, message = pcall(Sync.mapFolder, path, serviceName, asChild, previous)
+				if not callOK then
+					toastMessage("error", "Could not resolve folder", tostring(ok))
+					return
+				end
+				local destination = serviceName .. (asChild and "." .. nameOf(path) or "")
+				toastMessage(
+					ok and "success" or "error",
+					ok and ("Mapped to " .. destination) or "Could not resolve folder",
+					tostring(message)
+				)
+				if ok then
+					lastHash = ""
+					rebuild()
+				end
+			end)
 		end
 		if previous then
 			local normalized = path:gsub("\\", "/")
@@ -2750,7 +2799,7 @@ return function(content, windowControls)
 					SyncTools.conflicts(1, true)
 				elseif action == "config" and rootPath then
 					local path = joinPath(rootPath, Sync.activeManifestRelPath())
-					if filesystem:PathExists(path) then
+					if filesystemRequest("PathExists", path) then
 						openPath(path)
 					else
 						toastMessage("warning", "Source sync", "No scene manifest exists for this project yet.")
@@ -3297,7 +3346,7 @@ return function(content, windowControls)
 		if rootPath == nil then
 			hashFrame += 1
 
-			if hashFrame % 15 == 0 then
+			if hashFrame % 60 == 0 then
 				loadRoot()
 
 				if rootPath ~= nil then
@@ -3316,7 +3365,7 @@ return function(content, windowControls)
 
 		hashFrame += 1
 
-		if hashFrame % 15 ~= 0 then
+		if hashFrame % 60 ~= 0 then
 			return
 		end
 

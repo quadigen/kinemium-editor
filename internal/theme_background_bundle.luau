@@ -1,9 +1,6 @@
--- Packs local window background images into shareable theme JSON.
--- On import, extracts the image alongside the selected JSON file so themes
--- keep working across machines and Editor restarts.
 local Http = game:GetService("HttpService")
 local Encoding = game:GetService("EncodingService")
-local Filesystem = game:GetService("Filesystem")
+local Filesystem = require("@internal/filesystem_async")
 
 local MAX_BYTES = 8 * 1024 * 1024
 local FORMATS = { png = true, jpg = true, jpeg = true, webp = true, gif = true, svg = true }

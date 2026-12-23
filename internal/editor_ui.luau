@@ -1,6 +1,7 @@
 local UI = {}
 
 local Preferences = require("@internal/preferences")
+local FilesystemAsync = require("@internal/filesystem_async")
 local LocalizationService = game:GetService("LocalizationService")
 local StudioThemeService = game:GetService("StudioThemeService")
 local UserInputService = game:GetService("UserInputService")
@@ -2048,16 +2049,8 @@ do
 		local path = componentPathOf(entry)
 
 		if path ~= "" then
-			local fsOk, filesystem = pcall(function()
-				return game:GetService("Filesystem")
-			end)
-
-			if not fsOk or not filesystem then
-				return nil, "Filesystem service unavailable for component file: " .. path
-			end
-
 			local readOk, data = pcall(function()
-				return filesystem:ReadFile(path)
+				return FilesystemAsync:ReadFile(path)
 			end)
 
 			if not readOk or type(data) ~= "string" then

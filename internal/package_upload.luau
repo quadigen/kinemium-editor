@@ -8,7 +8,7 @@ local Packages = game:GetService("Packages")
 local MatrixService = game:GetService("MatrixService")
 local Project = game:GetService("Project")
 local DialogService = game:GetService("DialogService")
-local Filesystem = game:GetService("Filesystem")
+local Filesystem = require("@internal/filesystem_async")
 local HttpService = game:GetService("HttpService")
 
 local TYPES = { "package", "model", "plugin", "template", "tool" }
@@ -84,6 +84,17 @@ local function sessionNamespace()
 	end
 
 	local userId = session.userId
+	local accessToken = session.accessToken
+	local isKinemiumSession = session.authType == "kinemium"
+		or (type(accessToken) == "string" and accessToken:sub(1, 4) == "knm_")
+
+	if isKinemiumSession then
+		local username = session.username
+		if type(username) ~= "string" or username == "" then
+			return nil
+		end
+		return string.lower(username)
+	end
 
 	if type(userId) ~= "string" then
 		return nil

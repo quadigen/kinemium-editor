@@ -22,12 +22,19 @@ function Exit.confirm()
 		if not editorIsActive() then
 			return false
 		end
-		Sync.step()
-		if not Project:SaveProject() then
-			UI.toast("project-save", { type = "error", title = "Could not save project" })
-			return false
-		end
-		Project:ExitEditor(true)
+		task.spawn(function()
+			local ok, err = pcall(function()
+				Sync.step()
+				if not Project:SaveProject() then
+					error("Could not save project")
+				end
+				Project:ExitEditor(true)
+			end)
+			if not ok then
+				UI.toast("project-save", { type = "error", title = "Could not save project", message = tostring(err) })
+			end
+		end)
+		return false
 	end
 	local _, _, controller = UI.prompt({
 		title = "Exit Engine?",

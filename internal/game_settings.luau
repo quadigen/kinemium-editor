@@ -7,7 +7,7 @@ local tokens = UI.tokens
 local Packages = game:GetService("Packages")
 local HttpService = game:GetService("HttpService")
 local DialogService = game:GetService("DialogService")
-local Filesystem = game:GetService("Filesystem")
+local Filesystem = require("@internal/filesystem_async")
 
 local GameSettings = {}
 local activeWindow

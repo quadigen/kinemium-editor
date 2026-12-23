@@ -3,7 +3,7 @@ local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
 local ExportService = game:GetService("ExportService")
 local Project = game:GetService("Project")
-local Filesystem = game:GetService("Filesystem")
+local Filesystem = require("@internal/filesystem_async")
 local ExporterService = game:GetService("ExporterService")
 local NativeExtensionDependencies = require("@internal/native_extension_dependencies")
 

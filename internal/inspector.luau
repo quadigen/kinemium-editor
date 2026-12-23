@@ -1792,6 +1792,8 @@ registerAdapter("__addAttribute", {
 
 registerAdapter("nil", readonlyAdapter())
 
+local imageContentProperties, addImageBrowseButton
+
 registerAdapter("string", {
 	height = PROPERTY_HEIGHT,
 
@@ -1800,7 +1802,13 @@ registerAdapter("string", {
 			return textFieldController(readonlyField(row, property.value), displayValue)
 		end
 
-		local field = valueField(row, property.value)
+		local hasBrowse = imageContentProperties[property.name] == true
+		local field = valueField(row, property.value, {
+			size = hasBrowse and UDim2.new(0.55, -82, 0, 18) or nil,
+		})
+		if hasBrowse then
+			addImageBrowseButton(row, object, property, field)
+		end
 
 		watchValueField(field, object, property.name, function(text)
 			return text
@@ -1811,6 +1819,128 @@ registerAdapter("string", {
 		end)
 	end,
 })
+
+imageContentProperties = {
+	Image = true,
+	Texture = true,
+	TextureID = true,
+	TextureId = true,
+	ColorMap = true,
+	NormalMap = true,
+	RoughnessMap = true,
+	MetalnessMap = true,
+	EmissiveMask = true,
+}
+
+local function sameSelection(a, b)
+	if #a ~= #b then
+		return false
+	end
+	for index, object in ipairs(a) do
+		if object ~= b[index] then
+			return false
+		end
+	end
+	return true
+end
+
+local function browseImageContent(object, property, field)
+	local selectionAtOpen = selectedObjects()
+	if #selectionAtOpen == 0 then
+		return
+	end
+
+	task.spawn(function()
+		local picked, path = pcall(function()
+			return game:GetService("DialogService"):PickFile()
+		end)
+		if not picked then
+			UI.toast("inspector-image-import", {
+				type = "error",
+				title = "Image selection failed",
+				message = tostring(path),
+			})
+			return
+		end
+		if type(path) ~= "string" or path == "" then
+			return
+		end
+		if not sameSelection(selectionAtOpen, selectedObjects()) then
+			return
+		end
+
+		local extension = string.lower(string.match(path, "%.([%w]+)$") or "")
+		local supported = {
+			png = true,
+			jpg = true,
+			jpeg = true,
+			bmp = true,
+			gif = true,
+			webp = true,
+			tga = true,
+		}
+		if not supported[extension] then
+			UI.toast("inspector-image-import", {
+				type = "warning",
+				title = "Unsupported image",
+				message = "Choose a PNG, JPG, BMP, GIF, WebP, or TGA image.",
+			})
+			return
+		end
+
+		local imported, uri = pcall(function()
+			return game:GetService("AssetService"):ImportFile(path)
+		end)
+		if not imported then
+			UI.toast("inspector-image-import", {
+				type = "error",
+				title = "Image import failed",
+				message = tostring(uri),
+			})
+			return
+		end
+		if type(uri) ~= "string" or uri == "" then
+			return
+		end
+		if not sameSelection(selectionAtOpen, selectedObjects()) then
+			return
+		end
+		if not setProperty(object, property.name, uri) then
+			UI.toast("inspector-image-import", {
+				type = "error",
+				title = "Image assignment failed",
+				message = "The selected image could not be assigned to this property.",
+			})
+			return
+		end
+		if UI.isAlive(field) then
+			field.Text = uri
+		end
+		UI.toast("inspector-image-import", {
+			type = "success",
+			title = "Image imported",
+			message = "The image was imported and assigned to " .. property.name .. ".",
+		})
+	end)
+end
+
+addImageBrowseButton = function(row, object, property, field)
+	if imageContentProperties[property.name] ~= true then
+		return false
+	end
+	local browse = UI.button(
+		row,
+		"Browse",
+		UDim2.new(1, -70, 0, 2),
+		UDim2.fromOffset(64, 18),
+		function()
+			browseImageContent(object, property, field)
+		end,
+		smallButtonOptions()
+	)
+	UI.tooltip(browse, "Choose an image from your filesystem")
+	return true
+end
 
 registerAdapter("Content", {
 	height = PROPERTY_HEIGHT,
@@ -1824,9 +1954,15 @@ registerAdapter("Content", {
 			return textFieldController(readonlyField(row, contentUri(property.value)), contentUri)
 		end
 
+		local hasBrowse = imageContentProperties[property.name] == true
 		local field = valueField(row, property.mixed and "" or contentUri(property.value), {
-			placeholder = "Asset URI or file path",
+			placeholder = hasBrowse and "Image asset URI or file path" or "Asset URI or file path",
+			size = hasBrowse and UDim2.new(0.55, -82, 0, 18) or nil,
 		})
+		if hasBrowse then
+			addImageBrowseButton(row, object, property, field)
+		end
+
 		local edited = false
 		field.Focused:Connect(function()
 			edited = false

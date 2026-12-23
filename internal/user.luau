@@ -1,12 +1,24 @@
 local Auth = require("@internal/auth")
 local UI = require("@internal/editor_ui")
 local MatrixService = game:GetService("MatrixService")
+local KinemiumService = game:FindService("KinemiumService")
+local AccountService = game:FindService("AccountService")
 local http = game:GetService("HttpService")
 
 local colors = UI.tokens.color
 local tokens = UI.tokens
 
 shared.CurrentSession = MatrixService:GetSession()
+if
+	shared.CurrentSession
+	and type(shared.CurrentSession.accessToken) == "string"
+	and shared.CurrentSession.accessToken:sub(1, 4) == "knm_"
+	and KinemiumService
+then
+	pcall(function()
+		KinemiumService:UseApiToken(shared.CurrentSession.homeserver, shared.CurrentSession.accessToken)
+	end)
+end
 
 local function svgIcon(body)
 	return "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
@@ -29,27 +41,44 @@ local Preferences = require("@internal/preferences")
 local BuildThemeEditor = require("@internal/theme_editor")
 
 local function SetImage(session, image)
-	local ok, profile = MatrixService:GetProfile(session)
-
-	if not ok or not profile.avatarUrl then
+	if
+		type(session.accessToken) == "string"
+		and session.accessToken:sub(1, 4) == "knm_"
+		and AccountService
+	then
+		local ok, profile = AccountService:GetMe()
+		if not ok or type(profile) ~= "table" or type(profile.avatarUrl) ~= "string" then
+			return
+		end
+		local url = profile.avatarUrl
+		if url:sub(1, 1) == "/" then
+			url = (session.homeserver or "https://opus.quadigen.com"):gsub("/+$", "") .. url
+		end
+		local content = http:GetImageBytes(url, {
+			Authorization = "Bearer " .. session.accessToken,
+		})
+		if content then
+			image.Image = content
+		end
 		return
 	end
 
+	local ok, profile = MatrixService:GetProfile(session)
+	if not ok or not profile.avatarUrl then
+		return
+	end
 	local url = MatrixService:MxcToHttp(session.homeserver, profile.avatarUrl, {
 		authenticated = true,
 		width = 128,
 		height = 128,
 		method = "crop",
 	})
-
 	if not url then
 		return
 	end
-
 	local content = http:GetImageBytes(url, {
 		Authorization = "Bearer " .. session.accessToken,
 	})
-
 	image.Image = content
 end
 
@@ -912,7 +941,30 @@ return function(parent, createProfileButton)
 		end
 
 		task.spawn(function()
-			local ok, err = MatrixService:Logout(session)
+			local ok, err = true, nil
+			local isKinemiumSession = type(session.accessToken) == "string"
+				and session.accessToken:sub(1, 4) == "knm_"
+
+			if isKinemiumSession then
+				if KinemiumService then
+					local clearOk, clearError = pcall(function()
+						KinemiumService:ClearApiToken()
+					end)
+					if not clearOk then
+						ok, err = false, clearError
+					end
+				end
+				if ok then
+					local clearSessionOk, clearSessionError = pcall(function()
+						MatrixService:SetSession(nil)
+					end)
+					if not clearSessionOk then
+						ok, err = false, clearSessionError
+					end
+				end
+			else
+				ok, err = MatrixService:Logout(session)
+			end
 
 			if not ok then
 				UI.toast("logout", {
@@ -1647,7 +1699,7 @@ return function(parent, createProfileButton)
 					shared.CurrentSession = session
 
 					if tooltip then
-						tooltip:SetText(session.userId)
+						tooltip:SetText((type(session.displayName) == "string" and session.displayName ~= "" and session.displayName) or session.username or session.userId)
 					end
 
 					task.spawn(function()
@@ -1665,7 +1717,7 @@ return function(parent, createProfileButton)
 
 	local session = shared.CurrentSession
 
-	tooltip = UI.tooltip(profileButton, session and session.userId or "Not logged in", {
+	tooltip = UI.tooltip(profileButton, session and ((type(session.displayName) == "string" and session.displayName ~= "" and session.displayName) or session.username or session.userId) or "Not logged in", {
 		placement = "below",
 		hoverDelay = 0.35,
 	})

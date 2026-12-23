@@ -8,8 +8,31 @@ local Languages = require("@internal/code_languages")
 local Preferences = require("@internal/preferences")
 local TextService = game:GetService("TextService")
 local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
 local Filesystem = game:GetService("Filesystem")
 local LuauService = game:GetService("LuauService")
+
+local function filesystemRequest(method, path, argument, content)
+	local requestId = Filesystem:RequestAsync(
+		method,
+		type(path) == "string" and path or "",
+		type(argument) == "string" and argument or "",
+		type(content) == "string" and content or ""
+	)
+	if type(requestId) ~= "number" then
+		error("Could not queue filesystem request: " .. tostring(method), 2)
+	end
+	while true do
+		local complete, result, requestError = Filesystem:PollAsync(requestId)
+		if complete then
+			if requestError ~= nil then
+				error(tostring(requestError), 2)
+			end
+			return result
+		end
+		task.wait()
+	end
+end
 
 local function C(key)
 	local colors = UI.tokens.color
@@ -55,6 +78,74 @@ local function colorsChanged(snapshot)
 	end
 
 	return false
+end
+
+local MONACO_THEME_COLOR_KEYS = {
+	"panel",
+	"panelRaised",
+	"surface",
+	"surfaceAlt",
+	"hover",
+	"border",
+	"text",
+	"subtext",
+	"muted",
+	"accent",
+	"selection",
+	"focus",
+	"warning",
+	"error",
+	"success",
+	"syntaxPlain",
+	"syntaxLocal",
+	"syntaxType",
+	"syntaxFunction",
+}
+
+local function monacoColorHex(color)
+	if typeof(color) ~= "Color3" then
+		return nil
+	end
+
+	local r = math.clamp(math.floor(color.R * 255 + 0.5), 0, 255)
+	local g = math.clamp(math.floor(color.G * 255 + 0.5), 0, 255)
+	local b = math.clamp(math.floor(color.B * 255 + 0.5), 0, 255)
+
+	return string.format("#%02X%02X%02X", r, g, b)
+end
+
+local function enumName(value, fallback)
+	local ok, name = pcall(function()
+		return value.Name
+	end)
+
+	return ok and type(name) == "string" and name or fallback
+end
+
+local function buildMonacoTheme()
+	local source = UI.tokens.color
+	local colors = {}
+
+	for _, key in ipairs(MONACO_THEME_COLOR_KEYS) do
+		local value = monacoColorHex(source[key])
+		if value then
+			colors[key] = value
+		end
+	end
+
+	local panel = source.panel or source.canvas or Color3.new(0, 0, 0)
+	local luminance = panel.R * 0.2126 + panel.G * 0.7152 + panel.B * 0.0722
+	local font = UI.tokens.font or {}
+
+	return {
+		base = luminance > 0.45 and "vs" or "vs-dark",
+		colors = colors,
+		font = {
+			family = font.family or "builtin://fonts/JetBrainsMono-Regular.ttf",
+			weight = enumName(font.weight, "Regular"),
+			style = enumName(font.style, "Normal"),
+		},
+	}
 end
 
 local TAB_STRIP_HEIGHT = 26
@@ -458,7 +549,11 @@ addMembers(
 
 local SNIPPETS = {
 	{ name = "fori", detail = "numeric for", body = "for ${1:i} = ${2:1}, ${3:count} do\n\t$0\nend" },
-	{ name = "foreach", detail = "ipairs loop", body = "for ${1:index}, ${2:value} in ipairs(${3:list}) do\n\t$0\nend" },
+	{
+		name = "foreach",
+		detail = "ipairs loop",
+		body = "for ${1:index}, ${2:value} in ipairs(${3:list}) do\n\t$0\nend",
+	},
 	{ name = "forpairs", detail = "pairs loop", body = "for ${1:key}, ${2:value} in pairs(${3:map}) do\n\t$0\nend" },
 	{ name = "lfunc", detail = "local function", body = "local function ${1:name}(${2})\n\t$0\nend" },
 	{ name = "ifelse", detail = "if / else", body = "if ${1:condition} then\n\t${2}\nelse\n\t$0\nend" },
@@ -736,7 +831,11 @@ local function insideCommentOrString(text, cursor, lineComment)
 			end
 			if comment ~= "" then
 				local commentAt = string.find(text, comment, index, true)
-				if commentAt ~= nil and commentAt + #comment - 1 <= beforeEnd and (nextPos == nil or commentAt < nextPos) then
+				if
+					commentAt ~= nil
+					and commentAt + #comment - 1 <= beforeEnd
+					and (nextPos == nil or commentAt < nextPos)
+				then
 					return true
 				end
 			end
@@ -1181,6 +1280,11 @@ local function refreshServiceCache()
 		set[child.Name] = true
 	end
 
+	if not set.HTMLRenderer then
+		table.insert(names, "HTMLRenderer")
+		set.HTMLRenderer = true
+	end
+
 	table.sort(names)
 
 	serviceCache = names
@@ -1569,7 +1673,6 @@ local function callContextAt(text, cursor)
 	return callee, index, open
 end
 
-
 -- Reflection ------------------------------------------------------------------
 
 local function describeType(value)
@@ -1721,7 +1824,7 @@ end
 
 local function readStringAt(source, position)
 	local quote = string.sub(source, position, position)
-	if quote ~= "\"" and quote ~= "'" then
+	if quote ~= '"' and quote ~= "'" then
 		return nil
 	end
 	local cursor = position + 1
@@ -1778,7 +1881,7 @@ end
 local function skipExpression(source, code, brackets, position, limit)
 	position = skipTrivia(source, position, limit)
 	local first = string.sub(source, position, position)
-	if first == "\"" or first == "'" then
+	if first == '"' or first == "'" then
 		local _, finish = readStringAt(source, position)
 		return finish or (limit + 1)
 	end
@@ -1791,7 +1894,7 @@ local function skipExpression(source, code, brackets, position, limit)
 
 	while position <= limit do
 		local character = string.sub(source, position, position)
-		if character == "\"" or character == "'" then
+		if character == '"' or character == "'" then
 			local _, finish = readStringAt(source, position)
 			position = finish or (limit + 1)
 		elseif string.sub(source, position, position + 1) == "--" then
@@ -1820,7 +1923,9 @@ local function tableFieldRange(source, code, brackets, tableStart, wanted)
 			position += 1
 		else
 			local name, afterName = string.match(string.sub(code, position), "^([%a_][%w_]*)()")
-			if name ~= nil then afterName += position - 1 end
+			if name ~= nil then
+				afterName += position - 1
+			end
 			if name ~= nil then
 				local equals = skipTrivia(source, afterName, limit)
 				if string.sub(source, equals, equals) == "=" then
@@ -1835,7 +1940,11 @@ local function tableFieldRange(source, code, brackets, tableStart, wanted)
 				end
 			else
 				position = skipExpression(source, code, brackets, position, limit)
-				if position <= limit and string.sub(source, position, position) ~= "," and string.sub(source, position, position) ~= ";" then
+				if
+					position <= limit
+					and string.sub(source, position, position) ~= ","
+					and string.sub(source, position, position) ~= ";"
+				then
 					position += 1
 				end
 			end
@@ -1858,7 +1967,9 @@ local function tableEntries(source, code, brackets, tableStart)
 			position += 1
 		else
 			local name, afterName = string.match(string.sub(code, position), "^([%a_][%w_]*)()")
-			if name ~= nil then afterName += position - 1 end
+			if name ~= nil then
+				afterName += position - 1
+			end
 			if name ~= nil then
 				local equals = skipTrivia(source, afterName, limit)
 				if string.sub(source, equals, equals) == "=" then
@@ -1871,7 +1982,11 @@ local function tableEntries(source, code, brackets, tableStart)
 				end
 			else
 				position = skipExpression(source, code, brackets, position, limit)
-				if position <= limit and string.sub(source, position, position) ~= "," and string.sub(source, position, position) ~= ";" then
+				if
+					position <= limit
+					and string.sub(source, position, position) ~= ","
+					and string.sub(source, position, position) ~= ";"
+				then
 					position += 1
 				end
 			end
@@ -1967,20 +2082,20 @@ local function collectCustomClasses(source)
 					for _, property in ipairs(tableEntries(source, code, brackets, propertiesStart)) do
 						if string.match(property.name, "^[A-Z][%w_]*$") ~= nil then
 							local typeName = readStringField(source, code, brackets, property.valueStart, "Type")
-						local classFilter = readStringField(source, code, brackets, property.valueStart, "Class")
-						if typeName == "Instance" and type(classFilter) == "string" and classFilter ~= "" then
-							typeName = classFilter
-						elseif type(typeName) == "string" and string.sub(typeName, 1, 5) == "Enum." then
-							typeName = "EnumItem"
+							local classFilter = readStringField(source, code, brackets, property.valueStart, "Class")
+							if typeName == "Instance" and type(classFilter) == "string" and classFilter ~= "" then
+								typeName = classFilter
+							elseif type(typeName) == "string" and string.sub(typeName, 1, 5) == "Enum." then
+								typeName = "EnumItem"
+							end
+							spec.members[property.name] = {
+								name = property.name,
+								kind = "Property",
+								detail = type(typeName) == "string" and typeName or "any",
+							}
 						end
-						spec.members[property.name] = {
-							name = property.name,
-							kind = "Property",
-							detail = type(typeName) == "string" and typeName or "any",
-						}
 					end
 				end
-			end
 
 				local eventsStart = tableFieldRange(source, code, brackets, specStart, "Events")
 				if eventsStart ~= nil and string.sub(source, eventsStart, eventsStart) == "{" then
@@ -2037,7 +2152,9 @@ local function apiDefinitions()
 			current = { parent = parent, members = {} }
 			data.classes[name] = current
 			data.types[name] = true
-			if line:match("with end$") then current = nil end
+			if line:match("with end$") then
+				current = nil
+			end
 			global = nil
 		elseif line == "end" or line == "}" then
 			current, global = nil, nil
@@ -2049,24 +2166,37 @@ local function apiDefinitions()
 				local start, depth = 1, 0
 				for i = 1, #args do
 					local c = args:sub(i, i)
-					if c == "(" or c == "{" or c == "[" or c == "<" then depth += 1 end
-					if c == ")" or c == "}" or c == "]" or c == ">" then depth -= 1 end
+					if c == "(" or c == "{" or c == "[" or c == "<" then
+						depth += 1
+					end
+					if c == ")" or c == "}" or c == "]" or c == ">" then
+						depth -= 1
+					end
 					if c == "," and depth == 0 then
 						table.insert(params, args:sub(start, i - 1):match("^%s*(.-)%s*$"))
 						start = i + 1
 					end
 				end
-				if start <= #args then table.insert(params, args:sub(start):match("^%s*(.-)%s*$")) end
-				current.members[method] = { name = method, kind = "Method", params = params, returns = returns, detail = "-> " .. returns }
+				if start <= #args then
+					table.insert(params, args:sub(start):match("^%s*(.-)%s*$"))
+				end
+				current.members[method] =
+					{ name = method, kind = "Method", params = params, returns = returns, detail = "-> " .. returns }
 			else
 				local field, fieldType = line:match("^%s+([%w_]+): (.+)$")
 				if field then
-					current.members[field] = { name = field, kind = fieldType:find("ScriptSignal", 1, true) and "Event" or "Property", detail = fieldType }
+					current.members[field] = {
+						name = field,
+						kind = fieldType:find("ScriptSignal", 1, true) and "Event" or "Property",
+						detail = fieldType,
+					}
 				end
 			end
 		else
 			local alias = line:match("^export type ([%w_]+)") or line:match("^type ([%w_]+)")
-			if alias then data.types[alias] = true end
+			if alias then
+				data.types[alias] = true
+			end
 			local static = line:match("^declare ([%w_]+): {%s*$")
 			if static then
 				global = {}
@@ -2075,7 +2205,8 @@ local function apiDefinitions()
 				local field, fieldType = line:match("^%s+([%w_]+): (.+),$")
 				if field then
 					local ret = fieldType:match("%-%>%s*([%w_]+)%s*$")
-					global[field] = { name = field, kind = ret and "Function" or "Property", detail = fieldType, returns = ret }
+					global[field] =
+						{ name = field, kind = ret and "Function" or "Property", detail = fieldType, returns = ret }
 				end
 			end
 		end
@@ -2084,9 +2215,13 @@ local function apiDefinitions()
 end
 
 local function typeNameOf(annotation)
-	if type(annotation) ~= "string" then return nil end
+	if type(annotation) ~= "string" then
+		return nil
+	end
 	local name = annotation:match("^%s*([%w_]+)%??%s*$")
-	if not name or name == "any" or name == "unknown" or name == "nil" then return nil end
+	if not name or name == "any" or name == "unknown" or name == "nil" then
+		return nil
+	end
 	return name
 end
 
@@ -2098,13 +2233,28 @@ local function allTypeCandidates()
 			table.insert(out, { name = name, kind = "Type", detail = detail })
 		end
 	end
-	for _, name in ipairs({"any", "unknown", "never", "nil", "boolean", "number", "string", "thread", "buffer", "vector"}) do
+	for _, name in ipairs({
+		"any",
+		"unknown",
+		"never",
+		"nil",
+		"boolean",
+		"number",
+		"string",
+		"thread",
+		"buffer",
+		"vector",
+	}) do
 		add(name, "Luau type")
 	end
 	for name in pairs(apiDefinitions().types) do
-		if not name:match("_INTERNAL$") then add(name, "Kinemium API") end
+		if not name:match("_INTERNAL$") then
+			add(name, "Kinemium API")
+		end
 	end
-	for name in pairs(DATATYPES) do add(name, "Datatype") end
+	for name in pairs(DATATYPES) do
+		add(name, "Datatype")
+	end
 	return out, seen
 end
 
@@ -2220,6 +2370,140 @@ local function buildMember(kind, member, key)
 	return entry
 end
 
+local ENGINE_CLASS_MEMBERS = {
+	HTMLRenderer = {
+		IsSupported = { name = "IsSupported", kind = "Property", detail = "boolean" },
+		Available = { name = "Available", kind = "Property", detail = "boolean" },
+		CallCount = { name = "CallCount", kind = "Property", detail = "number" },
+		CreateView = {
+			name = "CreateView",
+			kind = "Method",
+			params = { "width: number", "height: number" },
+			returns = "number",
+			detail = "-> number",
+		},
+		DestroyView = {
+			name = "DestroyView",
+			kind = "Method",
+			params = { "handle: number" },
+			returns = "boolean",
+			detail = "-> boolean",
+		},
+		LoadHTML = {
+			name = "LoadHTML",
+			kind = "Method",
+			params = { "handle: number", "html: string", "base_url: string?" },
+			returns = "boolean",
+			detail = "-> boolean",
+		},
+		LoadURL = {
+			name = "LoadURL",
+			kind = "Method",
+			params = { "handle: number", "url: string" },
+			returns = "boolean",
+			detail = "-> boolean",
+		},
+		Resize = {
+			name = "Resize",
+			kind = "Method",
+			params = { "handle: number", "width: number", "height: number" },
+			returns = "boolean",
+			detail = "-> boolean",
+		},
+		ExecuteJavaScript = {
+			name = "ExecuteJavaScript",
+			kind = "Method",
+			params = { "handle: number", "script: string" },
+			returns = "string?",
+			detail = "-> string?",
+		},
+		GetText = {
+			name = "GetText",
+			kind = "Method",
+			params = { "handle: number" },
+			returns = "string",
+			detail = "-> string",
+		},
+		SetText = {
+			name = "SetText",
+			kind = "Method",
+			params = { "handle: number", "text: string" },
+			returns = "boolean",
+			detail = "-> boolean",
+		},
+		RenderView = {
+			name = "RenderView",
+			kind = "Method",
+			params = { "handle: number" },
+			returns = "boolean",
+			detail = "-> boolean",
+		},
+		Focus = {
+			name = "Focus",
+			kind = "Method",
+			params = { "handle: number" },
+			returns = "boolean",
+			detail = "-> boolean",
+		},
+		Blur = {
+			name = "Blur",
+			kind = "Method",
+			params = { "handle: number" },
+			returns = "boolean",
+			detail = "-> boolean",
+		},
+		MouseMove = {
+			name = "MouseMove",
+			kind = "Method",
+			params = { "handle: number", "x: number", "y: number", "button: number?" },
+			returns = "boolean",
+			detail = "-> boolean",
+		},
+		MouseDown = {
+			name = "MouseDown",
+			kind = "Method",
+			params = { "handle: number", "x: number", "y: number", "button: number?" },
+			returns = "boolean",
+			detail = "-> boolean",
+		},
+		MouseUp = {
+			name = "MouseUp",
+			kind = "Method",
+			params = { "handle: number", "x: number", "y: number", "button: number?" },
+			returns = "boolean",
+			detail = "-> boolean",
+		},
+		Scroll = {
+			name = "Scroll",
+			kind = "Method",
+			params = { "handle: number", "deltaX: number", "deltaY: number" },
+			returns = "boolean",
+			detail = "-> boolean",
+		},
+		KeyDown = {
+			name = "KeyDown",
+			kind = "Method",
+			params = { "handle: number", "scancode: number", "modifiers: number?" },
+			returns = "boolean",
+			detail = "-> boolean",
+		},
+		KeyUp = {
+			name = "KeyUp",
+			kind = "Method",
+			params = { "handle: number", "scancode: number", "modifiers: number?" },
+			returns = "boolean",
+			detail = "-> boolean",
+		},
+		TextInput = {
+			name = "TextInput",
+			kind = "Method",
+			params = { "handle: number", "text: string" },
+			returns = "boolean",
+			detail = "-> boolean",
+		},
+	},
+}
+
 -- { list = { entries... }, map = { [name] = entry } } including inherited members.
 local function classMembers(className, source)
 	loadClasses(source)
@@ -2281,6 +2565,25 @@ local function classMembers(className, source)
 				if not result.map[member] then
 					result.map[member] = entry
 					table.insert(result.list, entry)
+				end
+			end
+		end
+
+		local engineMembers = ENGINE_CLASS_MEMBERS[name]
+		if engineMembers ~= nil then
+			for member, entry in pairs(engineMembers) do
+				local existing = result.map[member]
+				if existing == nil then
+					result.map[member] = entry
+					table.insert(result.list, entry)
+				elseif existing.kind == entry.kind and existing.kind == "Method" then
+					-- The generated Luau API currently describes dynamic namecall
+					-- returns as any; prefer the concrete HTMLRenderer contract.
+					existing.params = entry.params or existing.params
+					if existing.returns == nil or existing.returns == "any" then
+						existing.returns = entry.returns
+						existing.detail = entry.detail
+					end
 				end
 			end
 		end
@@ -2732,11 +3035,16 @@ local function step(value, segment, source)
 	local name = segment.name
 
 	if segment.args ~= nil then
-		local className = isVirtual(value) and value.typeName or (typeof(value) == "Instance" and instanceClassName(value))
+		local className = isVirtual(value) and value.typeName
+			or (typeof(value) == "Instance" and instanceClassName(value))
 		local argument = firstStringArgument(segment.args)
 		if isVirtual(value) then
-			if name == "Clone" then return value end
-			if argument and (name == "GetService" or name:find("OfClass", 1, true) or name:find("WhichIsA", 1, true)) then
+			if name == "Clone" then
+				return value
+			end
+			if
+				argument and (name == "GetService" or name:find("OfClass", 1, true) or name:find("WhichIsA", 1, true))
+			then
 				return virtualOf(argument)
 			end
 			local entry = classMembers(value.typeName, source).map[name]
@@ -2946,7 +3254,9 @@ local function collectAliases(source)
 	end
 	for parameters in code:gmatch("%f[%w_]function%f[^%w_][^%(]*%(([^%)]*)%)") do
 		for name, typeName in parameters:gmatch("([%a_][%w_]*)%s*:%s*([%a_][%w_]*)") do
-			if not aliases[name] then aliases[name] = { typeName = typeName } end
+			if not aliases[name] then
+				aliases[name] = { typeName = typeName }
+			end
 		end
 	end
 	for name, typeName in code:gmatch("%f[%w_]local%s+([%a_][%w_]*)%s*=[^\n]-::%s*([%a_][%w_]*)") do
@@ -3013,6 +3323,31 @@ local function typeCheckResolver(document, source)
 		end
 		return id
 	end
+end
+
+local function supportsBackgroundTypeCheck()
+	local ok, method = pcall(function()
+		return LuauService.BeginTypeCheck
+	end)
+	return ok and type(method) == "function"
+end
+
+local function typeCheck(source, resolver, isCurrent)
+	if not supportsBackgroundTypeCheck() then
+		return "Done", LuauService:TypeCheck(source, resolver)
+	end
+	local id = LuauService:BeginTypeCheck(source)
+	if id == nil then
+		return "Failed", nil
+	end
+	while isCurrent() do
+		local status, results = LuauService:PollTypeCheck(id, resolver)
+		if status ~= "Pending" then
+			return status, results
+		end
+		task.wait()
+	end
+	return "Replaced", nil
 end
 
 local function lookupSignature(callee, aliases, document, source)
@@ -3213,6 +3548,92 @@ local function diagnosticSpan(source, lineNumber, message)
 	return 1, 1
 end
 
+local MONACO_SYMBOL_LIMIT = 4096
+local MONACO_SYMBOL_DEPTH = 3
+local MONACO_SYMBOL_SLICE = 0.002
+
+local function collectMonacoSymbols()
+	local symbols = {}
+	local signature = {}
+	local sliceEnd = os.clock() + MONACO_SYMBOL_SLICE
+	local seen = {}
+	local visited = {}
+	local count = 0
+
+	local function visit(parent, depth)
+		if parent == nil or depth > MONACO_SYMBOL_DEPTH or count >= MONACO_SYMBOL_LIMIT or visited[parent] then
+			return
+		end
+		visited[parent] = true
+
+		if os.clock() >= sliceEnd then
+			task.wait()
+			sliceEnd = os.clock() + MONACO_SYMBOL_SLICE
+		end
+
+		local parentOK, parentType = pcall(function()
+			return parent.ClassName
+		end)
+		if not parentOK or type(parentType) ~= "string" or parentType == "" then
+			return
+		end
+
+		local childrenOK, children = pcall(function()
+			return parent:GetChildren()
+		end)
+		if not childrenOK or type(children) ~= "table" then
+			return
+		end
+
+		for _, child in ipairs(children) do
+			if count >= MONACO_SYMBOL_LIMIT then
+				break
+			end
+
+			local childOK, name, className = pcall(function()
+				return child.Name, child.ClassName
+			end)
+			if childOK and type(name) == "string" and name ~= ""
+				and type(className) == "string" and className ~= ""
+			then
+				local key = parentType .. "\0" .. name
+				if not seen[key] then
+					seen[key] = true
+					table.insert(symbols, {
+						owner = parentType,
+						name = name,
+						className = className,
+					})
+					table.insert(signature, key .. "\0" .. className)
+					count += 1
+				end
+				if depth < MONACO_SYMBOL_DEPTH then
+					visit(child, depth + 1)
+				end
+			end
+		end
+	end
+
+	-- Prioritize Workspace so common paths remain available when the snapshot
+	-- reaches its size cap, then include the rest of the live DataModel tree.
+	pcall(function()
+		visit(workspace, 0)
+	end)
+	local rootsOK, roots = pcall(function()
+		return game:GetChildren()
+	end)
+	if rootsOK and type(roots) == "table" then
+		for _, root in ipairs(roots) do
+			if count >= MONACO_SYMBOL_LIMIT then
+				break
+			end
+			visit(root, 0)
+		end
+	end
+
+	return symbols, table.concat(signature, "\1")
+end
+
 local CodeEditor = {}
 CodeEditor.__index = CodeEditor
 
@@ -3302,6 +3723,8 @@ function CodeEditor:syncTheme()
 		self:applyTheme()
 		self:rebuildThemedContent()
 	end
+
+	self:refreshMonacoTheme()
 end
 
 function CodeEditor:RefreshTheme()
@@ -3334,6 +3757,7 @@ function CodeEditor.new(parent)
 	self.usage = {}
 	self.closedStack = {}
 	self.pollTimer = 0
+	self.statusTimer = 0
 
 	self.currentDiagnostic = nil
 	self.diagnosticActive = false
@@ -3382,7 +3806,7 @@ function CodeEditor.new(parent)
 		AutoIndent = true,
 		ShowMinimap = true,
 		ShowWhitespace = true,
-		BackgroundTransparency = 0.3,
+		BackgroundTransparency = 1,
 	}, parent)
 
 	self:bindTheme(editor, "BackgroundColor3", "input")
@@ -3394,7 +3818,6 @@ function CodeEditor.new(parent)
 	self:bindTheme(editor, "GutterColor3", "panel")
 
 	self.Highlighter = UI.create("SyntaxHighlighter", { Parent = editor })
-	UI.backdrop(editor, nil, nil, { manageTransparency = false })
 
 	local statusBar =
 		UI.frame(parent, UDim2.new(0, 0, 1, -STATUS_HEIGHT), UDim2.new(1, 0, 0, STATUS_HEIGHT), C("panel"), 0)
@@ -3700,7 +4123,7 @@ function CodeEditor.new(parent)
 			editor[property] = value
 		elseif key == "diagnostics" then
 			UI.shared().scriptDiagnostics = Preferences.get(key)
-		self:refreshDiagnostics()
+			self:refreshDiagnostics()
 		elseif key == "hoverDocumentation" then
 			self:hideDiagnosticPopup()
 		elseif key == "autocomplete" or key == "parameterHints" then
@@ -3721,7 +4144,9 @@ function CodeEditor.new(parent)
 	self:buildFindButtons()
 	self:wireEditor()
 	self.themeConnection = UI.onThemeChanged(function()
-		if not self.destroyed then self:syncTheme() end
+		if not self.destroyed then
+			self:syncTheme()
+		end
 	end)
 	self:registerRenderStep()
 
@@ -3733,23 +4158,26 @@ function CodeEditor:bindWindowBackground(parent, content, source)
 	local background = UI.frame(parent, UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1), C("canvas"))
 	background.Name = "CodeEditorBackground"
 	background.ZIndex = -1
+	self:bindTheme(background, "BackgroundColor3", "canvas")
+	UI.manageBackdropSurface(background, nil, { transparency = UI.tokens.backdrop.surfaceTransparency }, false)
 	self.Background = background
 
 	local image = UI.image(background, "", UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1))
 	local tint = UI.frame(background, UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1))
 	local function syncBackground()
-		local visible = source.Visible
-		background.Visible = visible
+		local imageVisible = source.Visible
+		background.Visible = true
+		image.Visible = imageVisible
 		image.Image = source.Image
 		image.ImageColor3 = source.ImageColor3
 		image.ScaleType = source.ScaleType
 		image.ImageTransparency = source.ImageTransparency
 		tint.BackgroundColor3 = content.BackgroundColor3
 		tint.BackgroundTransparency = content.BackgroundTransparency
-		self.TabStrip.BackgroundTransparency = visible and 1 or 0
-		self.StatusBar.BackgroundTransparency = visible and 1 or 0
-		self.TextBox.BackgroundTransparency = visible and 1 or 0.3
-		UI.setBackdropEnabled(self.TextBox, not visible)
+		self.TabStrip.BackgroundTransparency = imageVisible and 1 or 0.3
+		self.StatusBar.BackgroundTransparency = imageVisible and 1 or 0.3
+		self.TextBox.BackgroundTransparency = imageVisible and 1 or 0.3
+		UI.setBackdropEnabled(self.TextBox, false)
 	end
 
 	for _, property in ipairs({ "Visible", "Image", "ImageColor3", "ScaleType", "ImageTransparency" }) do
@@ -3806,8 +4234,12 @@ function CodeEditor:connect(signal, callback)
 end
 
 function CodeEditor:registerRenderStep()
-	if self.destroyed or self.renderConnection then return end
-	if #self.documents == 0 and not self.toastExpires then return end
+	if self.destroyed or self.renderConnection then
+		return
+	end
+	if #self.documents == 0 and not self.toastExpires then
+		return
+	end
 	self.renderConnection = RunService.Heartbeat:Connect(function(dt)
 		self:update(dt or 1 / 60)
 		if self.renderConnection and #self.documents == 0 and not self.toastExpires then
@@ -3830,7 +4262,9 @@ function CodeEditor:update(delta)
 		self.toastExpires = nil
 		self.StatusMessage.Text = ""
 	end
-	if #self.documents == 0 then return end
+	if #self.documents == 0 then
+		return
+	end
 
 	self.pollTimer += delta
 	if self.pollTimer >= 1 then
@@ -3838,7 +4272,10 @@ function CodeEditor:update(delta)
 		self:pollDocuments()
 	end
 
-	if not self.activeDocument or not self.TextBox.Visible then return end
+	if not self.activeDocument or not self.TextBox.Visible then
+		return
+	end
+	self:refreshMonacoSymbols(false)
 	self:updateAutomaticDiagnostic()
 	if self.diagnosticShown ~= nil then
 		if self.diagnosticPinned and self:cursorPosition() ~= self.pinnedCursor then
@@ -3852,8 +4289,16 @@ function CodeEditor:update(delta)
 		self:placeFindWidget()
 	end
 
-	self:updateStatus()
-	self:updateFoldArrows()
+	self.statusTimer += delta
+	if self.statusTimer >= 1 / 30 then
+		self.statusTimer %= 1 / 30
+		self:updateStatus()
+	end
+	-- Monaco owns folding in the embedded editor. The legacy Luau gutter
+	-- arrows duplicate its controls and trigger full-source fold scans.
+	if not self:monacoActive() then
+		self:updateFoldArrows()
+	end
 
 	if not UI.isAlive(self.Popup) or not UI.isAlive(self.Hint) then
 		return
@@ -3892,10 +4337,7 @@ function CodeEditor:update(delta)
 
 	if popupVisible then
 		if self.popupPlaced and (scrollDeltaX ~= 0 or scrollDeltaY ~= 0) then
-			self.popupPosition = Vector2.new(
-				self.popupPosition.X + scrollDeltaX,
-				self.popupPosition.Y + scrollDeltaY
-			)
+			self.popupPosition = Vector2.new(self.popupPosition.X + scrollDeltaX, self.popupPosition.Y + scrollDeltaY)
 		end
 
 		if self.popupPlaced and self.diagnosticBounds == nil and not UI.shared().reduceMotion then
@@ -3913,10 +4355,7 @@ function CodeEditor:update(delta)
 
 	if hintVisible then
 		if self.hintPlaced and (scrollDeltaX ~= 0 or scrollDeltaY ~= 0) then
-			self.hintPosition = Vector2.new(
-				self.hintPosition.X + scrollDeltaX,
-				self.hintPosition.Y + scrollDeltaY
-			)
+			self.hintPosition = Vector2.new(self.hintPosition.X + scrollDeltaX, self.hintPosition.Y + scrollDeltaY)
 		end
 
 		if self.hintPlaced and not UI.shared().reduceMotion then
@@ -3972,26 +4411,37 @@ function CodeEditor:pollDocuments()
 					end
 				end
 			end
-		elseif document.path and document.source == document.committed then
-			local versionOk, version = pcall(function()
-				return Filesystem:GetFileVersion(document.path)
-			end)
-			if not (versionOk and document.fileVersion ~= nil and version == document.fileVersion) then
-				local ok, source = pcall(function()
-					return Filesystem:ReadFile(document.path)
-				end)
-				if ok and type(source) == "string" then
-					if versionOk then
-						document.fileVersion = version
-					end
-					if source ~= document.committed then
-						document.source = source
-						document.committed = source
-						if document == self.activeDocument then
-							self:loadDocument(document)
+		elseif document.path and document.source == document.committed and not document.loading then
+			local now = os.clock()
+			if not document.filePollInFlight and
+			   (document.nextPollAt == nil or now >= document.nextPollAt) then
+				document.nextPollAt = now + ((document.source and #document.source > 500000) and 5 or 1)
+				document.filePollInFlight = true
+				task.spawn(function()
+					local pollOK, pollError = pcall(function()
+						local version = filesystemRequest("GetFileVersion", document.path)
+						if type(version) ~= "string" or version == document.fileVersion then
+							return
 						end
+						local source = filesystemRequest("ReadFile", document.path)
+						if self.destroyed or self.documentByPath[document.path] ~= document then
+							return
+						end
+						document.fileVersion = version
+						if type(source) == "string" and source ~= document.committed and
+						   document.source == document.committed then
+							document.source = source
+							document.committed = source
+							if document == self.activeDocument then
+								self:loadDocument(document)
+							end
+						end
+					end)
+					document.filePollInFlight = false
+					if not pollOK then
+						warn("Could not refresh " .. document.path .. ": " .. tostring(pollError))
 					end
-				end
+				end)
 			end
 		end
 	end
@@ -4108,6 +4558,17 @@ function CodeEditor:isLuauDocument()
 	return self.activeDocument ~= nil and self.activeDocument.language.luau == true
 end
 
+function CodeEditor:monacoActive()
+	if self._monacoActive == nil then
+		local ok, renderer = pcall(function()
+			return game:GetService("HTMLRenderer")
+		end)
+		self._monacoActive = ok and renderer ~= nil and renderer.IsSupported == true
+	end
+
+	return self._monacoActive
+end
+
 function CodeEditor:tabWidthFor(name)
 	local textSize = TextService:GetTextSize(name, fontSize("small"), TAB_FONT, Vector2.new(10000, 10000))
 
@@ -4125,49 +4586,79 @@ function CodeEditor:commitDocument(document)
 
 	if document.path ~= nil then
 		document.commitSerial = (document.commitSerial or 0) + 1
-		local before
-		local after = document.source
-
-		local ok, written = pcall(function()
-			before = Filesystem:ReadFile(document.path)
-			if document.committed ~= nil and before ~= document.committed then
-				self:notify("The source file changed on disk.", 5)
-				return false
-			end
-			return Filesystem:WriteFile(document.path, after)
-		end)
-
-		if ok and written then
-			document.committed = after
-			local versionOk, version = pcall(function()
-				return Filesystem:GetFileVersion(document.path)
-			end)
-			if versionOk then
-				document.fileVersion = version
-			end
-			if type(before) == "string" and before ~= after and not UI.history.isReplaying() then
-				local function restore(expected, source)
-					if Filesystem:ReadFile(document.path) ~= expected then
-						error("Cannot restore source: file changed outside the editor")
-					end
-					if not Filesystem:WriteFile(document.path, source) then
-						error("Cannot restore source: file write failed")
-					end
-					document.committed = source
-					document.source = source
-					if self.activeDocument == document and not self.destroyed then
-						self.TextBox.Text = source
-						self.lastText = source
-						self:refreshDiagnostics()
-					end
-				end
-				UI.history.record("Edit file " .. document.name, function()
-					restore(after, before)
-				end, function()
-					restore(before, after)
-				end, document)
-			end
+		if document.fileCommitInFlight then
+			document.fileCommitPending = true
+			return
 		end
+
+		document.fileCommitInFlight = true
+		local after = document.source
+		task.spawn(function()
+			local ok, before, written, version = pcall(function()
+				local diskSource = filesystemRequest("ReadFile", document.path)
+				if document.committed ~= nil and diskSource ~= document.committed then
+					return diskSource, false, nil
+				end
+				local saved = filesystemRequest("WriteFile", document.path, "", after)
+				local nextVersion = saved and filesystemRequest("GetFileVersion", document.path) or nil
+				return diskSource, saved, nextVersion
+			end)
+
+			document.fileCommitInFlight = false
+			if ok and written then
+				document.committed = after
+				document.fileVersion = type(version) == "string" and version or nil
+				if document.notifyOnSave then
+					document.notifyOnSave = nil
+					self:notify("Saved " .. document.name)
+				end
+				if type(before) == "string" and before ~= after and not UI.history.isReplaying() then
+					local function restore(expected, source)
+						task.spawn(function()
+							local restoreOK, restoreError = pcall(function()
+								local current = filesystemRequest("ReadFile", document.path)
+							if current ~= expected then
+								error("Cannot restore source: file changed outside the editor")
+							end
+							if not filesystemRequest("WriteFile", document.path, "", source) then
+								error("Cannot restore source: file write failed")
+							end
+							document.fileVersion = filesystemRequest("GetFileVersion", document.path)
+							document.committed = source
+							document.source = source
+							if self.activeDocument == document and not self.destroyed then
+								self.TextBox.Text = source
+								self.lastText = source
+								self:refreshDiagnostics()
+							end
+						end)
+						if not restoreOK then
+							self:notify(tostring(restoreError), 5)
+						end
+					end)
+					end
+					UI.history.record("Edit file " .. document.name, function()
+						restore(after, before)
+					end, function()
+						restore(before, after)
+					end, document)
+				end
+			elseif ok and before ~= document.committed then
+				document.notifyOnSave = nil
+				self:notify("The source file changed on disk.", 5)
+			elseif not ok then
+				document.notifyOnSave = nil
+				self:notify("Could not save " .. document.name .. ": " .. tostring(before), 5)
+			else
+				document.notifyOnSave = nil
+				self:notify("Could not save " .. document.name, 5)
+			end
+
+			if document.fileCommitPending then
+				document.fileCommitPending = nil
+				self:commitDocument(document)
+			end
+		end)
 
 		return
 	end
@@ -4224,13 +4715,45 @@ function CodeEditor:scheduleCommit(document)
 	end)
 end
 
+local function mapTidyPosition(text, stageOne, position)
+	local characterCount = utf8.len(text) or #text
+	position = math.clamp(math.floor(tonumber(position) or 1), 1, characterCount + 1)
+
+	local byteOffset = utf8.offset(text, position) or (#text + 1)
+	local prefix = string.sub(text, 1, byteOffset - 1)
+	prefix = string.gsub(prefix, "[ \t]+(\r?\n)", "%1")
+	prefix = string.gsub(prefix, "[ \t]+$", "")
+	local prefixLength = utf8.len(prefix) or #prefix
+
+	local trailingNewlines = 0
+	for index = #stageOne, 1, -1 do
+		if string.sub(stageOne, index, index) ~= "\n" then
+			break
+		end
+		trailingNewlines += 1
+	end
+
+	if trailingNewlines > 0 then
+		local beforeTrailing = string.sub(stageOne, 1, #stageOne - trailingNewlines)
+		local beforeLength = utf8.len(beforeTrailing) or #beforeTrailing
+		if beforeLength == 0 then
+			return 1
+		end
+		if prefixLength > beforeLength then
+			return beforeLength + 2
+		end
+	end
+
+	return prefixLength + 1
+end
+
 function CodeEditor:tidyForSave()
 	local box = self.TextBox
 	local text = box.Text
 
-	local cleaned = string.gsub(text, "[ \t]+(\r?\n)", "%1")
-	cleaned = string.gsub(cleaned, "[ \t]+$", "")
-	cleaned = string.gsub(cleaned, "\n+$", "")
+	local stageOne = string.gsub(text, "[ \t]+(\r?\n)", "%1")
+	stageOne = string.gsub(stageOne, "[ \t]+$", "")
+	local cleaned = string.gsub(stageOne, "\n+$", "")
 
 	if cleaned ~= "" then
 		cleaned ..= "\n"
@@ -4240,14 +4763,38 @@ function CodeEditor:tidyForSave()
 		return
 	end
 
-	local line, column = lineColumn(text, math.max(box.CursorPosition or 1, 1))
+	local cursor = box.CursorPosition or 1
+	local selectionStart = box.SelectionStart
+	local selectionEnd = box.SelectionEnd
+	local hasSelection = type(selectionStart) == "number"
+		and type(selectionEnd) == "number"
+		and selectionStart >= 0
+		and selectionEnd >= 0
+		and selectionStart ~= selectionEnd
+
+	local selectionAnchor, selectionActive
+	if hasSelection then
+		if cursor <= selectionStart then
+			selectionAnchor, selectionActive = selectionEnd, selectionStart
+		else
+			selectionAnchor, selectionActive = selectionStart, selectionEnd
+		end
+	end
 
 	box:ReplaceRange(1, #text + 1, cleaned)
 
-	local lineStart = positionOfLine(cleaned, line)
-	local _, lineEnd = lineBounds(cleaned, lineStart)
-
-	box.CursorPosition = math.min(lineStart + column - 1, lineEnd)
+	if hasSelection then
+		local anchor = mapTidyPosition(text, stageOne, selectionAnchor)
+		local active = mapTidyPosition(text, stageOne, selectionActive)
+		if anchor ~= active then
+			box.SelectionStart = anchor
+			box.SelectionEnd = active
+		else
+			box.CursorPosition = active
+		end
+	else
+		box.CursorPosition = mapTidyPosition(text, stageOne, cursor)
+	end
 end
 
 function CodeEditor:saveActive()
@@ -4264,8 +4811,14 @@ function CodeEditor:saveActive()
 	document.source = self.TextBox.Text
 	document.committed = nil
 
+	if document.path ~= nil then
+		document.notifyOnSave = true
+	end
 	self:commitDocument(document)
-	self:notify("Saved " .. document.name)
+	if document.path == nil then
+		self:notify("Saved " .. document.name)
+	end
+	self:invalidateCursor()
 end
 
 function CodeEditor:hasDocument()
@@ -4364,8 +4917,113 @@ function CodeEditor:rebuildTabs()
 	end)
 end
 
+function CodeEditor:refreshMonacoTheme()
+	if not self:monacoActive() or not UI.isAlive(self.TextBox) then
+		return
+	end
+
+	local theme = buildMonacoTheme()
+	local font = theme.font
+	local family = font.family
+	if type(family) == "string" then
+		if family:sub(1, 10) == "builtin://" then
+			self.monacoFontSource = family
+			self.monacoFontURL = family:sub(11)
+		elseif self.monacoFontSource ~= family and self.monacoFontLoadPending ~= family then
+			self.monacoFontLoadPending = family
+			task.spawn(function()
+				local readOK, fontData = pcall(function()
+					return filesystemRequest("ReadFile", family)
+				end)
+				if self.destroyed or self.monacoFontLoadPending ~= family then
+					return
+				end
+				self.monacoFontLoadPending = nil
+				if readOK and type(fontData) == "string" and #fontData > 0 and #fontData <= 16 * 1024 * 1024 then
+					local extension = family:lower():sub(-4) == ".otf" and "otf" or "ttf"
+					local registered, url = pcall(function()
+						return self.TextBox:SetEditorFont(fontData, extension)
+					end)
+					self.monacoFontSource = family
+					self.monacoFontURL = registered and type(url) == "string"
+						and url or "fonts/JetBrainsMono-Regular.ttf"
+				else
+					self.monacoFontSource = family
+					self.monacoFontURL = "fonts/JetBrainsMono-Regular.ttf"
+				end
+				self:refreshMonacoTheme()
+			end)
+		end
+	end
+	font.url = self.monacoFontURL or "fonts/JetBrainsMono-Regular.ttf"
+
+	local encodedOK, encoded = pcall(function()
+		return HttpService:JSONEncode(theme)
+	end)
+	if not encodedOK or type(encoded) ~= "string" or #encoded > 64 * 1024 then
+		return
+	end
+	if encoded == self.monacoThemeJSON then
+		return
+	end
+
+	local applied = pcall(function()
+		self.TextBox:SetEditorTheme(encoded)
+	end)
+	if applied then
+		self.monacoThemeJSON = encoded
+	end
+end
+
+function CodeEditor:refreshMonacoSymbols(force)
+	if not self:monacoActive() or not UI.isAlive(self.TextBox) then
+		return
+	end
+
+	local now = os.clock()
+	if not force and now - (self.monacoSymbolsAt or 0) < 5 then
+		return
+	end
+	if self.monacoSymbolsInFlight then
+		return
+	end
+	self.monacoSymbolsAt = now
+	self.monacoSymbolsInFlight = true
+
+	task.spawn(function()
+		local ok, symbols, signature = pcall(collectMonacoSymbols)
+		self.monacoSymbolsInFlight = false
+		if not ok then
+			warn("Collecting script editor symbols failed: " .. tostring(symbols))
+			return
+		end
+		if self.destroyed or not UI.isAlive(self.TextBox) or signature == self.monacoSymbolsSignature then
+			return
+		end
+
+		local encodedOK, encoded = pcall(function()
+			return HttpService:JSONEncode(symbols)
+		end)
+		if not encodedOK or type(encoded) ~= "string" or #encoded > 1024 * 1024 then
+			return
+		end
+
+		local applied = pcall(function()
+			self.TextBox:SetEditorSymbols(encoded)
+		end)
+		if applied then
+			self.monacoSymbolsSignature = signature
+		end
+	end)
+end
+
 function CodeEditor:loadDocument(document)
 	self.activeDocument = document
+	if type(self.TextBox.SetEditorLanguage) == "function" then
+		self.TextBox:SetEditorLanguage(document.language.monaco or "plaintext")
+	end
+	self:refreshMonacoTheme()
+	self:refreshMonacoSymbols(true)
 
 	if self.highlightedLanguage ~= document.language then
 		Languages.apply(self.Highlighter, document.language)
@@ -4578,30 +5236,46 @@ function CodeEditor:OpenFile(path, name, line)
 	local document = self.documentByPath[path]
 
 	if document == nil then
-		local source = ""
-		local ok, value = pcall(function()
-			return Filesystem:ReadFile(path)
-		end)
-
-		if ok and type(value) == "string" then
-			source = value
-		end
-
 		document = {
 			path = path,
 			language = Languages.forFile(path),
 			name = name,
-			source = source,
-			committed = source,
+			source = "",
+			committed = "",
+			loading = true,
 		}
 
 		table.insert(self.documents, document)
 		self.documentByPath[path] = document
+		task.spawn(function()
+			local loadOK, source, version = pcall(function()
+				local contents = filesystemRequest("ReadFile", path)
+				local fileVersion = filesystemRequest("GetFileVersion", path)
+				return contents, fileVersion
+			end)
+			if self.documentByPath[path] ~= document then
+				return
+			end
+			document.loading = false
+			if not loadOK or type(source) ~= "string" then
+				self:notify("Could not open " .. name, 5)
+				return
+			end
+			document.source = source
+			document.committed = source
+			document.fileVersion = type(version) == "string" and version or nil
+			if document == self.activeDocument and not self.destroyed then
+				self:loadDocument(document)
+			end
+		end)
 	end
 
 	self:focusDocument(document)
 
-	if line ~= nil then
+	if document.loading then
+		document.pendingLine = line
+		pcall(function() self.TextBox.TextEditable = false end)
+	elseif line ~= nil then
 		self:GoToLine(line)
 	end
 end
@@ -4835,11 +5509,7 @@ function CodeEditor:ensureAliases()
 
 	if self.aliasSource ~= text then
 		local now = os.clock()
-		if
-			self.aliasCache ~= nil
-			and self.aliasBuiltAt ~= nil
-			and now - self.aliasBuiltAt < 3
-		then
+		if self.aliasCache ~= nil and self.aliasBuiltAt ~= nil and now - self.aliasBuiltAt < 3 then
 			return self.aliasCache
 		end
 
@@ -4860,11 +5530,7 @@ function CodeEditor:documentWords()
 
 	if self.wordCacheSource ~= source then
 		local now = os.clock()
-		if
-			self.wordCache ~= nil
-			and self.wordCacheBuiltAt ~= nil
-			and now - self.wordCacheBuiltAt < 3
-		then
+		if self.wordCache ~= nil and self.wordCacheBuiltAt ~= nil and now - self.wordCacheBuiltAt < 3 then
 			return self.wordCache
 		end
 
@@ -5116,7 +5782,9 @@ function CodeEditor:collectCandidates(chain)
 			local static = apiDefinitions().globals[table.concat(names, ".")]
 			if static and next(static) then
 				local candidates = {}
-				for _, entry in pairs(static) do table.insert(candidates, entry) end
+				for _, entry in pairs(static) do
+					table.insert(candidates, entry)
+				end
 				return methodsOnly and filterMethods(candidates) or candidates
 			end
 			local builtin = collectBuiltinMembers(table.concat(names, "."))
@@ -5237,7 +5905,7 @@ function CodeEditor:refreshSuggestions()
 end
 
 function CodeEditor:updateSuggestionList()
-	if not self:isLuauDocument() or not Preferences.get("autocomplete") then
+	if not self:isLuauDocument() or not Preferences.get("autocomplete") or self:monacoActive() then
 		self.forceSuggest = false
 		self:hideSuggestionList()
 		return
@@ -5275,8 +5943,12 @@ function CodeEditor:updateSuggestionList()
 
 	-- Avoid covering the code for every one-letter identifier. Member access
 	-- (game.|) and explicitly requested completions still open immediately.
-	if not forced and directive == nil and not chain.moduleArgument
-		and (chain.receiverCount or 0) == 0 and #chain.prefix < 2
+	if
+		not forced
+		and directive == nil
+		and not chain.moduleArgument
+		and (chain.receiverCount or 0) == 0
+		and #chain.prefix < 2
 	then
 		self:dismissSuggestions()
 		return
@@ -5421,7 +6093,8 @@ function CodeEditor:stringArgumentAt(forced)
 end
 
 function CodeEditor:showStringList(info)
-	local candidates = stringCandidates(info, self:ensureAliases(), self.activeDocument, self.lastText or self.TextBox.Text)
+	local candidates =
+		stringCandidates(info, self:ensureAliases(), self.activeDocument, self.lastText or self.TextBox.Text)
 	local ranked = {}
 
 	for _, candidate in ipairs(candidates or {}) do
@@ -5514,11 +6187,12 @@ function CodeEditor:updateTargets()
 
 	local hintY = hintVisible and (y - self.hintHeight - 4) or math.max(viewTop + 8, anchor.Y - self.hintHeight - 4)
 
-	self.hintTarget = Vector2.new(x, math.clamp(hintY, viewTop + 8, math.max(viewTop + 8, viewBottom - self.hintHeight - 8)))
+	self.hintTarget =
+		Vector2.new(x, math.clamp(hintY, viewTop + 8, math.max(viewTop + 8, viewBottom - self.hintHeight - 8)))
 end
 
 function CodeEditor:renderArgumentHint()
-	if not self:isLuauDocument() or not Preferences.get("parameterHints") then
+	if not self:isLuauDocument() or not Preferences.get("parameterHints") or self:monacoActive() then
 		self:dismissArgumentHint()
 		return
 	end
@@ -5759,23 +6433,13 @@ function CodeEditor:renderSuggestions()
 
 	if total > count then
 		if self.suggestThumb == nil then
-			self.suggestThumb = UI.frame(
-				self.PopupRows,
-				UDim2.new(1, -3, 0, SUGGEST_PADDING),
-				UDim2.fromOffset(2, 18),
-				C("subtext"),
-				1
-			)
+			self.suggestThumb =
+				UI.frame(self.PopupRows, UDim2.new(1, -3, 0, SUGGEST_PADDING), UDim2.fromOffset(2, 18), C("subtext"), 1)
 		end
 		local track = count * SUGGEST_ROW_HEIGHT
 		local thumb = math.max(18, math.floor(track * (count / total)))
 		self.suggestThumb.Visible = true
-		self.suggestThumb.Position = UDim2.new(
-			1,
-			-3,
-			0,
-			SUGGEST_PADDING + (track - thumb) * (first / (total - count))
-		)
+		self.suggestThumb.Position = UDim2.new(1, -3, 0, SUGGEST_PADDING + (track - thumb) * (first / (total - count)))
 		self.suggestThumb.Size = UDim2.fromOffset(2, thumb)
 	elseif self.suggestThumb ~= nil then
 		self.suggestThumb.Visible = false
@@ -5806,7 +6470,10 @@ function CodeEditor:renderSuggestionDetails()
 
 	local heading = suggestion.detail or suggestion.kind or ""
 	if suggestion.params ~= nil then
-		heading = suggestion.name .. "(" .. table.concat(suggestion.params, ", ") .. ")"
+		heading = suggestion.name
+			.. "("
+			.. table.concat(suggestion.params, ", ")
+			.. ")"
 			.. (suggestion.detail and (" · " .. suggestion.detail) or "")
 	end
 
@@ -5979,6 +6646,10 @@ function CodeEditor:snippetJump(delta)
 end
 
 function CodeEditor:forceSuggestions()
+	if self:monacoActive() then
+		return
+	end
+
 	self.forceSuggest = true
 	self:refreshSuggestions()
 end
@@ -6198,6 +6869,9 @@ function CodeEditor:selectFindMatch()
 end
 
 function CodeEditor:refreshFoldScan(document, immediate)
+	if self:monacoActive() then
+		return
+	end
 	if document ~= self.activeDocument or not UI.isAlive(self.TextBox) then
 		return
 	end
@@ -6288,7 +6962,8 @@ function CodeEditor:restoreFoldedEdit(document)
 			string.sub(foldedBefore, foldedFrom, #foldedBefore - suffix)
 			~= string.sub(current, currentFrom, #current - suffix)
 		then
-			while suffix < maxSuffix
+			while
+				suffix < maxSuffix
 				and string.byte(foldedBefore, #foldedBefore - suffix) == string.byte(current, #current - suffix)
 			do
 				suffix += 1
@@ -6591,13 +7266,17 @@ function CodeEditor:updateFoldArrows()
 			local button = self.FoldArrows[used]
 			if button ~= nil then
 				local previous = self._foldShown[used]
-				if previous == nil or previous.line ~= item.line or previous.folded ~= item.folded or previous.y ~= y then
+				if
+					previous == nil
+					or previous.line ~= item.line
+					or previous.folded ~= item.folded
+					or previous.y ~= y
+				then
 					self._foldShown[used] = { line = item.line, folded = item.folded, y = y }
 					self.FoldArrowLines[used] = item.line
 					button.Visible = true
 					button.Position = UDim2.fromOffset(box.AbsolutePosition.X + 2, y + 2)
-					self.FoldArrowImages[used].Image = item.folded
-							and "builtin://icons/ArrowRight.svg"
+					self.FoldArrowImages[used].Image = item.folded and "builtin://icons/ArrowRight.svg"
 						or "builtin://icons/ArrowDown.svg"
 				end
 			end
@@ -6752,7 +7431,7 @@ function CodeEditor:replaceAll()
 end
 
 function CodeEditor:openFind(withReplace)
-	if not self:hasDocument() then
+	if self:monacoActive() or not self:hasDocument() then
 		return
 	end
 
@@ -7199,7 +7878,7 @@ function CodeEditor:autoEdit(newText, oldText, cursorParam)
 	local closeBrackets = Preferences.get("autoClosingBrackets")
 	local closeQuotes = Preferences.get("autoClosingQuotes")
 	local autoEnd = self:isLuauDocument() and Preferences.get("autoIndent") and AUTO_END_BLOCKS
-	if self.applyingSuggestion or not (closeBrackets or closeQuotes or autoEnd) then
+	if self.applyingSuggestion or self:monacoActive() or not (closeBrackets or closeQuotes or autoEnd) then
 		return false
 	end
 
@@ -7648,13 +8327,15 @@ function CodeEditor:refreshDiagnostics()
 	local serial = self.diagnosticSerial
 
 	task.delay(#source > 300000 and 1.0 or DIAGNOSTIC_DELAY, function()
-		if
-			self.destroyed
-			or serial ~= self.diagnosticSerial
-			or self.activeDocument ~= document
-			or not UI.shared().scriptDiagnostics
-			or not UI.isAlive(self.TextBox)
-		then
+		local function isCurrent()
+			return not self.destroyed
+				and serial == self.diagnosticSerial
+				and self.activeDocument == document
+				and UI.shared().scriptDiagnostics
+				and UI.isAlive(self.TextBox)
+		end
+
+		if not isCurrent() then
 			return
 		end
 
@@ -7665,9 +8346,17 @@ function CodeEditor:refreshDiagnostics()
 		local useTypeCheck = #source <= 300000
 		local ok, results
 		if useTypeCheck then
-			ok, results = pcall(function()
-				return LuauService:TypeCheck(source, typeCheckResolver(document, source))
-			end)
+			local status
+			ok, status, results = pcall(typeCheck, source, typeCheckResolver(document, source), isCurrent)
+			if not isCurrent() then
+				return
+			end
+			if not ok then
+				results = status
+			elseif status == "Replaced" then
+				self:refreshDiagnostics()
+				return
+			end
 		else
 			ok, results = false, "source too large for type checking"
 		end
@@ -7688,9 +8377,6 @@ function CodeEditor:refreshDiagnostics()
 				return
 			end
 			results = syntax.Ok and {} or { syntax }
-		end
-		if serial ~= self.diagnosticSerial then
-			return
 		end
 
 		local lines = string.split(source, "\n")
@@ -7760,10 +8446,15 @@ function CodeEditor:handleShortcut(keyCode)
 			self:showHoverAtCursor()
 		elseif ctrl and keyCode == K.F then
 			self:formatDocument()
-		elseif keyCode == K.LeftControl or keyCode == K.RightControl
-			or keyCode == K.LeftShift or keyCode == K.RightShift
-			or keyCode == K.LeftAlt or keyCode == K.RightAlt
-			or keyCode == K.LeftSuper or keyCode == K.RightSuper
+		elseif
+			keyCode == K.LeftControl
+			or keyCode == K.RightControl
+			or keyCode == K.LeftShift
+			or keyCode == K.RightShift
+			or keyCode == K.LeftAlt
+			or keyCode == K.RightAlt
+			or keyCode == K.LeftSuper
+			or keyCode == K.RightSuper
 		then
 			self.pendingChord = "K"
 			return false
@@ -7786,6 +8477,10 @@ function CodeEditor:handleShortcut(keyCode)
 		self:renameSymbol()
 		return true
 	elseif keyCode == K.F3 then
+		if self:monacoActive() then
+			return false
+		end
+
 		if self.findVisible then
 			self:runFind(shift and -1 or 1)
 		else
@@ -7847,7 +8542,7 @@ function CodeEditor:handleShortcut(keyCode)
 			self:showSymbols()
 		elseif keyCode == K.P then
 			return self:showCommandPalette()
-		elseif keyCode == K.Space then
+		elseif keyCode == K.Space and not self:monacoActive() then
 			self:renderArgumentHint()
 		elseif keyCode == K.T then
 			self:reopenClosed()
@@ -7863,11 +8558,11 @@ function CodeEditor:handleShortcut(keyCode)
 		return false
 	end
 
-	if keyCode == K.F then
+	if keyCode == K.F and not self:monacoActive() then
 		self:openFind(false)
-	elseif keyCode == K.H then
+	elseif keyCode == K.H and not self:monacoActive() then
 		self:openFind(true)
-	elseif keyCode == K.G then
+	elseif keyCode == K.G and not self:monacoActive() then
 		self:openGoTo()
 	elseif keyCode == K.Slash then
 		self:toggleComment()
@@ -7875,9 +8570,9 @@ function CodeEditor:handleShortcut(keyCode)
 		self:shiftIndent(1)
 	elseif keyCode == K.LeftBracket then
 		self:shiftIndent(-1)
-	elseif keyCode == K.Space and #self.suggestions > 0 then
+	elseif keyCode == K.Space and #self.suggestions > 0 and not self:monacoActive() then
 		self:toggleSuggestionDetails()
-	elseif keyCode == K.Space or keyCode == K.I then
+	elseif (keyCode == K.Space or keyCode == K.I) and not self:monacoActive() then
 		self:forceSuggestions()
 	elseif keyCode == K.Return or keyCode == K.KeypadEnter then
 		self:dismissSuggestions()
@@ -8070,8 +8765,7 @@ function CodeEditor:goToDefinition()
 	for _, pattern in ipairs(patterns) do
 		for position in string.gmatch(text, pattern) do
 			if position ~= cursor then
-				local better = best == nil
-					or (position < cursor and (best > cursor or position > best))
+				local better = best == nil or (position < cursor and (best > cursor or position > best))
 				if better then
 					best = position
 				end
@@ -8105,7 +8799,9 @@ function CodeEditor:renameSymbol()
 		return
 	end
 	self.TextBox:SelectAllOccurrences()
-	self:notify("Renaming " .. tostring(self.TextBox.CursorCount) .. " occurrences of '" .. name .. "' · Esc to finish")
+	self:notify(
+		"Renaming " .. tostring(self.TextBox.CursorCount) .. " occurrences of '" .. name .. "' · Esc to finish"
+	)
 end
 
 -- Ctrl+K Ctrl+X: remove trailing whitespace.
@@ -8132,6 +8828,10 @@ end
 
 -- Ctrl+K Ctrl+I: show the diagnostic or hover info at the cursor.
 function CodeEditor:showHoverAtCursor()
+	if self:monacoActive() then
+		return
+	end
+
 	local cursor = self.TextBox.CursorPosition
 	local ok, diagnostic = pcall(function()
 		return self.TextBox:DiagnosticAtCursor()
@@ -8462,6 +9162,10 @@ function CodeEditor:wireEditor()
 		self:invalidateCursor()
 		self.lastMouse = Vector2.new(x, y)
 
+		if self:monacoActive() then
+			return
+		end
+
 		local absolute = self.TextBox.AbsolutePosition
 		local point = Vector2.new(x - absolute.X, y - absolute.Y)
 
@@ -8527,8 +9231,12 @@ function CodeEditor:wireEditor()
 			self.lastHoverKey = hoverKey
 			self.lastHoverDiagnostic = nil
 
-			local params, returns =
-				lookupSignature(receiver .. word, self:ensureAliases(), self.activeDocument, self.lastText or self.TextBox.Text)
+			local params, returns = lookupSignature(
+				receiver .. word,
+				self:ensureAliases(),
+				self.activeDocument,
+				self.lastText or self.TextBox.Text
+			)
 			if params then
 				local diagnostic = {
 					Kind = "API documentation",
@@ -8548,7 +9256,6 @@ function CodeEditor:wireEditor()
 			end
 		end
 	end)
-
 
 	self:connect(self.TextBox.MouseLeave, function()
 		if not self.diagnosticPinned then
@@ -8571,7 +9278,9 @@ function CodeEditor:wireEditor()
 
 		local shortcuts = Preferences.get("enableKeyboardShortcuts")
 		local enter = keyCode == Enum.KeyCode.Return or keyCode == Enum.KeyCode.KeypadEnter
-		if shortcuts and not (#self.suggestions > 0 and not modifierHeld() and not altHeld())
+		if
+			shortcuts
+			and not (#self.suggestions > 0 and not modifierHeld() and not altHeld())
 			and self:handleShortcut(keyCode)
 		then
 			self.TextBox.KeyHandled = true
@@ -8583,9 +9292,7 @@ function CodeEditor:wireEditor()
 			local currentScript = self:ActiveScript()
 			local toggleBreakpoint = UI.shared().toggleDebugBreakpoint
 			if currentScript and type(toggleBreakpoint) == "function" then
-				local currentLine = lineColumn(
-					self.TextBox.Text, math.max(self.TextBox.CursorPosition or 1, 1)
-				)
+				local currentLine = lineColumn(self.TextBox.Text, math.max(self.TextBox.CursorPosition or 1, 1))
 				if toggleBreakpoint(currentScript, currentLine) then
 					self:notify("Breakpoint toggled · line " .. tostring(currentLine))
 				else
@@ -8622,8 +9329,13 @@ function CodeEditor:wireEditor()
 			return
 		end
 
-		if keyCode == Enum.KeyCode.Tab and self.snippetSession ~= nil and #self.suggestions == 0
-			and not modifierHeld() and not altHeld()
+		if
+			keyCode == Enum.KeyCode.Tab
+			and self.snippetSession ~= nil
+			and #self.suggestions == 0
+			and not self:monacoActive()
+			and not modifierHeld()
+			and not altHeld()
 		then
 			if self:snippetJump(shiftHeld() and -1 or 1) then
 				self.TextBox.KeyHandled = true
@@ -8632,6 +9344,9 @@ function CodeEditor:wireEditor()
 			end
 		end
 
+		if enter and self:monacoActive() then
+			return
+		end
 		if enter and Preferences.get("enterNewline") then
 			self:dismissSuggestions()
 			return
@@ -8641,7 +9356,7 @@ function CodeEditor:wireEditor()
 			self:saveActive()
 			return
 		end
-		if #self.suggestions == 0 then
+		if #self.suggestions == 0 or self:monacoActive() then
 			return
 		end
 

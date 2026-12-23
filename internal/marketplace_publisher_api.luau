@@ -5,7 +5,7 @@ end
 local HttpService = game:GetService("HttpService")
 local MatrixService = game:GetService("MatrixService")
 local Packages = game:GetService("Packages")
-local Filesystem = game:GetService("Filesystem")
+local Filesystem = require("@internal/filesystem_async")
 -- KinemiumService is native-only; the browser build must not fail while
 -- loading the shared Marketplace UI when that optional service is absent.
 local KinemiumService = game:FindService("KinemiumService")

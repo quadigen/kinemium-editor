@@ -1,340 +1,252 @@
 local UI = require("@internal/editor_ui")
+local HttpService = game:GetService("HttpService")
+local EncodingService = game:GetService("EncodingService")
+local WebviewService = game:GetService("WebviewService")
 local MatrixService = game:GetService("MatrixService")
+local KinemiumService = game:FindService("KinemiumService")
 
 local Auth = {}
 
-local colors = UI.tokens.color
-local tokens = UI.tokens
+local API_ORIGIN = "https://opus.quadigen.com"
+local SIGNUP_URL = API_ORIGIN .. "/signup"
+local CALLBACK_URI = API_ORIGIN .. "/signup/complete"
+local CONFIG_PATH = "/_kinemium/v1/auth/oauth/config"
+local TOKEN_PATH = "/_kinemium/v1/auth/oauth/token"
+local WINDOW_TITLE = "Kinemium Account"
+local POLL_INTERVAL = 0.2
+local AUTH_TIMEOUT = 600
 
-local LABEL_WIDTH = 104
-local ROW_HEIGHT = 30
-local BULLET = "-"
+local windowId = nil
+local attemptId = 0
 
-local function fieldRow(parent, index, labelText, placeholder, options)
-	local y = (index - 1) * ROW_HEIGHT
-
-	local label = UI.label(
-		parent,
-		labelText,
-		UDim2.fromOffset(0, y),
-		UDim2.fromOffset(LABEL_WIDTH, UI.metrics.inputHeight),
-		tokens.type.small,
-		colors.subtext
-	)
-
-	label.TextXAlignment = Enum.TextXAlignment.Left
-
-	local box = UI.input(
-		parent,
-		placeholder,
-		UDim2.fromOffset(LABEL_WIDTH, y),
-		UDim2.new(1, -LABEL_WIDTH, 0, UI.metrics.inputHeight),
-		options
-	)
-
-	return box
+local function closeWindow(id)
+	if id then
+		pcall(function()
+			WebviewService:Close(id)
+		end)
+	end
+	if windowId == id then
+		windowId = nil
+	end
 end
 
-local NATIVE_MASK_PROPERTIES = { "PasswordMode", "MaskText", "Masked", "IsPassword" }
+local function reportError(options, message)
+	message = tostring(message or "Sign-in could not be completed.")
+	if options and type(options.onError) == "function" then
+		local ok, err = pcall(options.onError, message)
+		if not ok then
+			warn("Auth: onError callback failed: " .. tostring(err))
+		end
+	else
+		warn("Auth: " .. message)
+	end
+end
 
-local function passwordRow(parent, index, labelText, placeholder)
-	local box = fieldRow(parent, index, labelText, placeholder, {})
+local function requestAwait(request)
+	local current = coroutine.running()
+	if current == nil then
+		return HttpService:RequestAsync(request)
+	end
 
-	local native = false
-
-	for _, name in ipairs(NATIVE_MASK_PROPERTIES) do
-		local ok, current = pcall(function()
-			return box[name]
+	local queued, queueError = pcall(function()
+		HttpService:RequestAsync(request, function(response)
+			if coroutine.status(current) == "suspended" then
+				local resumed, resumeError = coroutine.resume(current, response)
+				if not resumed then
+					warn("Auth: request continuation failed: " .. tostring(resumeError))
+				end
+			end
 		end)
+	end)
+	if not queued then
+		error(queueError, 0)
+	end
+	return coroutine.yield()
+end
 
-		if ok and type(current) == "boolean" then
-			native = pcall(function()
-				box[name] = true
-			end)
+local function requestJson(method, path, body)
+	local request = {
+		Url = API_ORIGIN .. path,
+		Method = method,
+		Headers = {
+			Accept = "application/json",
+		},
+	}
+	if body ~= nil then
+		request.Headers["Content-Type"] = "application/json"
+		request.Body = HttpService:JSONEncode(body)
+	end
 
-			if native then
-				break
+	local response = requestAwait(request)
+	if not response.Success then
+		local message = "HTTP " .. tostring(response.StatusCode)
+		if type(response.Body) == "string" and response.Body ~= "" then
+			local decodedOk, decoded = pcall(HttpService.JSONDecode, HttpService, response.Body)
+			if decodedOk and type(decoded) == "table" then
+				message = tostring(decoded.error or decoded.message or message)
 			end
 		end
+		error(message, 0)
 	end
 
-	if not native then
-		box.TextTransparency = 1
-
-		local overlay = UI.label(box, "", UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1), box.TextSize, colors.text)
-
-		overlay.Name = "Mask"
-		overlay.ZIndex = box.ZIndex + 1
-
-		pcall(function()
-			overlay.Active = false
-			overlay.InputSink = false
-		end)
-
-		local function redraw()
-			local text = box.Text or ""
-
-			overlay.Text = string.rep(BULLET, utf8.len(text) or #text)
-		end
-
-		box:GetPropertyChangedSignal("Text"):Connect(redraw)
-		box.FocusLost:Connect(redraw)
-
-		redraw()
+	local decodedOk, decoded = pcall(HttpService.JSONDecode, HttpService, response.Body)
+	if not decodedOk or type(decoded) ~= "table" then
+		error("The sign-in server returned invalid JSON.", 0)
 	end
-
-	return box, function()
-		return box.Text
-	end
+	return decoded
 end
 
-local function statusLine(parent, y)
-	local label = UI.label(parent, "", UDim2.fromOffset(0, y), UDim2.new(1, 0, 0, 34), tokens.type.small, colors.muted)
-
-	label.TextWrapped = true
-	label.TextYAlignment = Enum.TextYAlignment.Top
-
-	return function(text, kind)
-		if not UI.isAlive(label) then
-			return
-		end
-
-		label.Text = text or ""
-		label.TextColor3 = kind == "error" and colors.error or kind == "success" and colors.success or colors.muted
-	end
+local function randomVerifier()
+	local first = HttpService:GenerateGUID(false):gsub("-", "")
+	local second = HttpService:GenerateGUID(false):gsub("-", "")
+	return first .. second
 end
 
-local function run(controller, setStatus, work, onSuccess, options)
-	if controller.busy then
-		return
+local function createChallenge(verifier)
+	local digestHex = EncodingService:ComputeStringHash(verifier, Enum.HashAlgorithm.Sha256)
+	local digestBytes = table.create(#digestHex / 2)
+	for index = 1, #digestHex, 2 do
+		digestBytes[#digestBytes + 1] = string.char(tonumber(digestHex:sub(index, index + 1), 16))
+	end
+	return EncodingService:EncodeBase64(table.concat(digestBytes))
+		:gsub("%+", "-")
+		:gsub("/", "_")
+		:gsub("=", "")
+end
+
+local function buildAuthorizationUrl(state, challenge)
+	local query = table.concat({
+		"redirect_uri=" .. HttpService:UrlEncode(CALLBACK_URI),
+		"code_challenge=" .. HttpService:UrlEncode(challenge),
+		"code_challenge_method=S256",
+		"state=" .. HttpService:UrlEncode(state),
+	}, "&")
+	return SIGNUP_URL .. "?" .. query
+end
+
+local function callbackMatches(result, expectedState)
+	if type(result) ~= "table" or type(result.url) ~= "string" then
+		return false
+	end
+	if result.url:sub(1, #CALLBACK_URI) ~= CALLBACK_URI then
+		return false
+	end
+	local nextCharacter = result.url:sub(#CALLBACK_URI + 1, #CALLBACK_URI + 1)
+	if nextCharacter ~= "?" and nextCharacter ~= "#" then
+		return false
+	end
+	return result.state == expectedState
+end
+
+local function finishLogin(code, verifier, options, id)
+	local tokenResponse = requestJson("POST", TOKEN_PATH, {
+		code = code,
+		codeVerifier = verifier,
+		redirectUri = CALLBACK_URI,
+	})
+	if type(tokenResponse.token) ~= "string" or tokenResponse.token == "" then
+		error("The sign-in response did not include an access token.", 0)
+	end
+	if not KinemiumService then
+		error("KinemiumService is unavailable in this build.", 0)
 	end
 
-	controller:SetBusy(true, "submit", "Working…")
-	setStatus("Contacting server…", "info")
+	KinemiumService:UseApiToken(API_ORIGIN, tokenResponse.token)
 
-	task.spawn(function()
-		local ok, result = work()
+	local user = type(tokenResponse.user) == "table" and tokenResponse.user or {}
+	local session = {
+		homeserver = API_ORIGIN,
+		accessToken = tokenResponse.token,
+		userId = tostring(user.userId or user.username or ""),
+		username = tostring(user.username or ""),
+		displayName = tostring(user.displayName or ""),
+		deviceId = "oauth",
+		authType = "kinemium",
+	}
 
-		if controller.destroyed then
-			return
-		end
+	-- Reuse the permission-protected session store. MatrixService now preserves
+	-- optional username, displayName, and authType metadata for Kinemium sessions.
+	MatrixService:SetSession(session)
+	closeWindow(id)
 
-		controller:SetBusy(false, "submit")
-
+	if options and type(options.onSuccess) == "function" then
+		local ok, err = pcall(options.onSuccess, session)
 		if not ok then
-			setStatus(tostring(result), "error")
-			return
+			warn("Auth: onSuccess callback failed: " .. tostring(err))
+		end
+	end
+	return session
+end
+
+local function runLogin(options, currentAttempt)
+	local id = nil
+	local verifier = randomVerifier()
+	local state = randomVerifier()
+
+	local ok, err = pcall(function()
+		local config = requestJson("GET", CONFIG_PATH)
+		if config.enabled ~= true then
+			error("Single sign-on is not configured on the account server yet.", 0)
 		end
 
-		MatrixService:SetSession(result)
+		local challenge = createChallenge(verifier)
+		local url = buildAuthorizationUrl(state, challenge)
 
-		controller:Close("success", result)
-
-		if options.onSuccess then
-			options.onSuccess(result)
+		id = WebviewService:Open(url, WINDOW_TITLE)
+		if type(id) ~= "number" or id <= 0 then
+			error("The sign-in window could not be opened.", 0)
 		end
+		windowId = id
 
-		onSuccess(result)
+		local deadline = os.clock() + AUTH_TIMEOUT
+		while os.clock() < deadline do
+			if currentAttempt ~= attemptId then
+				return
+			end
+
+			local result = WebviewService:PollOAuthResult(id)
+			if callbackMatches(result, state) then
+				if type(result.error) == "string" and result.error ~= "" then
+					error(result.errorDescription or result.error, 0)
+				end
+				if type(result.code) ~= "string" or result.code == "" then
+					error("The identity provider returned no authorization code.", 0)
+				end
+				finishLogin(result.code, verifier, options, id)
+				return
+			end
+			task.wait(POLL_INTERVAL)
+		end
+		error("Sign-in timed out. Please try again.", 0)
 	end)
+
+	if not ok then
+		closeWindow(id)
+		if currentAttempt == attemptId then
+			reportError(options, err)
+		end
+	elseif currentAttempt ~= attemptId then
+		closeWindow(id)
+	end
 end
 
 function Auth.Login(options)
-	options = options or {}
+	options = type(options) == "table" and options or {}
+	attemptId += 1
+	local currentAttempt = attemptId
+	closeWindow(windowId)
 
-	local fields = {}
-	local setStatus
-
-	local _, _, controller = UI.prompt({
-		title = "Log in",
-		description = "Sign in to a Matrix homeserver",
-		size = UDim2.fromOffset(440, 288),
-		destroyOnClose = true,
-		closeOnBackdrop = false,
-
-		build = function(content)
-			fields.homeserver = fieldRow(
-				content,
-				1,
-				"Homeserver",
-				MatrixService.DefaultHomeserver,
-				{ text = options.homeserver or MatrixService.DefaultHomeserver }
-			)
-
-			fields.username = fieldRow(content, 2, "Username", "alice", { text = options.username or "" })
-
-			fields.password, fields.getPassword = passwordRow(content, 3, "Password", "Password")
-
-			setStatus = statusLine(content, ROW_HEIGHT * 3 + 4)
-		end,
-
-		buttons = {
-			{
-				id = "cancel",
-				text = "Cancel",
-				role = "ghost",
-			},
-			{
-				id = "switch",
-				text = "Sign up instead",
-				role = "secondary",
-				width = 120,
-				callback = function()
-					if options.switch == false then
-						return false
-					end
-
-					Auth.SignUp({ homeserver = fields.homeserver.Text, onSuccess = options.onSuccess })
-				end,
-			},
-			{
-				id = "submit",
-				text = "Log in",
-				role = "primary",
-				callback = function(controller)
-					local username = MatrixService:NormalizeUsername(fields.username.Text)
-					local password = fields.getPassword()
-
-					if username == "" or password == "" then
-						setStatus("Enter your username and password.", "error")
-						return false
-					end
-
-					local homeserver = fields.homeserver.Text
-
-					run(controller, setStatus, function()
-						local ok, base = MatrixService:ResolveHomeserver(homeserver)
-
-						if not ok then
-							return false, base
-						end
-
-						return MatrixService:Login(base, username, password)
-					end, function() end, options)
-
-					return false
-				end,
-			},
-		},
-	})
-
-	fields.password.FocusLost:Connect(function(enterPressed)
-		if enterPressed and controller:IsOpen() then
-			local data = controller:GetButton("submit")
-
-			if data and data.record then
-				data.record.callback()
-			end
-		end
-	end)
-
-	return controller
+	task.spawn(runLogin, options, currentAttempt)
+	return true
 end
 
 function Auth.SignUp(options)
-	options = options or {}
+	return Auth.Login(options)
+end
 
-	local fields = {}
-	local setStatus
-
-	local _, _, controller = UI.prompt({
-		title = "Create account",
-		description = "Register on a Matrix homeserver",
-		size = UDim2.fromOffset(440, 352),
-		destroyOnClose = true,
-		closeOnBackdrop = false,
-
-		build = function(content)
-			fields.homeserver = fieldRow(
-				content,
-				1,
-				"Homeserver",
-				MatrixService.DefaultHomeserver,
-				{ text = options.homeserver or MatrixService.DefaultHomeserver }
-			)
-
-			fields.username = fieldRow(content, 2, "Username", "alice", { text = options.username or "" })
-
-			fields.password, fields.getPassword = passwordRow(content, 3, "Password", "Password")
-
-			fields.confirm, fields.getConfirm = passwordRow(content, 4, "Confirm", "Repeat password")
-
-			fields.token = fieldRow(content, 5, "Invite token", "Only if the server asks for one", {})
-
-			setStatus = statusLine(content, ROW_HEIGHT * 5 + 4)
-		end,
-
-		buttons = {
-			{
-				id = "cancel",
-				text = "Cancel",
-				role = "ghost",
-			},
-			{
-				id = "switch",
-				text = "I have an account",
-				role = "secondary",
-				width = 130,
-				callback = function()
-					if options.switch == false then
-						return false
-					end
-
-					Auth.Login({ homeserver = fields.homeserver.Text, onSuccess = options.onSuccess })
-				end,
-			},
-			{
-				id = "submit",
-				text = "Sign up",
-				role = "primary",
-				callback = function(controller)
-					local username = MatrixService:NormalizeUsername(fields.username.Text)
-					local password = fields.getPassword()
-
-					if username == "" then
-						setStatus("Choose a username.", "error")
-						return false
-					end
-
-					if not username:match("^[a-z0-9._=/+%-]+$") then
-						setStatus("Usernames may only use a-z, 0-9 and . _ = - / +", "error")
-						return false
-					end
-
-					if password == "" then
-						setStatus("Choose a password.", "error")
-						return false
-					end
-
-					if password ~= fields.getConfirm() then
-						setStatus("Passwords do not match.", "error")
-						return false
-					end
-
-					local homeserver = fields.homeserver.Text
-					local registrationToken = fields.token.Text
-
-					run(controller, setStatus, function()
-						local ok, base = MatrixService:ResolveHomeserver(homeserver)
-
-						if not ok then
-							return false, base
-						end
-
-						return MatrixService:Register(
-							base,
-							username,
-							password,
-							{ registrationToken = registrationToken }
-						)
-					end, function() end, options)
-
-					return false
-				end,
-			},
-		},
-	})
-
-	return controller
+function Auth.Close()
+	attemptId += 1
+	closeWindow(windowId)
 end
 
 function Auth.Refresh()

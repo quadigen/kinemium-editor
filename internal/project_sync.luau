@@ -1,5 +1,5 @@
 local Project = game:GetService("Project")
-local Filesystem = game:GetService("Filesystem")
+local Filesystem = require("@internal/filesystem_async")
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 local UI = require("@internal/editor_ui")
@@ -32,8 +32,13 @@ local function schedulePoll()
 		if generation ~= scheduleGeneration then return end
 		scheduled = nil
 		if not active or active.paused then return end
-		Sync.step()
-		if generation == scheduleGeneration then schedulePoll() end
+		task.spawn(function()
+			local ok, err = pcall(Sync.step)
+			if not ok then
+				warn("Project sync failed: " .. tostring(err))
+			end
+			if generation == scheduleGeneration then schedulePoll() end
+		end)
 	end)
 end
 local suffixes = {
@@ -95,7 +100,7 @@ end
 
 local function entries(path)
 	local byName = {}
-	for _, entry in ipairs(Project:GetProjectEntries(path)) do
+	for _, entry in ipairs(Filesystem:GetProjectEntries(path)) do
 		local key = entry.Name:lower()
 		check(not byName[key], "Case-insensitive filename collision in " .. path)
 		byName[key] = entry
@@ -2530,8 +2535,13 @@ function Sync.start(project, nextHeartbeat)
 			bootstrapConnection:Disconnect()
 			bootstrapConnection = nil
 			if active and not active.paused then
-				Sync.step()
-				schedulePoll()
+				task.spawn(function()
+					local ok, err = pcall(Sync.step)
+					if not ok then
+						warn("Project sync bootstrap failed: " .. tostring(err))
+					end
+					schedulePoll()
+				end)
 			end
 		end)
 		return true

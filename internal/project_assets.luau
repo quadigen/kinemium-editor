@@ -3,7 +3,7 @@ if IsServer or IsClient or IsPlaytest then
 end
 
 local Project = game:GetService("Project")
-local Filesystem = game:GetService("Filesystem")
+local Filesystem = require("@internal/filesystem_async")
 local Assets = {}
 
 function Assets.root()

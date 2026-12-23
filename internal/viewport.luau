@@ -2595,6 +2595,10 @@ local function canOpenViewportContext(point)
 	if pointOverControl(point, styleBar) or pointOverControl(point, gizmoFrame) then
 		return false
 	end
+	local guiHit = uiEditor and uiEditor:findAt(point, true)
+	if guiHit and not uiEditor:isWorldObject(guiHit) then
+		return false
+	end
 	return true
 end
 
@@ -2697,7 +2701,15 @@ UserInputService.InputBegan:Connect(function(input)
 		end
 		if canOpenViewportContext(point) then
 			local part = viewportContextPart(point)
-			if part then viewportRightPress = { point = point, part = part, motion = 0 } end
+			if part then
+				local camera = workspace.CurrentCamera
+				viewportRightPress = {
+					point = point,
+					part = part,
+					motion = 0,
+					look = camera and camera.CFrame.LookVector or nil,
+				}
+			end
 		end
 	elseif input.UserInputType == Enum.UserInputType.MouseButton1
 		and viewportActionMenu and viewportActionMenu:IsOpen() then
@@ -2718,7 +2730,12 @@ UserInputService.InputEnded:Connect(function(input)
 	if input.UserInputType ~= Enum.UserInputType.MouseButton2 then return end
 	local press = viewportRightPress
 	viewportRightPress = nil
-	if press and press.motion <= 4 and canOpenViewportContext(press.point) then
+	local camera = workspace.CurrentCamera
+	local rotated = press ~= nil
+		and press.look ~= nil
+		and camera ~= nil
+		and press.look:Dot(camera.CFrame.LookVector) < 0.99995
+	if press and press.motion <= 4 and not rotated and canOpenViewportContext(press.point) then
 		openViewportContext(press.point, press.part)
 	end
 end)
