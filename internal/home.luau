@@ -275,42 +275,18 @@ SignalPipe:Connect(function(signal, value)
 
 	if signal == "NewTheme" then
 		if type(value) == "table" then
-			local color = value.Color or {}
-			local function c(key, fallback)
-				return color[key] or fallback
+			local color = {}
+			for key, tint in pairs(value.Color or {}) do
+				color[string.lower(string.sub(key, 1, 1)) .. string.sub(key, 2)] = tint
 			end
 
 			UI.registerTheme(value.Name, {
-				basedOn = value.BasedOn,
+				basedOn = value.BasedOn or "Dark",
 				font = type(value.Font) == "table" and value.Font or nil,
 				radius = type(value.Radius) == "table" and value.Radius or nil,
 				space = type(value.Space) == "table" and value.Space or nil,
 				type = type(value.Type) == "table" and value.Type or nil,
-				color = {
-					canvas = c("Canvas", Color3.fromRGB(30, 30, 46)),
-					panel = c("Panel", Color3.fromRGB(24, 24, 37)),
-					panelRaised = c("PanelRaised", Color3.fromRGB(49, 50, 68)),
-					surface = c("Surface", Color3.fromRGB(69, 71, 90)),
-					surfaceAlt = c("SurfaceAlt", Color3.fromRGB(49, 50, 68)),
-					rowEven = c("RowEven", Color3.fromRGB(24, 24, 37)),
-					rowOdd = c("RowOdd", Color3.fromRGB(35, 35, 52)),
-					hover = c("Hover", Color3.fromRGB(49, 50, 68)),
-					pressed = c("Pressed", Color3.fromRGB(69, 71, 90)),
-					input = c("Input", Color3.fromRGB(24, 24, 37)),
-					border = c("Border", Color3.fromRGB(88, 91, 112)),
-					borderStrong = c("BorderStrong", Color3.fromRGB(203, 166, 247)),
-					text = c("Text", Color3.fromRGB(205, 214, 244)),
-					subtext = c("Subtext", Color3.fromRGB(186, 194, 222)),
-					muted = c("Muted", Color3.fromRGB(133, 139, 164)),
-					accent = c("Accent", Color3.fromRGB(203, 166, 247)),
-					accentSoft = c("AccentSoft", Color3.fromRGB(69, 61, 91)),
-					selection = c("Selection", Color3.fromRGB(88, 91, 112)),
-					selectionHover = c("SelectionHover", Color3.fromRGB(108, 112, 134)),
-					focus = c("Focus", Color3.fromRGB(180, 190, 254)),
-					warning = c("Warning", Color3.fromRGB(249, 226, 175)),
-					error = c("Error", Color3.fromRGB(243, 139, 168)),
-					success = c("Success", Color3.fromRGB(166, 227, 161)),
-				},
+				color = color,
 			})
 		end
 	end
@@ -835,6 +811,18 @@ end)
 pcall(function()
 	pluginService:__SyncPluginToolbars()
 end)
+
+do
+	local function syncPluginThemes()
+		pcall(function()
+			pluginService:__SyncThemes(UI.getThemes(), UI.getTheme())
+		end)
+	end
+
+	UI.onThemeListChanged(syncPluginThemes)
+	UI.onThemeChanged(syncPluginThemes)
+	syncPluginThemes()
+end
 
 if type(ProjectPath) == "string" and ProjectPath ~= "" then
 	local project = Project:GetProject(ProjectPath)

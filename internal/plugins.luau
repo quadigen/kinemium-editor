@@ -231,6 +231,33 @@ local function setLuauPluginEnabled(entry, enabled)
 	Plugins.Refresh()
 end
 
+local function deleteLuauPlugin(entry)
+	local name = tostring(entry.name or entry.pluginId)
+	local called, deleted, message = pcall(function()
+		return Packages:DeletePlugin(tostring(entry.namespace or ""), tostring(entry.name or ""))
+	end)
+	if not called or deleted ~= true then
+		toast("error", "Could not delete plugin", tostring(called and message or deleted))
+		return
+	end
+	toast("success", "Plugin deleted", name)
+	Plugins.Refresh()
+end
+
+local function confirmDeleteLuauPlugin(entry)
+	local name = tostring(entry.name or entry.pluginId)
+	UI.confirm(
+		`Delete "{name}"?`,
+		entry.isLocal
+				and "This stops the plugin and deletes it and its saved settings from this computer. You can't undo this. Scripts in your projects aren't changed."
+			or "This stops the plugin and deletes it and its saved settings from this computer. You can download it again from the Marketplace.",
+		function()
+			deleteLuauPlugin(entry)
+		end,
+		{ confirmText = "Delete" }
+	)
+end
+
 local function clearLuauRows()
 	UI.forgetButtons(luauList)
 	UI.clear(luauList)
@@ -317,7 +344,7 @@ local function renderLuauPlugins()
 				row,
 				namespace .. "  /  " .. version .. "  /  " .. state,
 				UDim2.new(0.38, 0, 0, 0),
-				UDim2.new(0.43, -4, 1, 0),
+				UDim2.new(0.62, -152, 1, 0),
 				tokens.type.caption,
 				enabled and (entry.loaded and colors.success or colors.subtext) or colors.muted
 			)
@@ -326,7 +353,7 @@ local function renderLuauPlugins()
 			UI.button(
 				row,
 				enabled and "Disable" or "Enable",
-				UDim2.new(1, -76, 0.5, -10),
+				UDim2.new(1, -144, 0.5, -10),
 				UDim2.fromOffset(70, 20),
 				function()
 					setLuauPluginEnabled(entry, not enabled)
@@ -337,6 +364,13 @@ local function renderLuauPlugins()
 					radius = tokens.radius.xs,
 				}
 			)
+			UI.button(row, "Delete", UDim2.new(1, -68, 0.5, -10), UDim2.fromOffset(62, 20), function()
+				confirmDeleteLuauPlugin(entry)
+			end, {
+				textColor = colors.error,
+				radius = tokens.radius.xs,
+				accessibleLabel = "Delete " .. name,
+			})
 			y += ROW_HEIGHT + 1
 		end
 	end

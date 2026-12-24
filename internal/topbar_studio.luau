@@ -47,7 +47,7 @@ UI.keepBelowRibbon(SettingsWindow)
 local ensureMarketplace =
 	plugin_marketplace(Marketplace_windowControls.pages.Marketplace, Marketplace_windowControls, gui)
 credits_page(Credits_windowControls.pages.Credits, Credits_windowControls, gui)
-user(Settings_windowControls.pages.Settings, false)
+local refreshSettings = user(Settings_windowControls.pages.Settings, false)
 
 local category = {
 	name = "Editor",
@@ -68,6 +68,7 @@ local category = {
 			callback = function()
 				MarketplaceWindow.Visible = false
 				CreditsWindow.Visible = false
+				refreshSettings()
 				SettingsWindow.Visible = true
 			end,
 		},

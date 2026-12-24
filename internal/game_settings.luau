@@ -8,6 +8,7 @@ local Packages = game:GetService("Packages")
 local HttpService = game:GetService("HttpService")
 local DialogService = game:GetService("DialogService")
 local Filesystem = require("@internal/filesystem_async")
+local NativeExtensions = require("@internal/native_extensions")
 
 local GameSettings = {}
 local activeWindow
@@ -141,13 +142,6 @@ local function notify(kind, title, message)
 	})
 end
 
-local function executionRisk(plugin)
-	if tostring(plugin.Execution) == "trusted-in-process" then
-		return "Trusted in-process native code runs with Kinemium's process permissions. It can access local files, network APIs, process memory and operating-system facilities, and can crash the editor. Manifest capabilities do not sandbox it."
-	end
-	return "Worker extensions run in a separate process and Kinemium service requests are checked against declared capabilities. OS-level isolation varies by platform; Windows restrictions are weaker than Linux/macOS."
-end
-
 local function loadInventory()
 	local ok, project, entries = pcall(function()
 		return Project:GetActiveProject(), Loader:GetNativePlugins()
@@ -170,88 +164,6 @@ local function loadInventory()
 	return project, entries, nil
 end
 
-local function showApproval(plugin, projectName, onApproved)
-	local _, _, controller = UI.prompt({
-		name = "ProjectNativeExtensionConsent",
-		title = "Add native extension to project?",
-		description = string.format(
-			"%s will be enabled in %s. Native code executes outside the Luau sandbox. Review the publisher, execution mode and requested capabilities before continuing.",
-			tostring(plugin.Name or plugin.Id),
-			projectName
-		),
-		size = UDim2.fromOffset(590, 430),
-		destroyOnClose = true,
-		modal = true,
-		dim = true,
-		closeOnBackdrop = false,
-		buttonAlignment = "right",
-		contentHeight = 255,
-		buttons = {
-			{ id = "cancel", text = "Cancel", role = "secondary" },
-			{
-				id = "enable",
-				text = "Always Load in This Project",
-				role = "danger",
-				callback = function(promptController)
-					promptController:Close("enable")
-					onApproved()
-					return false
-				end,
-			},
-		},
-		build = function(parent)
-			local warning =
-				UI.image(parent, "builtin://global-icons/Warning.svg", UDim2.fromOffset(4, 5), UDim2.fromOffset(18, 18))
-			warning.ImageColor3 = colors.warning
-			local detail = string.format(
-				"Publisher: %s\nVersion: %s\nExecution: %s\nCapabilities: %s\n\n%s",
-				tostring(plugin.Author ~= "" and plugin.Author or "Unknown"),
-				tostring(plugin.Version or "?"),
-				tostring(plugin.Execution or "worker"),
-				capabilities(plugin),
-				executionRisk(plugin)
-			)
-			local label = UI.label(
-				parent,
-				detail,
-				UDim2.fromOffset(30, 2),
-				UDim2.new(1, -38, 0, 235),
-				tokens.type.small,
-				colors.text
-			)
-			label.TextWrapped = true
-			label.TextYAlignment = Enum.TextYAlignment.Top
-		end,
-	})
-	controller:Open()
-end
-
-local function setProjectEnabled(plugin, enabled, projectName, refresh)
-	local function apply()
-		task.spawn(function()
-			local ok, changed, message = pcall(function()
-				return Loader:SetProjectPluginEnabled(plugin.Id, enabled)
-			end)
-			if not ok or changed ~= true then
-				notify("error", "Could not update project extensions", tostring(ok and message or changed))
-			else
-				notify(
-					"success",
-					enabled and "Extension added to project" or "Extension removed from project",
-					tostring(plugin.Name or plugin.Id)
-				)
-			end
-			refresh()
-		end)
-	end
-
-	if enabled then
-		showApproval(plugin, projectName, apply)
-	else
-		apply()
-	end
-end
-
 local function text(parent, value, position, size, fontSize, color)
 	local label = UI.label(parent, value, position, size, fontSize or tokens.type.small, color or colors.subtext)
 	label.TextXAlignment = Enum.TextXAlignment.Left
@@ -259,9 +171,13 @@ local function text(parent, value, position, size, fontSize, color)
 	return label
 end
 
-local function makeExtensionCard(parent, plugin, index, projectName, refresh, y)
+local function makeExtensionCard(parent, plugin, index, status, refresh, y)
 	local warning = tostring(plugin.Warning or "")
-	local height = 128
+	local message = warning
+	if status and status.State ~= "Loaded" and status.Message ~= "" then
+		message = status.Message
+	end
+	local height = 166
 	local card = UI.card(parent, UDim2.fromOffset(1, y), UDim2.new(1, -10, 0, height), {
 		color = index % 2 == 0 and colors.surface or colors.panel,
 		radius = tokens.radius.md,
@@ -291,7 +207,7 @@ local function makeExtensionCard(parent, plugin, index, projectName, refresh, y)
 	local extensionName = marketplaceInfo and marketplaceInfo.Name or plugin.Name or plugin.Id
 	local title = text(
 		card,
-		tostring(extensionName) .. "  ·  v" .. tostring(plugin.Version or "?"),
+		tostring(extensionName) .. (plugin.Version and "  ·  v" .. tostring(plugin.Version) or ""),
 		UDim2.fromOffset(60, 10),
 		UDim2.new(1, -160, 0, 22),
 		tokens.type.body,
@@ -300,7 +216,7 @@ local function makeExtensionCard(parent, plugin, index, projectName, refresh, y)
 	title.TextTruncate = Enum.TextTruncate.AtEnd
 
 	local publisher = tostring(
-		marketplaceInfo and marketplaceInfo.Author or (plugin.Author ~= "" and plugin.Author or "Unknown publisher")
+		marketplaceInfo and marketplaceInfo.Author or (plugin.Author and plugin.Author ~= "" and plugin.Author or "Unknown publisher")
 	)
 	local marketplace = tostring(plugin.MarketplacePackage or "")
 	if marketplace ~= "" then
@@ -311,42 +227,98 @@ local function makeExtensionCard(parent, plugin, index, projectName, refresh, y)
 	local description =
 		tostring(marketplaceInfo and marketplaceInfo.Description or plugin.Description or "No description provided.")
 	local details = description
-		.. "\nExecution: "
-		.. tostring(plugin.Execution or "worker")
-		.. "  ·  "
-		.. capabilities(plugin)
+	if not plugin.Missing then
+		details ..= "\nExecution: " .. tostring(plugin.Execution or "worker") .. "  ·  " .. capabilities(plugin)
+	end
 	local detail = text(
 		card,
 		details,
 		UDim2.fromOffset(12, 58),
 		UDim2.new(1, -24, 0, 42),
 		tokens.type.caption,
-		warning ~= "" and colors.error or colors.subtext
+		colors.subtext
 	)
 	detail.TextYAlignment = Enum.TextYAlignment.Top
 
-	if warning ~= "" then
-		text(card, warning, UDim2.fromOffset(12, 101), UDim2.new(1, -24, 0, 20), tokens.type.caption, colors.error)
+	if message ~= "" then
+		text(
+			card,
+			message,
+			UDim2.fromOffset(12, 101),
+			UDim2.new(1, -24, 0, 24),
+			tokens.type.caption,
+			status and status.State == "NeedsApproval" and colors.warning or colors.error
+		)
 	end
 
-	local toggle = UI.switch(card, UDim2.new(1, -60, 0, 17), plugin.ProjectEnabled == true, function(enabled)
-		if warning ~= "" then
+	local name = tostring(plugin.Name or plugin.Id)
+	local classes = plugin.Classes
+	if status then
+		local stateLabel = text(
+			card,
+			NativeExtensions.stateLabel(status.State),
+			UDim2.fromOffset(12, 134),
+			UDim2.new(0.5, -12, 0, 20),
+			tokens.type.caption,
+			status.State == "Loaded" and colors.success or colors.warning
+		)
+		stateLabel.TextYAlignment = Enum.TextYAlignment.Center
+	end
+
+	local right = 12
+	local function action(caption, width, callback, color)
+		UI.button(
+			card,
+			caption,
+			UDim2.new(1, -(right + width), 0, 132),
+			UDim2.fromOffset(width, 24),
+			callback,
+			{ textSize = tokens.type.small, color = colors.input, textColor = color }
+		)
+		right += width + 6
+	end
+	if plugin.Missing then
+		action("Turn Off", 76, function()
+			NativeExtensions.turnOff(plugin.Id, name, classes, refresh)
+		end)
+		action("Retry", 60, function()
+			NativeExtensions.retry(plugin.Id, refresh)
+		end)
+		action("Install", 66, function()
+			NativeExtensions.install(status, refresh)
+		end)
+		return
+	end
+	action("Uninstall", 80, function()
+		NativeExtensions.uninstall(plugin.Id, name, refresh)
+	end, colors.error)
+	if status and status.State == "NeedsApproval" then
+		action("Review…", 76, function()
+			NativeExtensions.approve(plugin.Id, { onDone = refresh })
+		end)
+	elseif status and (status.State == "Failed" or status.State == "Unavailable") then
+		action("Retry", 60, function()
+			NativeExtensions.retry(plugin.Id, refresh)
+		end)
+	end
+
+	UI.switch(card, UDim2.new(1, -60, 0, 17), plugin.ProjectEnabled == true, function(enabled)
+		if not enabled then
+			NativeExtensions.turnOff(plugin.Id, name, classes, refresh)
 			refresh()
-			return
+		elseif warning ~= "" then
+			notify("error", "This extension can't run here", warning)
+			refresh()
+		else
+			NativeExtensions.approve(plugin.Id, { enable = true, onDone = refresh })
 		end
-		setProjectEnabled(plugin, enabled, projectName, refresh)
 	end, {
 		width = 38,
 		height = 20,
-		accessibleLabel = "Load " .. tostring(plugin.Name or plugin.Id) .. " in this project",
+		accessibleLabel = "Load " .. name .. " in this project",
 		enabledColor = colors.accent,
 		disabledColor = colors.input,
 	})
-	if warning ~= "" then
-		pcall(function()
-			toggle.Active = false
-		end)
-	end
 end
 
 local function renderExtensions(parent, project, plugins, errorMessage, refresh)
@@ -359,29 +331,58 @@ local function renderExtensions(parent, project, plugins, errorMessage, refresh)
 
 	text(
 		parent,
-		"Installed extensions are shared in your user library, but they are only loaded in projects where this switch is enabled. The selected extensions are saved in this project's .kinemium settings.",
+		"Installed extensions are shared in your user library, but they only run in projects where you turn them on and approve them. Kinemium asks again if an extension's files change.",
 		UDim2.fromOffset(8, 8),
 		UDim2.new(1, -16, 0, 56),
 		tokens.type.small,
 		colors.muted
 	)
 
-	if #plugins == 0 then
+	local status = NativeExtensions.status()
+	local states = {}
+	local installed = {}
+	for _, extension in ipairs(status.Extensions) do
+		states[extension.Id] = extension
+	end
+	for _, plugin in ipairs(plugins) do
+		installed[plugin.Id] = true
+	end
+	local cards = {}
+	for _, extension in ipairs(status.Extensions) do
+		if not installed[extension.Id] then
+			table.insert(cards, {
+				Id = extension.Id,
+				Name = extension.Id,
+				Description = "This project uses this extension.",
+				Missing = true,
+			})
+		end
+	end
+	for _, plugin in ipairs(plugins) do
+		table.insert(cards, plugin)
+	end
+
+	local y = 72
+	for _, notice in ipairs({ status.SettingsError, status.SaveBlock }) do
+		if notice ~= "" then
+			text(parent, notice, UDim2.fromOffset(8, y), UDim2.new(1, -16, 0, 38), tokens.type.small, colors.warning)
+			y += 44
+		end
+	end
+	if #cards == 0 then
 		text(
 			parent,
 			"No native extensions are installed yet. Install a native extension from Marketplace, then return here to enable it for this project.",
-			UDim2.fromOffset(8, 76),
+			UDim2.fromOffset(8, y),
 			UDim2.new(1, -16, 0, 60),
 			tokens.type.small,
 			colors.subtext
 		)
 		return
 	end
-
-	local y = 72
-	for index, plugin in ipairs(plugins) do
-		makeExtensionCard(parent, plugin, index, tostring(project.Name or "this project"), refresh, y)
-		y += 134
+	for index, plugin in ipairs(cards) do
+		makeExtensionCard(parent, plugin, index, states[plugin.Id], refresh, y)
+		y += 172
 	end
 	parent.CanvasSize = UDim2.fromOffset(0, y + 8)
 end
@@ -1186,7 +1187,8 @@ local function renderGeneral(parent, project)
 	})
 end
 
-function GameSettings.openWindow()
+function GameSettings.openWindow(tab)
+	currentTab = tab or currentTab
 	if activeWindow and UI.isAlive(activeWindow) then
 		activeWindow.Visible = true
 		if activeRefresh then

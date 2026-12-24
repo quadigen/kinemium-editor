@@ -26,6 +26,14 @@ function Playtest.start(mode, singleplayer)
 		UI.toast("playtest", { type = "error", title = "Could not resolve native extensions", message = tostring(nativeExtensions) })
 		return
 	end
+	local unloaded = NativeExtensionDependencies.GetUnloaded()
+	if #unloaded > 0 then
+		UI.toast("playtest-extensions", {
+			type = "warning",
+			title = "Playing without some native extensions",
+			message = table.concat(unloaded, ", "),
+		})
+	end
 	local ok
 	if singleplayer then
 		ok = service:StartSinglePlayer(mapPath, headlessClient, pauseOnError, nativeExtensions)

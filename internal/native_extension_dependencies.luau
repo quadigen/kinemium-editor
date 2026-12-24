@@ -56,4 +56,15 @@ function NativeExtensionDependencies.GetRequiredArchivePaths()
 	return paths
 end
 
+function NativeExtensionDependencies.GetUnloaded()
+	local ok, extensions = pcall(require, "@internal/native_extensions")
+	local names = {}
+	if ok and extensions then
+		for _, extension in ipairs(extensions.unloaded()) do
+			table.insert(names, extension.Id)
+		end
+	end
+	return names
+end
+
 return NativeExtensionDependencies

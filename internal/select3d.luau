@@ -396,15 +396,13 @@ local function gizmoCapturesMouse(point: Vector2?): boolean
 	for _, name in ipairs(GIZMO_ADORNMENT_NAMES) do
 		local adornment = editor_ui.findSceneHelper(name)
 		if adornment and adornment.Visible then
-			if adornment.Dragging then
+			if adornment.Dragging or adornment.Hovered then
 				return true
 			end
 			local success, hit = pcall(function()
 				return adornment:HitTest(point.X, point.Y)
 			end)
-			if success then
-				if hit then return true end
-			elseif adornment.Hovered then
+			if success and hit then
 				return true
 			end
 		end

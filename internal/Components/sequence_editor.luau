@@ -587,7 +587,7 @@ return function(ctx)
 					bandLayer,
 					UDim2.fromOffset(0, barTop),
 					UDim2.new(1, 0, 0, barHeight),
-					colors.input,
+					Color3.new(1, 1, 1),
 					tokens.radius.xs
 				)
 				strip.ZIndex = childZIndex

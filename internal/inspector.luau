@@ -810,6 +810,9 @@ end
 
 local setMergedProperty
 local function setProperty(object, propertyName, value, suppressHistory)
+	if type(object) == "table" and object.__detachedValue then
+		return object.__detachedValue(value)
+	end
 	if type(object) == "table" and object.__inspectorTargets then
 		return setMergedProperty(object, propertyName, function()
 			return value
@@ -1186,7 +1189,8 @@ local function finishComponentScrub(cancel)
 			recordMergedHistory(binding.propertyName, changes)
 		else
 			local after = propertyValue(binding.object, binding.propertyName)
-			if not UI.history.isReplaying() and after ~= scrub.before then
+			local detached = type(binding.object) == "table" and binding.object.__detachedValue ~= nil
+			if not detached and not UI.history.isReplaying() and after ~= scrub.before then
 				UI.history.recordProperty(binding.object, binding.propertyName, scrub.before, after)
 			end
 		end
@@ -1869,21 +1873,11 @@ local function browseImageContent(object, property, field)
 			return
 		end
 
-		local extension = string.lower(string.match(path, "%.([%w]+)$") or "")
-		local supported = {
-			png = true,
-			jpg = true,
-			jpeg = true,
-			bmp = true,
-			gif = true,
-			webp = true,
-			tga = true,
-		}
-		if not supported[extension] then
+		if not require("@internal/image_formats").supports(path) then
 			UI.toast("inspector-image-import", {
 				type = "warning",
 				title = "Unsupported image",
-				message = "Choose a PNG, JPG, BMP, GIF, WebP, or TGA image.",
+				message = "Choose a common image format such as PNG, JPG, WebP, TGA, DDS, KTX2, EXR, or HDR.",
 			})
 			return
 		end
@@ -2389,6 +2383,25 @@ local vector3Adapter = {
 registerAdapter("Vector3", vector3Adapter)
 
 registerAdapter("vector", vector3Adapter)
+
+function UI.valueFields(row, value, onChanged)
+	local adapter = adapters[typeof(value)]
+	local source = { Value = value }
+	local controller
+	source.__detachedValue = function(newValue)
+		if newValue == source.Value then
+			return true
+		end
+		if onChanged(newValue) == false then
+			controller.refresh(source.Value)
+			return false
+		end
+		source.Value = newValue
+		return true
+	end
+	controller = adapter.render(row, source, { name = "Value", value = value })
+	return controller, adapter.height
+end
 
 registerAdapter("UDim", {
 	height = PROPERTY_HEIGHT,

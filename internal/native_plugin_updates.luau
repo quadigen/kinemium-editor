@@ -214,7 +214,7 @@ local function downloadUpdate(plugin, namespace, name, version, key)
 		Packages:DownloadPackageAsync(namespace, name, version, function(success, message)
 			pending[key] = nil
 			if success then
-				notify("success", "Native extension updated", string.format("%s is installed at v%s. The new version loads the next time the project starts or its extension set is reloaded.", tostring(plugin.Name or plugin.Id), version))
+				notify("success", "Native extension updated", string.format("%s is installed at v%s. Each project that uses it will ask you to approve the new version the next time you open it.", tostring(plugin.Name or plugin.Id), version))
 			else
 				notify("error", "Native extension update failed", tostring(message or "Marketplace download failed."))
 			end
@@ -251,7 +251,7 @@ local function promptUpdate(plugin, namespace, name, installedVersion, latestVer
 		name = "NativePluginUpdate_" .. tostring(plugin.Id),
 		title = "Native extension update available",
 		description = string.format(
-			"%s has an update available.\n\nInstalled version: %s\nLatest version: %s\nPublisher: %s\nExecution mode: %s\nCapabilities: %s\n\n%s\n\nUpdating replaces the shared installed package. Projects that have this extension enabled keep their selection, and load the new version the next time the project is opened or its extension set is reloaded.",
+			"%s has an update available.\n\nInstalled version: %s\nLatest version: %s\nPublisher: %s\nExecution mode: %s\nCapabilities: %s\n\n%s\n\nUpdating replaces the shared installed package. Each project that uses it will ask you to approve the new version the next time you open it.",
 			tostring(plugin.Name or plugin.Id),
 			installedVersion,
 			latestVersion,

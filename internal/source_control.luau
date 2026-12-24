@@ -260,16 +260,13 @@ local STATUS_COLORS = {
 	U = colors.muted,
 }
 
+local ImageFormats = require("@internal/image_formats")
+
 local function iconForPath(path)
 	local lower = string.lower(path)
 	if string.match(lower, "%.luau$") or string.match(lower, "%.lua$") then
 		return "builtin://icons/Script.svg"
-	elseif
-		string.match(lower, "%.png$")
-		or string.match(lower, "%.jpg$")
-		or string.match(lower, "%.jpeg$")
-		or string.match(lower, "%.webp$")
-	then
+	elseif ImageFormats.supports(lower) then
 		return "builtin://icons/Texture.svg"
 	elseif string.match(lower, "%.mp3$") or string.match(lower, "%.ogg$") or string.match(lower, "%.wav$") then
 		return "builtin://icons/Sound.svg"

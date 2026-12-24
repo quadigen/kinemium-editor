@@ -1719,29 +1719,39 @@ local function pathTracerCheckbox(label, key)
 	container.LayoutOrder = settingsRowOrder
 end
 
-settingsSection("PT Resolution Scale")
-settingsRowOrder += 1
-settingsContentHeight += UI.metrics.inputHeight
-local ptResDropdown = UI.dropdown(
-	settingsContent,
-	tostring(ptSettings.ResolutionScale or 0.35),
-	UDim2.fromOffset(0, 0),
-	UDim2.new(1, 0, 0, UI.metrics.inputHeight),
-	nil,
-	{
-		items = { "0.25", "0.35", "0.5", "0.75", "1" },
-		onChanged = function(value)
-			local num = tonumber(value)
-			if num then
-				PathTracer.Configure({ ResolutionScale = num })
-			end
-		end,
-	}
-)
-ptResDropdown.LayoutOrder = settingsRowOrder
+local function pathTracerDropdown(label, key, items, convert)
+	settingsSection(label)
+	settingsRowOrder += 1
+	settingsContentHeight += UI.metrics.inputHeight
+	local dropdown = UI.dropdown(
+		settingsContent,
+		tostring(ptSettings[key]),
+		UDim2.fromOffset(0, 0),
+		UDim2.new(1, 0, 0, UI.metrics.inputHeight),
+		nil,
+		{
+			items = items,
+			onChanged = function(value)
+				PathTracer.Configure({ [key] = if convert then convert(value) else value })
+			end,
+		}
+	)
+	dropdown.LayoutOrder = settingsRowOrder
+end
 
-pathTracerSlider("PT Max Samples", "MaxSamples", 16, 512, 16)
-pathTracerSlider("PT Max Bounces", "MaxBounces", 1, 8, 1)
+pathTracerDropdown("PT Resolution Scale", "ResolutionScale", { "0.25", "0.35", "0.5", "0.75", "1" }, tonumber)
+pathTracerDropdown("PT View Transform", "ViewTransform", { "AgX", "Standard", "ACES" })
+
+pathTracerSlider("PT Max Samples", "MaxSamples", 16, 1024, 16)
+pathTracerSlider("PT Noise Threshold", "NoiseThreshold", 0, 0.5, 0.01)
+pathTracerSlider("PT Total Bounces", "MaxBounces", 0, 16, 1)
+pathTracerSlider("PT Diffuse Bounces", "DiffuseBounces", 0, 16, 1)
+pathTracerSlider("PT Glossy Bounces", "GlossyBounces", 0, 16, 1)
+pathTracerSlider("PT Transmission Bounces", "TransmissionBounces", 0, 16, 1)
+pathTracerSlider("PT Transparent Bounces", "TransparentBounces", 0, 16, 1)
+pathTracerSlider("PT Clamp Direct (0 = off)", "ClampDirect", 0, 50, 1)
+pathTracerSlider("PT Clamp Indirect (0 = off)", "ClampIndirect", 0, 50, 1)
+pathTracerSlider("PT Filter Glossy", "FilterGlossy", 0, 2, 0.1)
 pathTracerSlider("PT Samples / Frame", "SamplesPerDispatch", 1, 16, 1)
 pathTracerSlider("PT Exposure", "Exposure", 0.2, 3.0, 0.1)
 pathTracerCheckbox("PT Denoise", "Denoise")

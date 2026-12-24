@@ -129,6 +129,12 @@ return function(page, windowControls, gui)
 		if shared.ScriptLayer and UI.isAlive(shared.ScriptLayer) then
 			shared.ScriptLayer.Enabled = true
 		end
+		task.defer(function()
+			local ok, extensions = pcall(require, "@internal/native_extensions")
+			if ok and extensions then
+				extensions.check()
+			end
+		end)
 	end
 
 	local function showProjects()
@@ -148,7 +154,7 @@ return function(page, windowControls, gui)
 		end
 	end
 
-	local function openProject(project)
+	local function openProject(project, withoutExtensions)
 		if IsWeb then
 			local opened = Project:SetActiveProject(project.Path)
 			if opened then
@@ -192,7 +198,7 @@ return function(page, windowControls, gui)
 			return
 		end
 
-		local opened = Project:OpenProjectWindow(project.Path)
+		local opened = Project:OpenProjectWindow(project.Path, withoutExtensions == true)
 		notify(nil, "Opening project", project.Path)
 
 		if not opened then
@@ -1206,6 +1212,29 @@ return function(page, windowControls, gui)
 		updateControls()
 	end
 
+	local menuTarget
+	local menuPoint = Vector2.new(0, 0)
+	local projectMenu
+	if not IsWeb and not UserInputService.TouchEnabled then
+		projectMenu = UI.menu({
+			items = {
+				{ value = "open", label = "Open" },
+				{ value = "safe", label = "Open Without Native Extensions" },
+			},
+			menuWidth = 236,
+			itemHeight = UI.metrics.inputHeight,
+			showSearch = false,
+			menuPosition = function()
+				return UDim2.fromOffset(menuPoint.X, menuPoint.Y)
+			end,
+			onChanged = function(action)
+				if menuTarget then
+					openProject(menuTarget, action == "safe")
+				end
+			end,
+		})
+	end
+
 	local function addCard(project, order)
 		local lastClick = 0
 
@@ -1239,6 +1268,15 @@ return function(page, windowControls, gui)
 		})
 		card.Parent = cards
 		card.LayoutOrder = order
+		card.InputBegan:Connect(function(input)
+			if projectMenu and input.UserInputType == Enum.UserInputType.MouseButton2 then
+				setSingleSelection(project)
+				applySelection()
+				menuTarget = project
+				menuPoint = input.Position
+				projectMenu:Open()
+			end
+		end)
 
 		local iconFrame = UI.frame(card, UDim2.new(0, 8, 0.5, 0), UDim2.fromOffset(74, 74), tokens.color.surfaceAlt, 8)
 

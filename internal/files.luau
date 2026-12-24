@@ -318,9 +318,11 @@ registerFileType({
 	},
 })
 
+local ImageFormats = require("@internal/image_formats")
+
 registerFileType({
 	name = "Image",
-	extensions = { "png", "jpg", "jpeg", "webp", "gif", "bmp" },
+	extensions = ImageFormats.extensions,
 	icon = "builtin://icons/ImageLabel.svg",
 	thumbnail = true,
 

@@ -11,6 +11,7 @@ local dialog = game:GetService("DialogService")
 local docker = require("@internal/docker")
 local files = require("@internal/files")
 local package_upload = require("@internal/package_upload")
+local new_local_plugin = require("@internal/new_local_plugin")
 local StudioThemeService = game:GetService("StudioThemeService")
 local theme = StudioThemeService.SelectedTheme
 local Selection = game:GetService("Selection")
@@ -1542,7 +1543,7 @@ openContextMenu = function(instance, screenPoint)
 			items = {},
 			menuWidth = 218,
 			itemHeight = UI.metrics.inputHeight,
-			maxVisibleItems = 9,
+			maxVisibleItems = 10,
 			itemBgTransparency = 1,
 			showSearch = false,
 			closeOnOutsideClick = false,
@@ -1620,6 +1621,8 @@ openContextMenu = function(instance, screenPoint)
 						return
 					end
 					package_upload.open(target)
+				elseif action == "new_local_plugin" then
+					new_local_plugin.open(target)
 				elseif action == "export" then
 					local file = dialog:PickFile()
 					if file then
@@ -1674,7 +1677,7 @@ openContextMenu = function(instance, screenPoint)
 	end
 	table.insert(remoteItems, { label = "Copy to Editor", value = "copy", icon = "builtin://global-icons/copy.svg" })
 	table.insert(remoteItems, { label = "Paste", value = "paste" })
-	contextMenu:SetItems(remote and remoteItems or {
+	local localItems = {
 		{ label = "Add New Class…", value = "new_instance", icon = "builtin://global-icons/plus.svg" },
 		{ label = "Rename", value = "rename", icon = "builtin://global-icons/pencil.svg" },
 		{ label = "Duplicate", value = "duplicate", icon = "builtin://global-icons/plus.svg" },
@@ -1692,7 +1695,15 @@ openContextMenu = function(instance, screenPoint)
 				{ label = "Upload as Package…", value = "upload_package" },
 			},
 		},
-	})
+	}
+	if not remote and new_local_plugin.canConvert(instance) then
+		table.insert(localItems, #localItems, {
+			label = "New Local Plugin…",
+			value = "new_local_plugin",
+			icon = "builtin://icons/Script.svg",
+		})
+	end
+	contextMenu:SetItems(remote and remoteItems or localItems)
 	contextMenuOptions.menuPosition = function()
 		return UDim2.fromOffset(screenPoint.X, screenPoint.Y)
 	end

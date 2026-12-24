@@ -22,6 +22,14 @@ local function saveProject()
 	if not Sync.available then
 		return false
 	end
+	local blockOk, block = pcall(function()
+		return Project:GetSaveBlock()
+	end)
+	if blockOk and type(block) == "string" and block ~= "" then
+		UI.toast("project-save", { type = "warning", title = "Project not saved", message = block, duration = 9 })
+		require("@internal/native_extensions").openSettings()
+		return false
+	end
 	local ok, saved = pcall(Project.SaveProject, Project)
 	if not ok or not saved then
 		UI.toast("project-save", {

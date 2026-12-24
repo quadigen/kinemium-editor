@@ -29,6 +29,9 @@ local defaults = {
 	enterNewline = true,
 	tabSpaces = true,
 	tabSize = "4",
+	editorTextSize = 14,
+	editorFont = "Theme Default",
+	smoothCaret = true,
 	lineNumbers = true,
 	relativeLineNumbers = false,
 	wordWrap = false,
@@ -91,6 +94,8 @@ local Preferences = { Changed = Editor.SettingChanged }
 function Preferences.get(key)
 	local default = defaults[key]
 	if string.sub(key, 1, 5) == "dock." or (key == "lastProject" or key == "sessionProject") then
+		default = ""
+	elseif string.sub(key, 1, 12) == "editorColor." then
 		default = ""
 	end
 	local value = Editor:GetSetting(key, default)

@@ -1154,6 +1154,13 @@ local function runExport(names)
 			assert(Filesystem:CreateFolder(project, "build") ~= "", "Could not create " .. snapshotFolder)
 		end
 		gameFile = snapshotFolder .. "/game.kine"
+		local unloaded = NativeExtensionDependencies.GetUnloaded()
+		assert(
+			#unloaded == 0,
+			"These native extensions aren't running, so the game would be exported without them: "
+				.. table.concat(unloaded, ", ")
+				.. ". Load them or turn them off in Game Settings → Native Extensions."
+		)
 		nativeExtensions = NativeExtensionDependencies.GetRequiredArchivePaths()
 		assert(ExportService:ExportToFile(gameFile, buildFolder), "Could not save the game map for export.")
 		-- ExportToFile saves on a worker thread; wait for it, or the export

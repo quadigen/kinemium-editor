@@ -28,6 +28,7 @@ local shared = {
 	themes = {},
 	themeOrder = {},
 	themeListeners = {},
+	themeListListeners = {},
 	themeName = "Dark",
 	allowThemeCode = false,
 	appearanceOptions = {
@@ -1132,6 +1133,16 @@ do
 		return map
 	end
 
+	local function notifyThemeListChanged()
+		for _, callback in ipairs(shared.themeListListeners) do
+			pcall(callback)
+		end
+	end
+
+	function UI.onThemeListChanged(callback)
+		table.insert(shared.themeListListeners, callback)
+	end
+
 	function UI.registerTheme(name, spec)
 		if type(name) ~= "string" or name == "" then
 			error("theme name must be a non-empty string")
@@ -1154,11 +1165,15 @@ do
 			components = copyTable(spec.components or {}),
 		}
 
-		if not shared.themes[name] then
+		local added = shared.themes[name] == nil
+		if added then
 			table.insert(shared.themeOrder, name)
 		end
 
 		shared.themes[name] = theme
+		if added then
+			notifyThemeListChanged()
+		end
 
 		if UI.setTheme and shared.themeOverride == name then
 			UI.setTheme(name, true)
@@ -1195,7 +1210,7 @@ do
 		return result
 	end
 
-	local function resolveTheme(name)
+	local function resolveTheme(name, visited)
 		local theme = shared.themes[name]
 
 		if not theme then
@@ -1204,8 +1219,10 @@ do
 
 		local base = systemThemeSpec()
 
-		if theme.basedOn and theme.basedOn ~= name then
-			base = resolveTheme(theme.basedOn) or base
+		visited = visited or {}
+		visited[name] = true
+		if theme.basedOn and not visited[theme.basedOn] then
+			base = resolveTheme(theme.basedOn, visited) or base
 		end
 
 		local resolved = mergeSpec(base, theme)
@@ -1529,6 +1546,7 @@ do
 				break
 			end
 		end
+		notifyThemeListChanged()
 		return true
 	end
 

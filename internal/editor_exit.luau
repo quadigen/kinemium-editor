@@ -36,9 +36,14 @@ function Exit.confirm()
 		end)
 		return false
 	end
+	local blockOk, block = pcall(function()
+		return Project:GetSaveBlock()
+	end)
+	local blocked = blockOk and type(block) == "string" and block ~= ""
 	local _, _, controller = UI.prompt({
 		title = "Exit Engine?",
-		description = "The active project has unsaved changes.",
+		description = blocked and block .. " Any changes you made will be lost."
+			or "The active project has unsaved changes.",
 		modal = true,
 		destroyOnClose = true,
 		onClose = function(reason)
@@ -75,7 +80,7 @@ function Exit.confirm()
 					end
 				end,
 			},
-			{ id = "save", text = "Save and exit", role = "primary", callback = saveAndExit },
+			not blocked and { id = "save", text = "Save and exit", role = "primary", callback = saveAndExit } or nil,
 		},
 	})
 	prompt = controller

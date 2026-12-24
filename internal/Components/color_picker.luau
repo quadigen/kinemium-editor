@@ -229,6 +229,8 @@ return function(ctx)
 		local color = initialColor or Color3.new(1, 1, 1)
 		local snapshot = color
 		local hue = 0
+		local hsvSaturationMemory = 0
+		local hslSaturationMemory = 0
 		local oklchHue = 0
 		local mode = "HSV"
 		if options.mode then
@@ -257,6 +259,12 @@ return function(ctx)
 			if maxComponent - minComponent > 0.0001 then
 				hue = select(1, value:ToHSV())
 			end
+			if maxComponent > 0.0001 then
+				hsvSaturationMemory = select(2, value:ToHSV())
+			end
+			if maxComponent > 0.0001 and minComponent < 0.9999 then
+				hslSaturationMemory = select(2, rgbToHsl(value.R, value.G, value.B))
+			end
 			local _, chroma, hueDegrees = rgbToOklch(value)
 			if chroma > 0.0004 then
 				oklchHue = hueDegrees
@@ -269,9 +277,15 @@ return function(ctx)
 			if hsvSaturation <= 0.0001 then
 				hsvHue = hue
 			end
+			if hsvValue <= 0.0001 then
+				hsvSaturation = hsvSaturationMemory
+			end
 			local hslHue, hslSaturation, lightness = rgbToHsl(value.R, value.G, value.B)
 			if hslSaturation <= 0.0001 then
 				hslHue = hue
+			end
+			if lightness <= 0.0001 or lightness >= 0.9999 then
+				hslSaturation = hslSaturationMemory
 			end
 			local oklchL, oklchC, oklchH = rgbToOklch(value)
 			if oklchC <= 0.0004 then
@@ -595,6 +609,11 @@ return function(ctx)
 			elseif mode == "OKLCH" and index == 3 then
 				forcedOklchHue = value
 			end
+			if mode == "HSV" and index == 2 then
+				hsvSaturationMemory = value / 100
+			elseif mode == "HSL" and index == 2 then
+				hslSaturationMemory = value / 100
+			end
 			setColorInternal(nextColor, true, forcedHue, forcedOklchHue)
 		end
 
@@ -703,8 +722,8 @@ return function(ctx)
 			UI.frame(picker, UDim2.fromOffset(10, 240), UDim2.new(1, -20, 0, 12), Color3.new(1, 1, 1), 6)
 		local brightnessGradient = UI.create("UIGradient", {
 			Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Color3.fromHSV(hue, 1, 1)),
-				ColorSequenceKeypoint.new(1, Color3.new(0, 0, 0)),
+				ColorSequenceKeypoint.new(0, Color3.new(0, 0, 0)),
+				ColorSequenceKeypoint.new(1, Color3.fromHSV(hue, 1, 1)),
 			}),
 			Rotation = 0,
 		}, brightnessTrack)
@@ -904,8 +923,8 @@ return function(ctx)
 				squareCursor.Position = UDim2.new(d.hsv.s, -6, 1 - d.hsv.v, -6)
 			end
 			brightnessGradient.Color = sequence({
-				{ 0, Color3.fromHSV(hue, d.hsv.s, 1) },
-				{ 1, Color3.new(0, 0, 0) },
+				{ 0, Color3.new(0, 0, 0) },
+				{ 1, Color3.fromHSV(hue, d.hsv.s, 1) },
 			})
 			brightnessCursor.Position = UDim2.new(d.hsv.v, -7, 0, -1)
 			local specs = channelSpecs[mode]
@@ -944,7 +963,7 @@ return function(ctx)
 				end
 				hue = ((-math.deg(atan2(dy, dx))) % 360) / 360
 				local d = derived(color)
-				setColorInternal(Color3.fromHSV(hue, saturation, d.hsv.v), true, hue)
+				setColorInternal(Color3.fromHSV(hue, saturation, d.hsv.v > 0.0001 and d.hsv.v or 1), true, hue)
 			else
 				local saturation = math.clamp((x - padPosition.X) / padSize.X, 0, 1)
 				local value = 1 - math.clamp((y - padPosition.Y) / padSize.Y, 0, 1)

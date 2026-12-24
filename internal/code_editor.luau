@@ -3,10 +3,13 @@ if (IsServer or IsClient) or IsPlaytest then
 end
 
 local UI = require("@internal/editor_ui")
+local CodeWidgets = require("@internal/code_widgets")
 
 local Languages = require("@internal/code_languages")
 local Preferences = require("@internal/preferences")
+local CodeTheme = require("@internal/code_theme")
 local TextService = game:GetService("TextService")
+local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
 local Filesystem = game:GetService("Filesystem")
@@ -44,10 +47,6 @@ local function fontSize(key)
 	return UI.tokens.type[key]
 end
 
-local function cornerRadius(key)
-	return UI.tokens.radius[key]
-end
-
 local function snapshotColors()
 	local snapshot = {}
 
@@ -80,7 +79,7 @@ local function colorsChanged(snapshot)
 	return false
 end
 
-local MONACO_THEME_COLOR_KEYS = {
+local EDITOR_THEME_COLOR_KEYS = {
 	"panel",
 	"panelRaised",
 	"surface",
@@ -102,7 +101,7 @@ local MONACO_THEME_COLOR_KEYS = {
 	"syntaxFunction",
 }
 
-local function monacoColorHex(color)
+local function themeColorHex(color)
 	if typeof(color) ~= "Color3" then
 		return nil
 	end
@@ -122,12 +121,12 @@ local function enumName(value, fallback)
 	return ok and type(name) == "string" and name or fallback
 end
 
-local function buildMonacoTheme()
+local function buildEditorTheme()
 	local source = UI.tokens.color
 	local colors = {}
 
-	for _, key in ipairs(MONACO_THEME_COLOR_KEYS) do
-		local value = monacoColorHex(source[key])
+	for _, key in ipairs(EDITOR_THEME_COLOR_KEYS) do
+		local value = themeColorHex(source[key])
 		if value then
 			colors[key] = value
 		end
@@ -136,10 +135,15 @@ local function buildMonacoTheme()
 	local panel = source.panel or source.canvas or Color3.new(0, 0, 0)
 	local luminance = panel.R * 0.2126 + panel.G * 0.7152 + panel.B * 0.0722
 	local font = UI.tokens.font or {}
+	local chosenFont = CodeTheme.font()
+	if chosenFont then
+		font = { family = chosenFont }
+	end
 
 	return {
 		base = luminance > 0.45 and "vs" or "vs-dark",
 		colors = colors,
+		tokens = CodeTheme.overrides(),
 		font = {
 			family = font.family or "builtin://fonts/JetBrainsMono-Regular.ttf",
 			weight = enumName(font.weight, "Regular"),
@@ -148,41 +152,45 @@ local function buildMonacoTheme()
 	}
 end
 
+local CODE_FONT = "builtin://fonts/JetBrainsMono-Regular.ttf"
+
+local function codeFont()
+	local family = UI.tokens.font and UI.tokens.font.family
+	return type(family) == "string" and family or CODE_FONT
+end
+
+local function focusedHighlight()
+	local panel = UI.tokens.color.panel or Color3.new(0, 0, 0)
+	return panel.R * 0.2126 + panel.G * 0.7152 + panel.B * 0.0722 > 0.45 and "#0066BF" or "#2AAAFF"
+end
+
 local TAB_STRIP_HEIGHT = 26
 local STATUS_HEIGHT = 20
-local FIND_WIDTH = 340
-local FIND_HEIGHT = 28
-local FIND_HEIGHT_REPLACE = FIND_HEIGHT * 2 - 4
-local GOTO_WIDTH = 220
+local GOTO_WIDTH = 600
+local GOTO_HEIGHT = 64
 local TAB_MIN_WIDTH = 104
 local TAB_MAX_WIDTH = 240
 local TAB_CLOSE_SIZE = 18
 local TAB_FONT = "builtin://fonts/Montserrat-Regular.ttf"
 
-local SUGGEST_WIDTH = 340
-local SUGGEST_DETAIL_WIDTH = 124
-local SUGGEST_ROW_HEIGHT = 25
-local SUGGEST_MAX_ROWS = 8
-local SUGGEST_PADDING = 4
+local CODE_TEXT_SIZE = 14
+
+local SUGGEST_WIDTH = 430
+local SUGGEST_ROW_HEIGHT = 19
+local SUGGEST_MAX_ROWS = 12
+local SUGGEST_PADDING = 0
 local SUGGEST_ICON_SIZE = 16
-local SUGGEST_DETAILS_WIDTH = 300
-local SUGGEST_LINE_HEIGHT = 22
+local SUGGEST_LABEL_X = 22
+local SUGGEST_DETAILS_WIDTH = 330
 
 local DIAGNOSTIC_WIDTH = 500
-local DIAGNOSTIC_FOOTER_HEIGHT = 30
-local DIAGNOSTIC_FONT = "builtin://fonts/JetBrainsMono-Regular.ttf"
+local DIAGNOSTIC_FOOTER_HEIGHT = 23
+local HOVER_DELAY = 0.3
 local DIAGNOSTIC_DELAY = 0.18
 
-local CODE_CHAR_WIDTH = 8
-
-local AUTO_END_BLOCKS = true
-
 local COMMIT_DELAY = 0.35
-local MAX_FIND_MATCHES = 5000
 local MAX_CLOSED_TABS = 10
-local POPUP_LERP_SPEED = 26
 
-local SELECTION_BASE = 0
 
 -- Intellisense tuning
 local MAX_TABLE_ENTRIES = 400 -- cap on keys listed for a runtime table (shared, _G, ...)
@@ -252,28 +260,6 @@ local function kindIconColor(kind)
 	end
 
 	return KIND_ICON_FALLBACKS[kind] or Color3.fromRGB(204, 204, 204)
-end
-
-local KIND_COLOR_KEYS = {
-	Keyword = "accent",
-	Snippet = "accent",
-	Global = "accent",
-	Table = "warning",
-	Function = "success",
-	Method = "success",
-	Callback = "success",
-	Value = "subtext",
-	Type = "subtext",
-	Property = "text",
-	Member = "text",
-	Event = "warning",
-	Instance = "text",
-	Local = "subtext",
-	Service = "text",
-}
-
-local function kindColor(kind)
-	return C(KIND_COLOR_KEYS[kind] or "text")
 end
 
 local SIGNATURES = {}
@@ -425,7 +411,7 @@ local KEYWORDS = listOf(
 local GLOBALS = {}
 
 for _, group in ipairs({
-	listOf("Global", "game workspace script shared _G"),
+	listOf("Global", "game workspace script plugin shared _G"),
 	listOf("Table", "Classes bit32 buffer coroutine debug math os string table task utf8 vector"),
 	listOf(
 		"Function",
@@ -579,18 +565,8 @@ end
 local OPEN_BRACKETS = { ["("] = ")", ["["] = "]", ["{"] = "}" }
 local CLOSE_BRACKETS = { [")"] = "(", ["]"] = "[", ["}"] = "{" }
 
-local function parseMember(entry)
-	return entry
-end
-
 local function collectBuiltinMembers(path)
 	return BUILTIN_MEMBERS[path] or BUILTIN_MEMBERS_LOWER[string.lower(path)]
-end
-
-local function approach(current, target, delta)
-	local weight = 1 - math.exp(-POPUP_LERP_SPEED * delta)
-
-	return current + (target - current) * weight
 end
 
 local function lineBounds(text, position)
@@ -672,121 +648,6 @@ local function positionOfLine(text, line)
 	end
 
 	return position, current
-end
-
-local function scanTableFolds(text)
-	local entries = {}
-	local stack = {}
-	local length = #text
-	local index = 1
-	local line = 1
-
-	local function countNewlines(from, to)
-		if to < from then
-			return 0
-		end
-		local _, count = string.gsub(string.sub(text, from, to), "\n", "")
-		return count
-	end
-
-	local specialPattern = "[{}\"'%[%-%\n]"
-
-	while index <= length do
-		local hit = string.find(text, specialPattern, index)
-		if hit == nil then
-			break
-		end
-		if hit > index then
-			line += countNewlines(index, hit - 1)
-			index = hit
-		end
-
-		local character = string.sub(text, index, index)
-		local nextCharacter = string.sub(text, index + 1, index + 1)
-
-		if character == '"' or character == "'" then
-			local quote = character
-			index += 1
-			while index <= length do
-				local quoteAt = string.find(text, quote, index, true)
-				local escapeAt = string.find(text, "\\", index, true)
-				local newlineAt = string.find(text, "\n", index, true)
-				local first, kind = nil, nil
-				if quoteAt ~= nil then
-					first, kind = quoteAt, "quote"
-				end
-				if escapeAt ~= nil and (first == nil or escapeAt < first) then
-					first, kind = escapeAt, "escape"
-				end
-				if newlineAt ~= nil and (first == nil or newlineAt < first) then
-					first, kind = newlineAt, "newline"
-				end
-				if first == nil then
-					index = length + 1
-					break
-				end
-				if kind == "newline" then
-					line += 1
-					index = first + 1
-				elseif kind == "escape" then
-					index = first + 1
-					if string.sub(text, index, index) == "\n" then
-						line += 1
-					end
-					index += 1
-				else
-					index = first + 1
-					break
-				end
-			end
-		elseif character == "-" and nextCharacter == "-" then
-			local level = string.match(string.sub(text, index + 2, index + 8), "^(=*)%[")
-			if level ~= nil then
-				local close = "]" .. level .. "]"
-				local closeAt = string.find(text, close, index + 3 + #level, true)
-				local stopAt = closeAt ~= nil and (closeAt + #close - 1) or length
-				line += countNewlines(index, stopAt)
-				index = stopAt + 1
-			else
-				local newlineAt = string.find(text, "\n", index, true)
-				if newlineAt == nil then
-					break
-				end
-				index = newlineAt
-			end
-		elseif character == "[" and (nextCharacter == "[" or nextCharacter == "=") then
-			local level = string.match(string.sub(text, index + 1, index + 8), "^(=*)%[")
-			if level ~= nil then
-				local close = "]" .. level .. "]"
-				local closeAt = string.find(text, close, index + 2 + #level, true)
-				local stopAt = closeAt ~= nil and (closeAt + #close - 1) or length
-				line += countNewlines(index, stopAt)
-				index = stopAt + 1
-			else
-				index += 1
-			end
-		elseif character == "{" then
-			table.insert(stack, { pos = index, line = line })
-			index += 1
-		elseif character == "}" then
-			local open = table.remove(stack)
-			if open ~= nil and open.line < line then
-				table.insert(entries, { startPos = open.pos, endPos = index, startLine = open.line, endLine = line })
-			end
-			index += 1
-		else
-			if character == "\n" then
-				line += 1
-			end
-			index += 1
-		end
-	end
-
-	table.sort(entries, function(a, b)
-		return a.startPos < b.startPos
-	end)
-
-	return entries
 end
 
 local function insideCommentOrString(text, cursor, lineComment)
@@ -953,26 +814,6 @@ local function bracketPairs(text, maskLiterals)
 	end
 	return map, chunks and table.concat(chunks) or nil
 end
-local QUOTES = { ['"'] = true, ["'"] = true, ["`"] = true }
-
-local function blockBalance(text)
-	text = (string.gsub(text, "%-%-[^\n]*", ""))
-	text = (string.gsub(text, '"[^"\n]*"', ""))
-	text = (string.gsub(text, "'[^'\n]*'", ""))
-
-	local balance = 0
-
-	for word in string.gmatch(text, "[%a_][%w_]*") do
-		if word == "function" or word == "if" or word == "do" or word == "repeat" then
-			balance += 1
-		elseif word == "end" or word == "until" then
-			balance -= 1
-		end
-	end
-
-	return balance
-end
-
 local function identifierAt(text, cursor)
 	local start = cursor
 	local finish = cursor
@@ -1114,6 +955,46 @@ end
 
 -- Rich text for a suggestion label with the matched characters highlighted
 -- like Monaco's editorSuggestWidget.highlightForeground.
+local fittedText = {}
+local fittedCount = 0
+
+local function textWidth(text, size)
+	return TextService:GetTextSize(text, size, codeFont(), Vector2.new(100000, 100)).X
+end
+
+local function fitText(text, size, width)
+	text = string.match(text, "^[^\n]*")
+	local key = codeFont() .. "\0" .. size .. "\0" .. math.floor(width) .. "\0" .. text
+	local cached = fittedText[key]
+	if cached ~= nil then
+		return cached
+	end
+
+	local result = text
+	if width <= 0 then
+		result = ""
+	elseif textWidth(text, size) > width then
+		local low, high = 0, utf8.len(text) or #text
+		while low < high do
+			local middle = math.ceil((low + high) / 2)
+			local stop = (utf8.offset(text, middle + 1) or #text + 1) - 1
+			if textWidth(string.sub(text, 1, stop) .. "…", size) <= width then
+				low = middle
+			else
+				high = middle - 1
+			end
+		end
+		result = low > 0 and string.sub(text, 1, (utf8.offset(text, low + 1) or #text + 1) - 1) .. "…" or ""
+	end
+
+	if fittedCount >= 2000 then
+		fittedText, fittedCount = {}, 0
+	end
+	fittedText[key] = result
+	fittedCount += 1
+	return result
+end
+
 local function highlightMatches(name, matches, highlight)
 	if matches == nil or #matches == 0 then
 		return escapeRich(name)
@@ -1242,16 +1123,6 @@ local function altHeld()
 	return isModifierDown(Enum.KeyCode.LeftAlt) or isModifierDown(Enum.KeyCode.RightAlt)
 end
 
-local function selectAllText(input)
-	if not pcall(function()
-		input:SelectAll()
-	end) then
-		pcall(function()
-			input.SelectAll()
-		end)
-	end
-end
-
 local function transparentFrame(parent, name)
 	return UI.create("Frame", {
 		Name = name,
@@ -1278,11 +1149,6 @@ local function refreshServiceCache()
 	for _, child in ipairs(game:GetChildren()) do
 		table.insert(names, child.Name)
 		set[child.Name] = true
-	end
-
-	if not set.HTMLRenderer then
-		table.insert(names, "HTMLRenderer")
-		set.HTMLRenderer = true
 	end
 
 	table.sort(names)
@@ -1395,19 +1261,52 @@ local function collectEnumMembers(receiver)
 	return enumTypeCandidates()
 end
 
+local function memberWords(source, names, separator, prefix)
+	local words, seen, once = {}, {}, {}
+	if names == nil then
+		return words
+	end
+	local pattern = "()%f[%w_]" .. table.concat(names, "[%.:]") .. (separator == ":" and ":" or "[%.:]") .. "([%a_][%w_]*)"
+	for start, word in string.gmatch(source, pattern) do
+		local before = string.sub(source, start - 1, start - 1)
+		if start > 1 and (before == "." or before == ":") then
+			continue
+		end
+		if not seen[word] and (word ~= prefix or once[word]) then
+			seen[word] = true
+			table.insert(words, { name = word, kind = separator == ":" and "Method" or "Member" })
+			if #words >= 1000 then
+				break
+			end
+		end
+		once[word] = true
+	end
+	return words
+end
+
 local function collectDocumentWords(source)
 	local words = {}
 	local seen = {}
+	local _, code = bracketPairs(source, true)
 
-	for word in string.gmatch(source, "[%a_][%w_]*") do
-		if not seen[word] then
-			seen[word] = true
+	for start, word in string.gmatch(code, "()%f[%w_]([%a_][%w_]*)") do
+		local entry = seen[word]
+		if entry ~= nil then
+			entry.count += 1
+			continue
+		end
 
-			table.insert(words, { name = word, kind = "Local" })
-
-			if #words >= 5000 then
-				break
-			end
+		local before = string.sub(code, start - 1, start - 1)
+		if start > 1 and (before == ":" or (before == "." and string.sub(code, start - 2, start - 1) ~= "..")) then
+			continue
+		end
+		if string.match(string.sub(code, math.max(1, start - 4), start - 1), ":[ \t]+$") then
+			continue
+		end
+		if #words < 5000 then
+			entry = { name = word, kind = "Local", count = 1 }
+			seen[word] = entry
+			table.insert(words, entry)
 		end
 	end
 
@@ -1465,6 +1364,7 @@ local STRING_ARGUMENTS = {
 	GetPropertyChangedSignal = "property",
 	GetAttribute = "attribute",
 	SetAttribute = "attribute",
+	SetTheme = "theme",
 	GetAttributeChangedSignal = "attribute",
 	new = "class", -- only valid as Instance.new
 }
@@ -1617,14 +1517,47 @@ local function parseChain(raw)
 	return segments, nil, false
 end
 
+local function insideFunctionBody(code)
+	local blocks = {}
+	for start, word in string.gmatch(code, "()%f[%w_]([%a_][%w_]*)") do
+		if word == "function" or word == "do" or word == "repeat" then
+			table.insert(blocks, word)
+		elseif word == "if" then
+			local before = string.match(string.sub(code, math.max(1, start - 200), start - 1), "([^\n]*)$")
+			before = string.gsub(before, "%s+$", "")
+			local last = string.match(before, "[%a_][%w_]*$")
+			if
+				before == ""
+				or last == "then"
+				or last == "do"
+				or last == "else"
+				or last == "repeat"
+				or string.match(before, "[;%)]$")
+			then
+				table.insert(blocks, word)
+			end
+		elseif word == "end" or word == "until" then
+			table.remove(blocks)
+		end
+	end
+	return table.find(blocks, "function") ~= nil
+end
+
 local function callContextAt(text, cursor)
 	local limit = math.max(cursor - 1, 0)
-
+	local from = math.max(1, limit - 8191)
+	if from > 1 then
+		from = (string.find(text, "\n", from, true) or from - 1) + 1
+	end
+	if from > limit then
+		return nil
+	end
+	local _, code = bracketPairs(string.sub(text, from, limit), true)
 	local depth = 0
 	local open = nil
 
-	for index = limit, math.max(1, limit - 8191), -1 do
-		local byte = string.byte(text, index)
+	for index = #code, 1, -1 do
+		local byte = string.byte(code, index)
 
 		if byte == 41 or byte == 93 or byte == 125 then
 			depth += 1
@@ -1649,17 +1582,17 @@ local function callContextAt(text, cursor)
 		return nil
 	end
 
-	local callee = string.sub(text, chainStart(text, open), open - 1)
+	local callee = string.sub(text, chainStart(text, from + open - 1), from + open - 2)
 
-	if callee == "" then
+	if callee == "" or insideFunctionBody(string.sub(code, open + 1)) then
 		return nil
 	end
 
 	local index = 0
 	local nested = 0
 
-	for position = open + 1, limit do
-		local byte = string.byte(text, position)
+	for position = open + 1, #code do
+		local byte = string.byte(code, position)
 
 		if byte == 40 or byte == 91 or byte == 123 then
 			nested += 1
@@ -1670,7 +1603,7 @@ local function callContextAt(text, cursor)
 		end
 	end
 
-	return callee, index, open
+	return callee, index, from + open - 1
 end
 
 -- Reflection ------------------------------------------------------------------
@@ -2133,7 +2066,7 @@ local function apiDefinitions()
 	if apiCache then
 		return apiCache
 	end
-	local data = { classes = {}, globals = {}, types = {} }
+	local data = { classes = {}, globals = {}, types = {}, aliases = {} }
 	apiCache = data
 	local ok, definitions = pcall(function()
 		return LuauService:GetApiDefinitions()
@@ -2187,7 +2120,7 @@ local function apiDefinitions()
 				if field then
 					current.members[field] = {
 						name = field,
-						kind = fieldType:find("ScriptSignal", 1, true) and "Event" or "Property",
+						kind = (fieldType == "KinemiumSignal" or fieldType:find("ScriptSignal", 1, true)) and "Event" or "Property",
 						detail = fieldType,
 					}
 				end
@@ -2196,6 +2129,7 @@ local function apiDefinitions()
 			local alias = line:match("^export type ([%w_]+)") or line:match("^type ([%w_]+)")
 			if alias then
 				data.types[alias] = true
+				data.aliases[alias] = line:match("=%s*([%a_][%w_]*)%s*$")
 			end
 			local static = line:match("^declare ([%w_]+): {%s*$")
 			if static then
@@ -2204,9 +2138,15 @@ local function apiDefinitions()
 			elseif global then
 				local field, fieldType = line:match("^%s+([%w_]+): (.+),$")
 				if field then
-					local ret = fieldType:match("%-%>%s*([%w_]+)%s*$")
-					global[field] =
-						{ name = field, kind = ret and "Function" or "Property", detail = fieldType, returns = ret }
+					local callable = fieldType:match("^[%(<]") ~= nil and fieldType:find("->", 1, true) ~= nil
+					local ret = callable and fieldType:match("%-%>%s*([%w_]+%??)%s*%)*%s*$") or nil
+					global[field] = {
+						name = field,
+						kind = callable and "Function" or "Property",
+						detail = callable and (ret and "-> " .. ret or "function") or fieldType,
+						documentation = callable and (string.gsub(fieldType, "%) & %(", ")\n(")) or nil,
+						returns = ret,
+					}
 				end
 			end
 		end
@@ -2218,7 +2158,7 @@ local function typeNameOf(annotation)
 	if type(annotation) ~= "string" then
 		return nil
 	end
-	local name = annotation:match("^%s*([%w_]+)%??%s*$")
+	local name = annotation:match("^%s*([%w_]+)%??%s*$") or annotation:match("^%s*([%w_]+)%s*<.*>%??%s*$")
 	if not name or name == "any" or name == "unknown" or name == "nil" then
 		return nil
 	end
@@ -2370,140 +2310,6 @@ local function buildMember(kind, member, key)
 	return entry
 end
 
-local ENGINE_CLASS_MEMBERS = {
-	HTMLRenderer = {
-		IsSupported = { name = "IsSupported", kind = "Property", detail = "boolean" },
-		Available = { name = "Available", kind = "Property", detail = "boolean" },
-		CallCount = { name = "CallCount", kind = "Property", detail = "number" },
-		CreateView = {
-			name = "CreateView",
-			kind = "Method",
-			params = { "width: number", "height: number" },
-			returns = "number",
-			detail = "-> number",
-		},
-		DestroyView = {
-			name = "DestroyView",
-			kind = "Method",
-			params = { "handle: number" },
-			returns = "boolean",
-			detail = "-> boolean",
-		},
-		LoadHTML = {
-			name = "LoadHTML",
-			kind = "Method",
-			params = { "handle: number", "html: string", "base_url: string?" },
-			returns = "boolean",
-			detail = "-> boolean",
-		},
-		LoadURL = {
-			name = "LoadURL",
-			kind = "Method",
-			params = { "handle: number", "url: string" },
-			returns = "boolean",
-			detail = "-> boolean",
-		},
-		Resize = {
-			name = "Resize",
-			kind = "Method",
-			params = { "handle: number", "width: number", "height: number" },
-			returns = "boolean",
-			detail = "-> boolean",
-		},
-		ExecuteJavaScript = {
-			name = "ExecuteJavaScript",
-			kind = "Method",
-			params = { "handle: number", "script: string" },
-			returns = "string?",
-			detail = "-> string?",
-		},
-		GetText = {
-			name = "GetText",
-			kind = "Method",
-			params = { "handle: number" },
-			returns = "string",
-			detail = "-> string",
-		},
-		SetText = {
-			name = "SetText",
-			kind = "Method",
-			params = { "handle: number", "text: string" },
-			returns = "boolean",
-			detail = "-> boolean",
-		},
-		RenderView = {
-			name = "RenderView",
-			kind = "Method",
-			params = { "handle: number" },
-			returns = "boolean",
-			detail = "-> boolean",
-		},
-		Focus = {
-			name = "Focus",
-			kind = "Method",
-			params = { "handle: number" },
-			returns = "boolean",
-			detail = "-> boolean",
-		},
-		Blur = {
-			name = "Blur",
-			kind = "Method",
-			params = { "handle: number" },
-			returns = "boolean",
-			detail = "-> boolean",
-		},
-		MouseMove = {
-			name = "MouseMove",
-			kind = "Method",
-			params = { "handle: number", "x: number", "y: number", "button: number?" },
-			returns = "boolean",
-			detail = "-> boolean",
-		},
-		MouseDown = {
-			name = "MouseDown",
-			kind = "Method",
-			params = { "handle: number", "x: number", "y: number", "button: number?" },
-			returns = "boolean",
-			detail = "-> boolean",
-		},
-		MouseUp = {
-			name = "MouseUp",
-			kind = "Method",
-			params = { "handle: number", "x: number", "y: number", "button: number?" },
-			returns = "boolean",
-			detail = "-> boolean",
-		},
-		Scroll = {
-			name = "Scroll",
-			kind = "Method",
-			params = { "handle: number", "deltaX: number", "deltaY: number" },
-			returns = "boolean",
-			detail = "-> boolean",
-		},
-		KeyDown = {
-			name = "KeyDown",
-			kind = "Method",
-			params = { "handle: number", "scancode: number", "modifiers: number?" },
-			returns = "boolean",
-			detail = "-> boolean",
-		},
-		KeyUp = {
-			name = "KeyUp",
-			kind = "Method",
-			params = { "handle: number", "scancode: number", "modifiers: number?" },
-			returns = "boolean",
-			detail = "-> boolean",
-		},
-		TextInput = {
-			name = "TextInput",
-			kind = "Method",
-			params = { "handle: number", "text: string" },
-			returns = "boolean",
-			detail = "-> boolean",
-		},
-	},
-}
-
 -- { list = { entries... }, map = { [name] = entry } } including inherited members.
 local function classMembers(className, source)
 	loadClasses(source)
@@ -2521,6 +2327,9 @@ local function classMembers(className, source)
 	local customClasses = collectCustomClasses(source)
 	local chain = {}
 	local current = className
+	if api.classes[current] == nil and classParents[current] == nil then
+		current = api.aliases[current] or current
+	end
 
 	while current ~= nil and #chain < 32 do
 		table.insert(chain, current)
@@ -2568,26 +2377,15 @@ local function classMembers(className, source)
 				end
 			end
 		end
+	end
 
-		local engineMembers = ENGINE_CLASS_MEMBERS[name]
-		if engineMembers ~= nil then
-			for member, entry in pairs(engineMembers) do
-				local existing = result.map[member]
-				if existing == nil then
-					result.map[member] = entry
-					table.insert(result.list, entry)
-				elseif existing.kind == entry.kind and existing.kind == "Method" then
-					-- The generated Luau API currently describes dynamic namecall
-					-- returns as any; prefer the concrete HTMLRenderer contract.
-					existing.params = entry.params or existing.params
-					if existing.returns == nil or existing.returns == "any" then
-						existing.returns = entry.returns
-						existing.detail = entry.detail
-					end
-				end
-			end
+	local visible = {}
+	for _, entry in ipairs(result.list) do
+		if string.sub(entry.name, 1, 2) ~= "__" then
+			table.insert(visible, entry)
 		end
 	end
+	result.list = visible
 
 	return result
 end
@@ -2984,6 +2782,11 @@ local function valueCandidates(value, methodsOnly, source)
 		if typeName == "table" then
 			return tableCandidates(value, methodsOnly)
 		end
+
+		local info = classMembers(typeName, source)
+		if #info.list > 0 then
+			return methodsOnly and filterMethods(info.list) or info.list
+		end
 	end
 
 	local builtin = collectBuiltinMembers(typeName)
@@ -3053,7 +2856,9 @@ local function step(value, segment, source)
 		end
 
 		if typeof(value) ~= "Instance" then
-			return nil
+			local entry = value ~= nil and classMembers(typeof(value), source).map[name]
+			local returned = entry and typeNameOf(entry.returns)
+			return returned and virtualOf(returned) or nil
 		end
 
 		if name == "Clone" then
@@ -3089,6 +2894,9 @@ local function step(value, segment, source)
 
 	if isVirtual(value) then
 		local entry = classMembers(value.typeName, source).map[name]
+		if entry and entry.kind == "Event" then
+			return virtualOf("KinemiumSignal")
+		end
 		local propertyType = entry and typeNameOf(entry.detail)
 		if entry and (entry.kind == "Property" or entry.kind == "Event") and propertyType then
 			return virtualOf(propertyType)
@@ -3146,6 +2954,9 @@ local function step(value, segment, source)
 	end
 	local className = valueType == "Instance" and instanceClassName(value) or valueType
 	local entry = className and classMembers(className, source).map[name]
+	if entry and entry.kind == "Event" then
+		return virtualOf("KinemiumSignal")
+	end
 	local propertyType = entry and typeNameOf(entry.detail)
 	return propertyType and virtualOf(propertyType) or nil
 end
@@ -3202,6 +3013,10 @@ local function evalChain(segments, count, aliases, document, depth, source)
 			end
 		end
 
+		if value == nil and first.name == "plugin" and (aliases == nil or aliases.plugin == nil) then
+			value = virtualOf("Plugin")
+		end
+
 		if value == nil then
 			local ok, service = pcall(function()
 				return game:FindFirstChild(first.name)
@@ -3233,7 +3048,8 @@ local function collectAliases(source)
 	local aliases = {}
 	local brackets, code = bracketPairs(source, true)
 
-	for name, position in string.gmatch(code, "%f[%w_]local[ \t]+([%a_][%w_]*)[ \t]*=[ \t]*()") do
+	for name, position in string.gmatch(code, "%f[%w_]local[ \t]+([%a_][%w_]*)[ \t]*=()") do
+		position = string.match(source, "^[ \t]*()", position)
 		local rhs = string.match(source, "^[^\n]+", position) or ""
 		local open = string.match(code, "^require%s*()%(", position)
 		if open ~= nil and brackets[open] ~= nil then
@@ -3243,9 +3059,16 @@ local function collectAliases(source)
 			rhs = string.gsub(rhs, "[%s;]+$", "")
 		end
 
+		if rhs:match('^"[^"]*"$') or rhs:match("^'[^']*'$") or rhs:match("^`[^`]*`$") then
+			aliases[name] = { typeName = "string" }
+			continue
+		end
+
 		local segments, _, endsWithSeparator = parseChain(rhs)
 		if segments ~= nil and not endsWithSeparator and #segments > 0 then
 			aliases[name] = segments
+		else
+			aliases[name] = {}
 		end
 	end
 
@@ -3455,6 +3278,19 @@ local function stringCandidates(info, aliases, document, source)
 		return nil
 	end
 
+	if provider == "theme" then
+		local className = isVirtual(receiver) and receiver.typeName or instanceClassName(receiver)
+		if className ~= "Plugin" then
+			return nil
+		end
+
+		local out = {}
+		for _, name in ipairs(UI.getThemes()) do
+			table.insert(out, { name = name, kind = "Value", detail = "Theme" })
+		end
+		return out
+	end
+
 	if provider == "child" then
 		if typeof(receiver) ~= "Instance" then
 			return nil
@@ -3548,92 +3384,6 @@ local function diagnosticSpan(source, lineNumber, message)
 	return 1, 1
 end
 
-local MONACO_SYMBOL_LIMIT = 4096
-local MONACO_SYMBOL_DEPTH = 3
-local MONACO_SYMBOL_SLICE = 0.002
-
-local function collectMonacoSymbols()
-	local symbols = {}
-	local signature = {}
-	local sliceEnd = os.clock() + MONACO_SYMBOL_SLICE
-	local seen = {}
-	local visited = {}
-	local count = 0
-
-	local function visit(parent, depth)
-		if parent == nil or depth > MONACO_SYMBOL_DEPTH or count >= MONACO_SYMBOL_LIMIT or visited[parent] then
-			return
-		end
-		visited[parent] = true
-
-		if os.clock() >= sliceEnd then
-			task.wait()
-			sliceEnd = os.clock() + MONACO_SYMBOL_SLICE
-		end
-
-		local parentOK, parentType = pcall(function()
-			return parent.ClassName
-		end)
-		if not parentOK or type(parentType) ~= "string" or parentType == "" then
-			return
-		end
-
-		local childrenOK, children = pcall(function()
-			return parent:GetChildren()
-		end)
-		if not childrenOK or type(children) ~= "table" then
-			return
-		end
-
-		for _, child in ipairs(children) do
-			if count >= MONACO_SYMBOL_LIMIT then
-				break
-			end
-
-			local childOK, name, className = pcall(function()
-				return child.Name, child.ClassName
-			end)
-			if childOK and type(name) == "string" and name ~= ""
-				and type(className) == "string" and className ~= ""
-			then
-				local key = parentType .. "\0" .. name
-				if not seen[key] then
-					seen[key] = true
-					table.insert(symbols, {
-						owner = parentType,
-						name = name,
-						className = className,
-					})
-					table.insert(signature, key .. "\0" .. className)
-					count += 1
-				end
-				if depth < MONACO_SYMBOL_DEPTH then
-					visit(child, depth + 1)
-				end
-			end
-		end
-	end
-
-	-- Prioritize Workspace so common paths remain available when the snapshot
-	-- reaches its size cap, then include the rest of the live DataModel tree.
-	pcall(function()
-		visit(workspace, 0)
-	end)
-	local rootsOK, roots = pcall(function()
-		return game:GetChildren()
-	end)
-	if rootsOK and type(roots) == "table" then
-		for _, root in ipairs(roots) do
-			if count >= MONACO_SYMBOL_LIMIT then
-				break
-			end
-			visit(root, 0)
-		end
-	end
-
-	return symbols, table.concat(signature, "\1")
-end
-
 local CodeEditor = {}
 CodeEditor.__index = CodeEditor
 
@@ -3706,8 +3456,6 @@ end
 function CodeEditor:rebuildThemedContent()
 	self:rebuildTabs()
 
-	self:buildFindButtons()
-
 	if UI.isAlive(self.Popup) and self.Popup.Visible then
 		self:renderSuggestions()
 	end
@@ -3724,7 +3472,7 @@ function CodeEditor:syncTheme()
 		self:rebuildThemedContent()
 	end
 
-	self:refreshMonacoTheme()
+	self:refreshEditorTheme()
 end
 
 function CodeEditor:RefreshTheme()
@@ -3762,13 +3510,10 @@ function CodeEditor.new(parent)
 	self.currentDiagnostic = nil
 	self.diagnosticActive = false
 	self.diagnosticShown = nil
-	self.diagnosticBounds = nil
-	self.diagnosticAutomatic = false
 	self.diagnosticPinned = false
 	self.pinnedCursor = nil
 	self.lastMouse = Vector2.new(0, 0)
 	self.lastText = ""
-	self.pendingCloser = nil
 	self.toastExpires = nil
 
 	local tabStrip = UI.create("ScrollingFrame", {
@@ -3800,7 +3545,8 @@ function CodeEditor.new(parent)
 		Size = UDim2.new(1, 0, 1, -(TAB_STRIP_HEIGHT + STATUS_HEIGHT)),
 		Position = UDim2.fromOffset(0, TAB_STRIP_HEIGHT),
 		CodeEditor = true,
-		AutoClose = false,
+		AutoClose = true,
+		TextSize = CODE_TEXT_SIZE,
 		Visible = false,
 		Active = true,
 		AutoIndent = true,
@@ -3809,7 +3555,9 @@ function CodeEditor.new(parent)
 		BackgroundTransparency = 1,
 	}, parent)
 
-	self:bindTheme(editor, "BackgroundColor3", "input")
+	self:bindTheme(editor, "BackgroundColor3", function()
+		return CodeTheme.override("background") or C("input")
+	end)
 	self:bindTheme(editor, "TextColor3", "text")
 	self:bindTheme(editor, "SelectionColor3", "accent")
 	self:bindTheme(editor, "BracketMatchColor3", "accent")
@@ -3871,8 +3619,8 @@ function CodeEditor.new(parent)
 		suggestionLayer,
 		UDim2.fromOffset(0, 0),
 		UDim2.fromOffset(SUGGEST_WIDTH, SUGGEST_ROW_HEIGHT + SUGGEST_PADDING * 2),
-		C("surface"),
-		cornerRadius("sm")
+		C("panelRaised"),
+		0
 	)
 
 	popup.Name = "SuggestionPopup"
@@ -3880,8 +3628,8 @@ function CodeEditor.new(parent)
 	popup.Active = true
 	popup.ClipsDescendants = true
 
-	self:bindTheme(popup, "BackgroundColor3", "surface")
-	self:addStroke(popup, "borderStrong", 1, 0)
+	self:bindTheme(popup, "BackgroundColor3", "panelRaised")
+	self:addStroke(popup, "border", 1, 0)
 	self:bindTheme(
 		UI.create("UIShadow", {
 			BlurRadius = UDim.new(0, 6),
@@ -3907,14 +3655,14 @@ function CodeEditor.new(parent)
 		suggestionLayer,
 		UDim2.fromOffset(0, 0),
 		UDim2.fromOffset(SUGGEST_WIDTH, SUGGEST_ROW_HEIGHT + SUGGEST_PADDING),
-		C("panel"),
-		cornerRadius("sm")
+		C("panelRaised"),
+		0
 	)
 
 	hint.Name = "ArgumentHint"
 	hint.Visible = false
 
-	self:bindTheme(hint, "BackgroundColor3", "panel")
+	self:bindTheme(hint, "BackgroundColor3", "panelRaised")
 	self:addStroke(hint, "border", 1, 0)
 
 	self.HintContent = transparentFrame(hint, "Content")
@@ -3923,8 +3671,8 @@ function CodeEditor.new(parent)
 		suggestionLayer,
 		UDim2.fromOffset(0, 0),
 		UDim2.fromOffset(DIAGNOSTIC_WIDTH, 54),
-		C("panel"),
-		cornerRadius("sm")
+		C("panelRaised"),
+		0
 	)
 
 	diagnostic.Name = "DiagnosticPopup"
@@ -3933,7 +3681,7 @@ function CodeEditor.new(parent)
 	diagnostic.ClipsDescendants = true
 	diagnostic.ZIndex = 100
 
-	self:bindTheme(diagnostic, "BackgroundColor3", "panel")
+	self:bindTheme(diagnostic, "BackgroundColor3", "panelRaised")
 	self:addStroke(diagnostic, "border", 1, 0)
 	self:bindTheme(
 		UI.create("UIShadow", {
@@ -3947,31 +3695,25 @@ function CodeEditor.new(parent)
 		"canvas"
 	)
 
-	local diagnosticBody =
-		UI.frame(diagnostic, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 1, -DIAGNOSTIC_FOOTER_HEIGHT), C("error"), 0)
-	diagnosticBody.BackgroundTransparency = 0.85
-	diagnosticBody.ZIndex = 101
-	self:bindTheme(diagnosticBody, "BackgroundColor3", "error")
+	self.DiagnosticContent = transparentFrame(diagnostic, "Content")
+	self.DiagnosticContent.ZIndex = 101
 
-	local diagnosticText =
-		UI.label(diagnosticBody, "", UDim2.fromOffset(12, 9), UDim2.new(1, -24, 1, -18), fontSize("small"), C("text"))
-	diagnosticText.FontFace = Font.new(DIAGNOSTIC_FONT)
-	diagnosticText.TextWrapped = true
-	diagnosticText.TextYAlignment = Enum.TextYAlignment.Top
-	diagnosticText.ZIndex = 102
-	self:bindTheme(diagnosticText, "TextColor3", "text")
-
-	local diagnosticTitle = UI.label(
+	local diagnosticFooter = UI.frame(
 		diagnostic,
-		"",
-		UDim2.new(0, 12, 1, -DIAGNOSTIC_FOOTER_HEIGHT),
-		UDim2.new(1, -24, 0, DIAGNOSTIC_FOOTER_HEIGHT),
-		fontSize("caption"),
-		C("subtext")
+		UDim2.new(0, 0, 1, -DIAGNOSTIC_FOOTER_HEIGHT),
+		UDim2.new(1, 0, 0, DIAGNOSTIC_FOOTER_HEIGHT),
+		C("surface"),
+		0
 	)
-	diagnosticTitle.FontFace = Font.new(DIAGNOSTIC_FONT)
-	diagnosticTitle.ZIndex = 102
-	self:bindTheme(diagnosticTitle, "TextColor3", "subtext")
+	diagnosticFooter.ZIndex = 102
+	self:bindTheme(diagnosticFooter, "BackgroundColor3", "surface")
+	local footerBorder = UI.separator(diagnosticFooter, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 1), C("border"))
+	self:bindTheme(footerBorder, "BackgroundColor3", "border")
+
+	local diagnosticTitle =
+		UI.label(diagnosticFooter, "", UDim2.fromOffset(8, 1), UDim2.new(1, -16, 1, -1), 12, C("text"))
+	diagnosticTitle.ZIndex = 103
+	self:bindTheme(diagnosticTitle, "TextColor3", "text")
 
 	self.TabStrip = tabStrip
 	self.TextBox = editor
@@ -3980,25 +3722,10 @@ function CodeEditor.new(parent)
 	self.Hint = hint
 	self.DiagnosticPopup = diagnostic
 	self.DiagnosticTitle = diagnosticTitle
-	self.DiagnosticText = diagnosticText
+	self.DiagnosticFooter = diagnosticFooter
 	self.diagnosticSerial = 0
+	self.hoverSerial = 0
 	self.rows = {}
-
-	local find = UI.frame(
-		suggestionLayer,
-		UDim2.fromOffset(0, 0),
-		UDim2.fromOffset(FIND_WIDTH, FIND_HEIGHT),
-		C("panel"),
-		cornerRadius("sm")
-	)
-
-	find.Name = "FindWidget"
-	find.Visible = false
-	find.Active = true
-	find.ClipsDescendants = true
-
-	self:bindTheme(find, "BackgroundColor3", "panel")
-	self:addStroke(find, "border", 1, 0)
 
 	local function styleInput(input)
 		self:bindTheme(input, "BackgroundColor3", "input")
@@ -4006,62 +3733,12 @@ function CodeEditor.new(parent)
 		self:bindTheme(input, "PlaceholderColor3", "muted")
 	end
 
-	self.findInput = UI.create("TextBox", {
-		Name = "FindInput",
-		Size = UDim2.new(1, -(26 + 132), 0, FIND_HEIGHT - 8),
-		Position = UDim2.fromOffset(26, 4),
-		BorderSizePixel = 0,
-		Text = "",
-		PlaceholderText = "Find",
-		TextSize = fontSize("small"),
-		ClearTextOnFocus = false,
-	}, find)
-
-	styleInput(self.findInput)
-
-	self.replaceInput = UI.create("TextBox", {
-		Name = "ReplaceInput",
-		Size = UDim2.new(1, -(26 + 8 + 36 + 4 + 56 + 4), 0, FIND_HEIGHT - 8),
-		Position = UDim2.fromOffset(26, FIND_HEIGHT),
-		BorderSizePixel = 0,
-		Text = "",
-		PlaceholderText = "Replace",
-		TextSize = fontSize("small"),
-		ClearTextOnFocus = false,
-		Visible = false,
-	}, find)
-
-	styleInput(self.replaceInput)
-
-	self.findCount = UI.label(
-		find,
-		"No results",
-		UDim2.new(1, -(132 + 76), 0, 8),
-		UDim2.fromOffset(72, 12),
-		fontSize("caption"),
-		C("muted")
-	)
-	self.findCount.TextXAlignment = Enum.TextXAlignment.Right
-	self:bindTheme(self.findCount, "TextColor3", "muted")
-
-	self.findButtonHost = transparentFrame(find, "Buttons")
-	self.findButtons = {}
-	self.replaceButtons = {}
-
-	self.Find = find
-	self.findVisible = false
-	self.replaceMode = false
-	self.findMatches = {}
-	self.findIndex = 0
-	self.findCaseSensitive = false
-	self.findWholeWord = false
-
 	local goTo = UI.frame(
 		suggestionLayer,
 		UDim2.fromOffset(0, 0),
-		UDim2.fromOffset(GOTO_WIDTH, FIND_HEIGHT),
-		C("panel"),
-		cornerRadius("sm")
+		UDim2.fromOffset(GOTO_WIDTH, GOTO_HEIGHT),
+		C("panelRaised"),
+		6
 	)
 
 	goTo.Name = "GoToLineWidget"
@@ -4069,38 +3746,33 @@ function CodeEditor.new(parent)
 	goTo.Active = true
 	goTo.ClipsDescendants = true
 
-	self:bindTheme(goTo, "BackgroundColor3", "panel")
+	self:bindTheme(goTo, "BackgroundColor3", "panelRaised")
 	self:addStroke(goTo, "border", 1, 0)
 
 	self.goToInput = UI.create("TextBox", {
 		Name = "GoToInput",
-		Size = UDim2.new(1, -96, 0, FIND_HEIGHT - 8),
-		Position = UDim2.fromOffset(4, 4),
+		Size = UDim2.new(1, -16, 0, 26),
+		Position = UDim2.fromOffset(8, 8),
 		BorderSizePixel = 0,
 		Text = "",
-		PlaceholderText = "Go to line",
-		TextSize = fontSize("small"),
+		TextSize = 13,
 		ClearTextOnFocus = false,
 	}, goTo)
 
 	styleInput(self.goToInput)
+	self:addStroke(self.goToInput, "focus", 1, 0)
 
-	self.goToHint =
-		UI.label(goTo, "", UDim2.new(1, -88, 0, 8), UDim2.fromOffset(82, 12), fontSize("caption"), C("muted"))
-	self.goToHint.TextXAlignment = Enum.TextXAlignment.Right
-	self:bindTheme(self.goToHint, "TextColor3", "muted")
+	self.goToHint = UI.label(goTo, "", UDim2.fromOffset(14, 38), UDim2.new(1, -28, 0, 22), 13, C("text"))
+	self:bindTheme(self.goToHint, "TextColor3", "text")
 
 	self.GoTo = goTo
 	self.goToVisible = false
 
-	self.popupPosition = Vector2.new(0, 0)
 	self.popupTarget = Vector2.new(0, 0)
-	self.hintPosition = Vector2.new(0, 0)
 	self.hintTarget = Vector2.new(0, 0)
-	self.popupPlaced = false
-	self.hintPlaced = false
 	self.popupSize = Vector2.new(SUGGEST_WIDTH, SUGGEST_ROW_HEIGHT)
-	self.hintHeight = SUGGEST_ROW_HEIGHT + SUGGEST_PADDING
+	self.hintHeight = 29
+	self.hintWidth = 0
 
 	local editorProperties = {
 		lineNumbers = "ShowLineNumbers",
@@ -4112,6 +3784,9 @@ function CodeEditor.new(parent)
 		autoIndent = "AutoIndent",
 		tabSpaces = "TabSpaces",
 		tabSize = "TabSize",
+		autoClosingBrackets = "AutoClose",
+		autoClosingQuotes = "AutoCloseQuotes",
+		editorTextSize = "TextSize",
 	}
 	local function applyPreference(key)
 		local property = editorProperties[key]
@@ -4121,6 +3796,11 @@ function CodeEditor.new(parent)
 				value = tonumber(value) or 4
 			end
 			editor[property] = value
+			if key == "autoClosingBrackets" then
+				editor.AutoCloseQuotes = Preferences.get("autoClosingQuotes")
+			end
+		elseif key == "smoothCaret" or key == "reduceMotion" then
+			editor.SmoothCaret = Preferences.get("smoothCaret") and not Preferences.get("reduceMotion")
 		elseif key == "diagnostics" then
 			UI.shared().scriptDiagnostics = Preferences.get(key)
 			self:refreshDiagnostics()
@@ -4133,15 +3813,21 @@ function CodeEditor.new(parent)
 		elseif key == "vimMode" then
 			self.vimInsert = Preferences.get("vimMode")
 			editor.TextEditable = true
+		elseif CodeTheme.isEditorKey(key) then
+			self:applyTheme()
+			if self.syncBackground then
+				self.syncBackground()
+			end
+			self:refreshEditorTheme()
 		end
 	end
 	for key in pairs(editorProperties) do
 		applyPreference(key)
 	end
 	applyPreference("vimMode")
+	applyPreference("smoothCaret")
 	self:connect(Preferences.Changed, applyPreference)
 
-	self:buildFindButtons()
 	self:wireEditor()
 	self.themeConnection = UI.onThemeChanged(function()
 		if not self.destroyed then
@@ -4165,18 +3851,19 @@ function CodeEditor:bindWindowBackground(parent, content, source)
 	local image = UI.image(background, "", UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1))
 	local tint = UI.frame(background, UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1))
 	local function syncBackground()
-		local imageVisible = source.Visible
+		local color = CodeTheme.override("background")
+		local imageVisible = source.Visible and color == nil
 		background.Visible = true
 		image.Visible = imageVisible
 		image.Image = source.Image
 		image.ImageColor3 = source.ImageColor3
 		image.ScaleType = source.ScaleType
 		image.ImageTransparency = source.ImageTransparency
-		tint.BackgroundColor3 = content.BackgroundColor3
-		tint.BackgroundTransparency = content.BackgroundTransparency
+		tint.BackgroundColor3 = color or content.BackgroundColor3
+		tint.BackgroundTransparency = color and 0 or content.BackgroundTransparency
 		self.TabStrip.BackgroundTransparency = imageVisible and 1 or 0.3
 		self.StatusBar.BackgroundTransparency = imageVisible and 1 or 0.3
-		self.TextBox.BackgroundTransparency = imageVisible and 1 or 0.3
+		self.TextBox.BackgroundTransparency = (imageVisible or color) and 1 or 0.3
 		UI.setBackdropEnabled(self.TextBox, false)
 	end
 
@@ -4186,6 +3873,7 @@ function CodeEditor:bindWindowBackground(parent, content, source)
 	for _, property in ipairs({ "BackgroundColor3", "BackgroundTransparency" }) do
 		self:connect(content:GetPropertyChangedSignal(property), syncBackground)
 	end
+	self.syncBackground = syncBackground
 	syncBackground()
 end
 
@@ -4195,6 +3883,7 @@ function CodeEditor:Destroy()
 	end
 
 	self.destroyed = true
+	self:closeColorPicker()
 	if self.themeConnection then
 		self.themeConnection.Disconnect()
 		self.themeConnection = nil
@@ -4275,8 +3964,6 @@ function CodeEditor:update(delta)
 	if not self.activeDocument or not self.TextBox.Visible then
 		return
 	end
-	self:refreshMonacoSymbols(false)
-	self:updateAutomaticDiagnostic()
 	if self.diagnosticShown ~= nil then
 		if self.diagnosticPinned and self:cursorPosition() ~= self.pinnedCursor then
 			self:hideDiagnosticPopup()
@@ -4285,19 +3972,14 @@ function CodeEditor:update(delta)
 		end
 	end
 
-	if self.findVisible or self.goToVisible then
-		self:placeFindWidget()
+	if self.goToVisible then
+		self:placeGoTo()
 	end
 
 	self.statusTimer += delta
 	if self.statusTimer >= 1 / 30 then
 		self.statusTimer %= 1 / 30
 		self:updateStatus()
-	end
-	-- Monaco owns folding in the embedded editor. The legacy Luau gutter
-	-- arrows duplicate its controls and trigger full-source fold scans.
-	if not self:monacoActive() then
-		self:updateFoldArrows()
 	end
 
 	if not UI.isAlive(self.Popup) or not UI.isAlive(self.Hint) then
@@ -4310,65 +3992,17 @@ function CodeEditor:update(delta)
 	local hintVisible = self.Hint.Visible
 
 	if not popupVisible and not hintVisible then
-		self.lastPopupScrollX = nil
-		self.lastPopupScrollY = nil
 		return
 	end
-
-	local scrollX, scrollY = 0, 0
-	pcall(function()
-		scrollX = self.TextBox.ScrollX or 0
-		scrollY = self.TextBox.ScrollY or 0
-	end)
-
-	if self.lastPopupScrollX == nil then
-		self.lastPopupScrollX = scrollX
-	end
-	if self.lastPopupScrollY == nil then
-		self.lastPopupScrollY = scrollY
-	end
-
-	local scrollDeltaX = self.lastPopupScrollX - scrollX
-	local scrollDeltaY = self.lastPopupScrollY - scrollY
-	self.lastPopupScrollX = scrollX
-	self.lastPopupScrollY = scrollY
 
 	self:updateTargets()
 
 	if popupVisible then
-		if self.popupPlaced and (scrollDeltaX ~= 0 or scrollDeltaY ~= 0) then
-			self.popupPosition = Vector2.new(self.popupPosition.X + scrollDeltaX, self.popupPosition.Y + scrollDeltaY)
-		end
-
-		if self.popupPlaced and self.diagnosticBounds == nil and not UI.shared().reduceMotion then
-			self.popupPosition = Vector2.new(
-				approach(self.popupPosition.X, self.popupTarget.X, delta),
-				approach(self.popupPosition.Y, self.popupTarget.Y, delta)
-			)
-		else
-			self.popupPosition = self.popupTarget
-			self.popupPlaced = true
-		end
-
-		self.Popup.Position = UDim2.fromOffset(math.floor(self.popupPosition.X), math.floor(self.popupPosition.Y))
+		self.Popup.Position = UDim2.fromOffset(math.floor(self.popupTarget.X), math.floor(self.popupTarget.Y))
 	end
 
 	if hintVisible then
-		if self.hintPlaced and (scrollDeltaX ~= 0 or scrollDeltaY ~= 0) then
-			self.hintPosition = Vector2.new(self.hintPosition.X + scrollDeltaX, self.hintPosition.Y + scrollDeltaY)
-		end
-
-		if self.hintPlaced and not UI.shared().reduceMotion then
-			self.hintPosition = Vector2.new(
-				approach(self.hintPosition.X, self.hintTarget.X, delta),
-				approach(self.hintPosition.Y, self.hintTarget.Y, delta)
-			)
-		else
-			self.hintPosition = self.hintTarget
-			self.hintPlaced = true
-		end
-
-		self.Hint.Position = UDim2.fromOffset(math.floor(self.hintPosition.X), math.floor(self.hintPosition.Y))
+		self.Hint.Position = UDim2.fromOffset(math.floor(self.hintTarget.X), math.floor(self.hintTarget.Y))
 	end
 end
 
@@ -4478,12 +4112,61 @@ function CodeEditor:notify(text, seconds)
 	self:registerRenderStep()
 end
 
+local wideText = nil
+local wideResult = false
+
+local function isWide(text)
+	if text ~= wideText then
+		wideText = text
+		wideResult = string.find(text, "[\128-\255]") ~= nil and utf8.len(text) ~= nil
+	end
+	return wideResult
+end
+
+local function toByte(text, position)
+	if not isWide(text) then
+		return position
+	end
+	return utf8.offset(text, math.max(position, 1)) or #text + 1
+end
+
+local function toCharacter(text, position)
+	if not isWide(text) then
+		return position
+	end
+	local limit = math.min(position, #text + 1)
+	while limit > 1 and limit <= #text and bit32.band(string.byte(text, limit), 0xC0) == 0x80 do
+		limit -= 1
+	end
+	return limit <= 1 and 1 or utf8.len(text, 1, limit - 1) + 1
+end
+
+function CodeEditor:caret()
+	return toByte(self.TextBox.Text, math.max(self.TextBox.CursorPosition or 1, 1))
+end
+
+function CodeEditor:setCaret(position)
+	self.TextBox.CursorPosition = toCharacter(self.TextBox.Text, position)
+	self:invalidateCursor()
+end
+
+function CodeEditor:replaceRange(first, finish, value)
+	local text = self.TextBox.Text
+	self.TextBox:ReplaceRange(toCharacter(text, first), toCharacter(text, finish), value)
+end
+
+function CodeEditor:pointAt(position)
+	return self.TextBox:PointAtPosition(toCharacter(self.TextBox.Text, position))
+end
+
 function CodeEditor:cursorPosition()
 	local now = os.clock()
-	if self._cursorCache ~= nil and self._cursorAt ~= nil and now - self._cursorAt < 0.1 then
+	local raw = self.TextBox.CursorPosition
+	if self._cursorCache ~= nil and self._cursorRaw == raw and self._cursorAt ~= nil and now - self._cursorAt < 0.1 then
 		return self._cursorCache
 	end
-	local value = self.TextBox.CursorPosition
+	local value = self:caret()
+	self._cursorRaw = raw
 	self._cursorCache = value
 	self._cursorAt = now
 	return value
@@ -4492,61 +4175,42 @@ end
 function CodeEditor:invalidateCursor()
 	self._cursorCache = nil
 	self._cursorAt = nil
-	self._selCacheAt = nil
 end
 
 function CodeEditor:getSelection()
 	local box = self.TextBox
-	local cursor = math.max(self:cursorPosition() or 1, 1)
-	local now = os.clock()
-	if self._selCacheAt ~= nil and now - self._selCacheAt < 0.1 then
-		return self._selFirst, self._selFinish, self._selHas
+	local startPos, endPos = box.SelectionStart, box.SelectionEnd
+
+	if
+		type(startPos) ~= "number"
+		or type(endPos) ~= "number"
+		or startPos < 0
+		or endPos < 0
+		or startPos == endPos
+	then
+		local cursor = math.max(self:cursorPosition() or 1, 1)
+		return cursor, cursor, false
 	end
 
-	local first, finish, hasSelection
-	local selectedText = box.SelectedText
-
-	if type(selectedText) ~= "string" or selectedText == "" then
-		first, finish, hasSelection = cursor, cursor, false
-	else
-		local startPos = box.SelectionStart
-		local endPos = box.SelectionEnd
-
-		if
-			type(startPos) ~= "number"
-			or type(endPos) ~= "number"
-			or startPos < 0
-			or endPos < 0
-			or startPos == endPos
-		then
-			first, finish, hasSelection = cursor, cursor, false
-		else
-			first = math.min(startPos, endPos) + 1 - SELECTION_BASE
-			finish = math.max(startPos, endPos) + 1 - SELECTION_BASE
-			hasSelection = true
-		end
-	end
-
-	self._selFirst = first
-	self._selFinish = finish
-	self._selHas = hasSelection
-	self._selCacheAt = now
-
-	return first, finish, hasSelection
+	local text = box.Text
+	return toByte(text, math.min(startPos, endPos)),
+		toByte(text, math.max(startPos, endPos)),
+		true
 end
 
 function CodeEditor:setSelection(first, finish)
 	local box = self.TextBox
 
 	if first == finish then
-		box.CursorPosition = first
+		self:setCaret(first)
 		self:invalidateCursor()
 
 		return
 	end
 
-	box.SelectionStart = first - 1 + SELECTION_BASE
-	box.SelectionEnd = finish - 1 + SELECTION_BASE
+	local text = box.Text
+	box.SelectionStart = toCharacter(text, first)
+	box.SelectionEnd = toCharacter(text, finish)
 	self:invalidateCursor()
 end
 
@@ -4558,17 +4222,6 @@ function CodeEditor:isLuauDocument()
 	return self.activeDocument ~= nil and self.activeDocument.language.luau == true
 end
 
-function CodeEditor:monacoActive()
-	if self._monacoActive == nil then
-		local ok, renderer = pcall(function()
-			return game:GetService("HTMLRenderer")
-		end)
-		self._monacoActive = ok and renderer ~= nil and renderer.IsSupported == true
-	end
-
-	return self._monacoActive
-end
-
 function CodeEditor:tabWidthFor(name)
 	local textSize = TextService:GetTextSize(name, fontSize("small"), TAB_FONT, Vector2.new(10000, 10000))
 
@@ -4576,10 +4229,6 @@ function CodeEditor:tabWidthFor(name)
 end
 
 function CodeEditor:commitDocument(document)
-	if document.folds ~= nil and #document.folds > 0 then
-		self:unfoldAllFolds(document)
-	end
-
 	if document.committed == document.source then
 		return
 	end
@@ -4722,7 +4371,9 @@ local function mapTidyPosition(text, stageOne, position)
 	local byteOffset = utf8.offset(text, position) or (#text + 1)
 	local prefix = string.sub(text, 1, byteOffset - 1)
 	prefix = string.gsub(prefix, "[ \t]+(\r?\n)", "%1")
-	prefix = string.gsub(prefix, "[ \t]+$", "")
+	if string.find(text, "^[ \t]*\r?\n", byteOffset) or string.find(text, "^[ \t]*$", byteOffset) then
+		prefix = string.gsub(prefix, "[ \t]+$", "")
+	end
 	local prefixLength = utf8.len(prefix) or #prefix
 
 	local trailingNewlines = 0
@@ -4784,8 +4435,11 @@ function CodeEditor:tidyForSave()
 	box:ReplaceRange(1, #text + 1, cleaned)
 
 	if hasSelection then
-		local anchor = mapTidyPosition(text, stageOne, selectionAnchor)
-		local active = mapTidyPosition(text, stageOne, selectionActive)
+		local function mapped(position)
+			return mapTidyPosition(text, stageOne, position)
+		end
+		local anchor = mapped(selectionAnchor)
+		local active = mapped(selectionActive)
 		if anchor ~= active then
 			box.SelectionStart = anchor
 			box.SelectionEnd = active
@@ -4917,45 +4571,41 @@ function CodeEditor:rebuildTabs()
 	end)
 end
 
-function CodeEditor:refreshMonacoTheme()
-	if not self:monacoActive() or not UI.isAlive(self.TextBox) then
+function CodeEditor:refreshEditorTheme()
+	if not UI.isAlive(self.TextBox) then
 		return
 	end
 
-	local theme = buildMonacoTheme()
-	local font = theme.font
-	local family = font.family
-	if type(family) == "string" then
+	local theme = buildEditorTheme()
+	local family = theme.font.family
+	if type(family) ~= "string" then
+		family = CODE_FONT
+	end
+	if self.editorFontSource ~= family then
+		self.editorFontSource = family
 		if family:sub(1, 10) == "builtin://" then
-			self.monacoFontSource = family
-			self.monacoFontURL = family:sub(11)
-		elseif self.monacoFontSource ~= family and self.monacoFontLoadPending ~= family then
-			self.monacoFontLoadPending = family
+			self.TextBox.FontFace = Font.new(family)
+		else
 			task.spawn(function()
 				local readOK, fontData = pcall(function()
 					return filesystemRequest("ReadFile", family)
 				end)
-				if self.destroyed or self.monacoFontLoadPending ~= family then
+				if self.destroyed or self.editorFontSource ~= family then
 					return
 				end
-				self.monacoFontLoadPending = nil
+				local loaded = false
 				if readOK and type(fontData) == "string" and #fontData > 0 and #fontData <= 16 * 1024 * 1024 then
-					local extension = family:lower():sub(-4) == ".otf" and "otf" or "ttf"
-					local registered, url = pcall(function()
-						return self.TextBox:SetEditorFont(fontData, extension)
+					local ok, result = pcall(function()
+						return self.TextBox:SetEditorFont(fontData)
 					end)
-					self.monacoFontSource = family
-					self.monacoFontURL = registered and type(url) == "string"
-						and url or "fonts/JetBrainsMono-Regular.ttf"
-				else
-					self.monacoFontSource = family
-					self.monacoFontURL = "fonts/JetBrainsMono-Regular.ttf"
+					loaded = ok and result == true
 				end
-				self:refreshMonacoTheme()
+				if not loaded then
+					self.TextBox.FontFace = Font.new(CODE_FONT)
+				end
 			end)
 		end
 	end
-	font.url = self.monacoFontURL or "fonts/JetBrainsMono-Regular.ttf"
 
 	local encodedOK, encoded = pcall(function()
 		return HttpService:JSONEncode(theme)
@@ -4963,7 +4613,7 @@ function CodeEditor:refreshMonacoTheme()
 	if not encodedOK or type(encoded) ~= "string" or #encoded > 64 * 1024 then
 		return
 	end
-	if encoded == self.monacoThemeJSON then
+	if encoded == self.editorThemeJSON then
 		return
 	end
 
@@ -4971,59 +4621,17 @@ function CodeEditor:refreshMonacoTheme()
 		self.TextBox:SetEditorTheme(encoded)
 	end)
 	if applied then
-		self.monacoThemeJSON = encoded
+		self.editorThemeJSON = encoded
 	end
-end
-
-function CodeEditor:refreshMonacoSymbols(force)
-	if not self:monacoActive() or not UI.isAlive(self.TextBox) then
-		return
-	end
-
-	local now = os.clock()
-	if not force and now - (self.monacoSymbolsAt or 0) < 5 then
-		return
-	end
-	if self.monacoSymbolsInFlight then
-		return
-	end
-	self.monacoSymbolsAt = now
-	self.monacoSymbolsInFlight = true
-
-	task.spawn(function()
-		local ok, symbols, signature = pcall(collectMonacoSymbols)
-		self.monacoSymbolsInFlight = false
-		if not ok then
-			warn("Collecting script editor symbols failed: " .. tostring(symbols))
-			return
-		end
-		if self.destroyed or not UI.isAlive(self.TextBox) or signature == self.monacoSymbolsSignature then
-			return
-		end
-
-		local encodedOK, encoded = pcall(function()
-			return HttpService:JSONEncode(symbols)
-		end)
-		if not encodedOK or type(encoded) ~= "string" or #encoded > 1024 * 1024 then
-			return
-		end
-
-		local applied = pcall(function()
-			self.TextBox:SetEditorSymbols(encoded)
-		end)
-		if applied then
-			self.monacoSymbolsSignature = signature
-		end
-	end)
 end
 
 function CodeEditor:loadDocument(document)
+	self:closeColorPicker()
 	self.activeDocument = document
 	if type(self.TextBox.SetEditorLanguage) == "function" then
 		self.TextBox:SetEditorLanguage(document.language.monaco or "plaintext")
 	end
-	self:refreshMonacoTheme()
-	self:refreshMonacoSymbols(true)
+	self:refreshEditorTheme()
 
 	if self.highlightedLanguage ~= document.language then
 		Languages.apply(self.Highlighter, document.language)
@@ -5031,7 +4639,6 @@ function CodeEditor:loadDocument(document)
 	end
 	self.statusText = nil
 	self.lastDiagnosedSource = nil
-	self.pendingCloser = nil
 	self.suppressTextSync = true
 	self.TextBox.Text = document.source
 	self.suppressTextSync = false
@@ -5052,12 +4659,6 @@ function CodeEditor:loadDocument(document)
 	self:refreshDiagnostics()
 	self:updateShaderStatus(document)
 
-	if self.findVisible then
-		self:scanFindMatches()
-		self:updateFindCount()
-	end
-
-	self:refreshFoldScan(document, true)
 	self:rebuildTabs()
 	self:updateVisibility()
 end
@@ -5068,7 +4669,6 @@ function CodeEditor:focusDocument(document)
 	end
 
 	if self.activeDocument ~= nil then
-		self:unfoldAllFolds(self.activeDocument)
 		self.activeDocument.source = self.TextBox.Text
 		self.activeDocument.cursor = self.TextBox.CursorPosition
 		pcall(function()
@@ -5110,7 +4710,6 @@ function CodeEditor:closeDocument(document, silent)
 	local wasActive = document == self.activeDocument
 
 	if wasActive then
-		self:unfoldAllFolds(document)
 		document.source = self.TextBox.Text
 	end
 
@@ -5152,9 +4751,7 @@ function CodeEditor:closeDocument(document, silent)
 
 			self:dismissSuggestions()
 
-			if self.findVisible then
-				self:closeFind(true)
-			end
+			self.TextBox:CloseFind()
 
 			if self.goToVisible then
 				self:closeGoTo(true)
@@ -5379,7 +4976,7 @@ function CodeEditor:goToDiagnostic()
 			Shader = true,
 		})
 		self.diagnosticPinned = true
-		self.pinnedCursor = self.TextBox.CursorPosition
+		self.pinnedCursor = self:caret()
 		return
 	end
 	local diagnostic = self.currentDiagnostic
@@ -5394,7 +4991,7 @@ function CodeEditor:goToDiagnostic()
 
 	self:showDiagnosticPopup(diagnostic)
 	self.diagnosticPinned = true
-	self.pinnedCursor = self.TextBox.CursorPosition
+	self.pinnedCursor = self:caret()
 end
 
 function CodeEditor:openGoTo()
@@ -5402,14 +4999,28 @@ function CodeEditor:openGoTo()
 		return
 	end
 
-	self:closeFind(true)
-
+	self:dismissSuggestions()
 	self.goToVisible = true
 	self.GoTo.Visible = true
-	self.goToInput.Text = ""
+	self.goToInput.Text = ":"
 	self:updateGoToHint()
-	self:placeFindWidget()
+	self:placeGoTo()
 	self.goToInput:CaptureFocus()
+	self.goToInput.CursorPosition = 2
+end
+
+function CodeEditor:goToRequest()
+	local line, column = string.match(self.goToInput.Text, "^:?%s*(%-?%d+)%s*[:,#]?%s*(%d*)")
+	line = tonumber(line)
+	if line == nil then
+		return nil
+	end
+
+	local total = countLines(self.TextBox.Text)
+	if line < 0 then
+		line = total + 1 + line
+	end
+	return math.clamp(line, 1, total), tonumber(column)
 end
 
 function CodeEditor:closeGoTo(skipFocus)
@@ -5426,15 +5037,20 @@ function CodeEditor:closeGoTo(skipFocus)
 end
 
 function CodeEditor:updateGoToHint()
-	local total = countLines(self.TextBox.Text)
-	local requested = tonumber(self.goToInput.Text)
-
-	if requested == nil then
-		self.goToHint.Text = "1 - " .. total
-	elseif requested < 1 or requested > total then
-		self.goToHint.Text = "max " .. total
+	local line, column = self:goToRequest()
+	if line == nil then
+		local currentLine, currentColumn = lineColumn(self.TextBox.Text, self:caret())
+		self.goToHint.Text = "Current Line: "
+			.. currentLine
+			.. ", Character: "
+			.. currentColumn
+			.. ". Type a line number between 1 and "
+			.. countLines(self.TextBox.Text)
+			.. " to navigate to."
+	elseif column ~= nil then
+		self.goToHint.Text = "Go to line " .. line .. " and character " .. column .. "."
 	else
-		self.goToHint.Text = "Line " .. math.floor(requested)
+		self.goToHint.Text = "Go to line " .. line .. "."
 	end
 end
 
@@ -5509,7 +5125,7 @@ function CodeEditor:ensureAliases()
 
 	if self.aliasSource ~= text then
 		local now = os.clock()
-		if self.aliasCache ~= nil and self.aliasBuiltAt ~= nil and now - self.aliasBuiltAt < 3 then
+		if self.aliasCache ~= nil and self.aliasBuiltAt ~= nil and now - self.aliasBuiltAt < (self.aliasInterval or 0) then
 			return self.aliasCache
 		end
 
@@ -5520,6 +5136,7 @@ function CodeEditor:ensureAliases()
 		else
 			self.aliasCache = self.aliasCache or {}
 		end
+		self.aliasInterval = math.clamp((os.clock() - now) * 30, 0, 3)
 	end
 
 	return self.aliasCache
@@ -5530,7 +5147,7 @@ function CodeEditor:documentWords()
 
 	if self.wordCacheSource ~= source then
 		local now = os.clock()
-		if self.wordCache ~= nil and self.wordCacheBuiltAt ~= nil and now - self.wordCacheBuiltAt < 3 then
+		if self.wordCache ~= nil and self.wordCacheBuiltAt ~= nil and now - self.wordCacheBuiltAt < (self.wordInterval or 0) then
 			return self.wordCache
 		end
 
@@ -5541,6 +5158,7 @@ function CodeEditor:documentWords()
 		else
 			self.wordCache = self.wordCache or {}
 		end
+		self.wordInterval = math.clamp((os.clock() - now) * 30, 0, 3)
 	end
 
 	return self.wordCache
@@ -5646,10 +5264,6 @@ function CodeEditor:chainAtCursor(forced, textParam)
 	local cursor = math.max(self:cursorPosition() or 1, 1)
 
 	local finish = cursor
-
-	while finish <= #text and string.match(string.sub(text, finish, finish), "[%w_]") ~= nil do
-		finish += 1
-	end
 
 	local callee, argument, open = self:callContext(text, cursor)
 	if callee == "require" and argument == 0 and self:ensureAliases().require == nil then
@@ -5804,7 +5418,10 @@ function CodeEditor:collectCandidates(chain)
 			return members
 		end
 
-		return self:documentWords()
+		if value ~= nil then
+			return {}
+		end
+		return memberWords(source, names, chain.sep, chain.prefix)
 	end
 
 	local candidates = {}
@@ -5904,8 +5521,19 @@ function CodeEditor:refreshSuggestions()
 	self:renderArgumentHint()
 end
 
+local function isNamePosition(text, start)
+	local before = string.sub(text, lineBounds(text, start), start - 1)
+	if string.match(before, "%f[%w_]function%s+$") then
+		return true
+	end
+	local names = string.match(before, "%f[%w_]local%s+([%w_,%s:]*)$")
+		or string.match(before, "%f[%w_]for%s+([%w_,%s]*)$")
+		or string.match(before, "%f[%w_]function%s*[%w_%.:]*%s*%(([^()=]*)$")
+	return names ~= nil and (string.match(names, "^%s*$") ~= nil or string.match(names, ",%s*$") ~= nil)
+end
+
 function CodeEditor:updateSuggestionList()
-	if not self:isLuauDocument() or not Preferences.get("autocomplete") or self:monacoActive() then
+	if not self:isLuauDocument() or not self.TextBox.TextEditable or not Preferences.get("autocomplete") then
 		self.forceSuggest = false
 		self:hideSuggestionList()
 		return
@@ -5941,23 +5569,37 @@ function CodeEditor:updateSuggestionList()
 		return
 	end
 
-	-- Avoid covering the code for every one-letter identifier. Member access
-	-- (game.|) and explicitly requested completions still open immediately.
 	if
 		not forced
 		and directive == nil
 		and not chain.moduleArgument
 		and (chain.receiverCount or 0) == 0
-		and #chain.prefix < 2
+		and chain.prefix == ""
 	then
 		self:dismissSuggestions()
 		return
 	end
 
+	local naming = not forced
+		and directive == nil
+		and (chain.receiverCount or 0) == 0
+		and not chain.typePosition
+		and not chain.moduleArgument
+		and isNamePosition(text, chain.range.start)
+	if naming then
+		local before = string.sub(text, lineBounds(text, chain.range.start), chain.range.start - 1)
+		if string.match(before, "%f[%w_]local%s+$") == nil then
+			self:dismissSuggestions()
+			return
+		end
+	end
+
 	local ranked = {}
+	local ownWord = self:wordAtCursor()
 
 	for _, candidate in ipairs(self:collectCandidates(chain)) do
-		local skip = candidate.kind == "Local" and candidate.name == chain.prefix
+		local skip = naming and candidate.name ~= "function"
+			or candidate.kind == "Local" and candidate.name == ownWord and (candidate.count or 1) < 2
 		local score, matches
 		if not skip then
 			score, matches = scoreMatch(candidate.name, chain.prefix)
@@ -5972,17 +5614,12 @@ function CodeEditor:updateSuggestionList()
 				insert = candidate.insert,
 				params = candidate.params,
 				deprecated = candidate.deprecated,
+				documentation = candidate.documentation,
 				matches = matches,
 				score = score + (candidate.snippet and 0.5 or 0) + (candidate.deprecated and 0.25 or 0),
 				quote = false,
 			})
 		end
-	end
-
-	if not forced and #ranked == 1 and ranked[1].name == chain.prefix and ranked[1].insert == nil then
-		self:dismissSuggestions()
-
-		return
 	end
 
 	self:showRanked(ranked, chain.prefix, chain.range)
@@ -6018,6 +5655,7 @@ function CodeEditor:showRanked(ranked, prefix, range)
 	self.suggestionIndex = 1
 	self.suggestionScroll = 0
 
+	self:hideDiagnosticPopup()
 	self:renderSuggestions()
 end
 
@@ -6148,51 +5786,44 @@ function CodeEditor:moveSuggestion(delta)
 end
 
 function CodeEditor:updateTargets()
-	local anchor = self.TextBox.CaretScreenPosition or Vector2.new(0, 0)
+	local box = self.TextBox
+	local caret, lineHeight = self:pointAt(self:caret())
+	local screen = self.SuggestionLayer.AbsoluteSize
+	local popupAbove = false
 	local rect = self:viewportRect()
-	local viewLeft = rect ~= nil and rect.x or 8
-	local viewTop = rect ~= nil and rect.y or 8
-	local viewRight = rect ~= nil and rect.right or workspace:GetWindowDimensions().X
-	local viewBottom = rect ~= nil and rect.bottom or workspace:GetWindowDimensions().Y
-
-	local popupHeight = self.popupSize.Y
-	local hintVisible = self.Hint.Visible
-	local diagnostic = self.diagnosticBounds
-	if diagnostic ~= nil and self.Popup.Visible then
-		local y = diagnostic.bottom + 3
-		local x = math.clamp(diagnostic.x, viewLeft, math.max(viewLeft, viewRight - SUGGEST_WIDTH - 8))
-		self.popupTarget = Vector2.new(x, y)
-		local hintY = y + popupHeight + 4
-		if hintVisible and hintY + self.hintHeight > viewBottom - 8 then
-			hintY = diagnostic.y - self.hintHeight - 4
-			if hintY < viewTop + 8 then
-				self.Hint.Visible = false
-			end
-		end
-		self.hintTarget = Vector2.new(x, hintY)
+	local offscreen = rect == nil or caret.Y + lineHeight <= rect.y or caret.Y >= rect.bottom
+	self.popupsOffscreen = offscreen
+	if offscreen then
+		self.popupTarget = Vector2.new(-10000, -10000)
+		self.hintTarget = self.popupTarget
 		return
 	end
 
-	local stack = hintVisible and (self.hintHeight + 4) or 0
-
-	local y = anchor.Y + SUGGEST_LINE_HEIGHT
-
-	if y + popupHeight > viewBottom - 8 then
-		y = math.max(viewTop + 8, anchor.Y - popupHeight - 4 - stack)
+	if self.Popup.Visible then
+		local range = self.suggestRange
+		local anchor = range and self:pointAt(range.start) or caret
+		local size = self.popupSize
+		local x = math.clamp(anchor.X - SUGGEST_LABEL_X - 1, 0, math.max(0, screen.X - size.X))
+		local y = anchor.Y + lineHeight
+		if y + size.Y > screen.Y and anchor.Y - size.Y >= 0 then
+			y = anchor.Y - size.Y
+			popupAbove = true
+		end
+		self.popupTarget = Vector2.new(x, y)
 	end
 
-	local x = math.clamp(anchor.X, viewLeft, math.max(viewLeft, viewRight - self.popupSize.X - 8))
-
-	self.popupTarget = Vector2.new(x, y)
-
-	local hintY = hintVisible and (y - self.hintHeight - 4) or math.max(viewTop + 8, anchor.Y - self.hintHeight - 4)
-
-	self.hintTarget =
-		Vector2.new(x, math.clamp(hintY, viewTop + 8, math.max(viewTop + 8, viewBottom - self.hintHeight - 8)))
+	if self.Hint.Visible then
+		local x = math.clamp(caret.X, 0, math.max(0, screen.X - self.hintWidth))
+		local y = caret.Y - self.hintHeight
+		if popupAbove or y < 0 then
+			y = caret.Y + lineHeight
+		end
+		self.hintTarget = Vector2.new(x, y)
+	end
 end
 
 function CodeEditor:renderArgumentHint()
-	if not self:isLuauDocument() or not Preferences.get("parameterHints") or self:monacoActive() then
+	if not self:isLuauDocument() or not Preferences.get("parameterHints") then
 		self:dismissArgumentHint()
 		return
 	end
@@ -6218,65 +5849,49 @@ function CodeEditor:renderArgumentHint()
 		return
 	end
 
-	local current = params[index + 1]
-
-	if #params > 0 and params[#params] ~= "..." and current == nil then
-		self:dismissArgumentHint()
-
-		return
-	end
-
-	if current == nil and #params > 0 and params[#params] == "..." then
-		current = "..."
+	local active = index + 1
+	if params[active] == nil then
+		if #params > 0 and params[#params] == "..." then
+			active = #params
+		elseif #params > 0 then
+			self:dismissArgumentHint()
+			return
+		end
 	end
 
 	self.hintKey = hintKey
 
-	self.hintHeight = SUGGEST_ROW_HEIGHT + SUGGEST_PADDING
+	local display = string.match(callee, "[%w_]+$") or callee
+	local suffix = ")" .. (returns and (": " .. returns) or "")
+	local plain = display .. "(" .. table.concat(params, ", ") .. suffix
+	local parts = {}
+	for position, parameter in ipairs(params) do
+		local text = escapeRich(parameter)
+		if position == active then
+			text = '<font color="' .. focusedHighlight() .. '"><b>' .. text .. "</b></font>"
+		end
+		table.insert(parts, text)
+	end
 
-	self.Hint.Size = UDim2.fromOffset(SUGGEST_WIDTH, self.hintHeight)
+	local measured = TextService:GetTextSize(plain, CODE_TEXT_SIZE, codeFont(), Vector2.new(10000, 100))
+	self.hintWidth = math.ceil(measured.X) + 12
+	self.hintHeight = 29
+	self.Hint.Size = UDim2.fromOffset(self.hintWidth, self.hintHeight)
 
 	UI.clear(self.HintContent)
-
-	local padding = math.floor(SUGGEST_PADDING / 2)
-	local display = string.match(callee, "[%w_]+[%.:][%w_]+$") or string.match(callee, "[%w_]+$") or callee
-
-	if current ~= nil then
-		local currentLabel = UI.label(
-			self.HintContent,
-			current,
-			UDim2.fromOffset(8, padding + 1),
-			UDim2.fromOffset(112, SUGGEST_ROW_HEIGHT - 2),
-			fontSize("small"),
-			C("accent")
-		)
-
-		pcall(function()
-			currentLabel.TextTruncate = Enum.TextTruncate.AtEnd
-		end)
-	end
-
-	local signatureX = current and 124 or 8
-
-	local signatureLabel = UI.label(
+	local signature = UI.label(
 		self.HintContent,
-		display .. "(" .. table.concat(params, ", ") .. ")" .. (returns and (" -> " .. returns) or ""),
-		UDim2.fromOffset(signatureX, padding + 1),
-		UDim2.new(1, -(signatureX + 6), 1, -padding - 2),
-		fontSize("caption"),
-		C("subtext")
+		"",
+		UDim2.fromOffset(5, 5),
+		UDim2.new(1, 0, 0, 19),
+		CODE_TEXT_SIZE,
+		C("text")
 	)
-
-	pcall(function()
-		signatureLabel.TextTruncate = Enum.TextTruncate.AtEnd
-	end)
+	signature.TextTruncate = Enum.TextTruncate.None
+	signature.RichText = true
+	signature.Text = escapeRich(display) .. "(" .. table.concat(parts, ", ") .. escapeRich(suffix)
 
 	self.hintSignature = callee
-
-	if not self.Hint.Visible then
-		self.hintPlaced = false
-	end
-
 	self.Hint.Visible = true
 end
 
@@ -6310,10 +5925,6 @@ function CodeEditor:renderSuggestions()
 	self.Popup.Size = UDim2.fromOffset(width, height)
 	self.popupSize = Vector2.new(width, height)
 
-	if not self.Popup.Visible then
-		self.popupPlaced = false
-	end
-
 	self.Popup.Visible = true
 
 	if self.suggestPool == nil then
@@ -6321,9 +5932,8 @@ function CodeEditor:renderSuggestions()
 	end
 
 	local first = self.suggestionScroll
-	local highlight = colorHex(C("accent"))
 	local rowWidth = SUGGEST_WIDTH - SUGGEST_PADDING * 2
-	local labelX = SUGGEST_ICON_SIZE + 12
+	local labelX = SUGGEST_LABEL_X
 
 	self.rows = {}
 
@@ -6344,9 +5954,9 @@ function CodeEditor:renderSuggestions()
 					self:acceptSuggestion(slot.index)
 				end,
 				{
-					color = C("surface"),
-					hoverColor = C("selectionHover"),
-					radius = cornerRadius("xs"),
+					color = C("panelRaised"),
+					hoverColor = C("surfaceAlt"),
+					radius = 0,
 					border = false,
 					selectable = false,
 				}
@@ -6356,15 +5966,15 @@ function CodeEditor:renderSuggestions()
 			slot.icon = UI.image(
 				row,
 				iconRoot .. "codicon-symbol-misc.svg",
-				UDim2.fromOffset(5, math.floor((SUGGEST_ROW_HEIGHT - SUGGEST_ICON_SIZE) / 2)),
+				UDim2.fromOffset(2, math.floor((SUGGEST_ROW_HEIGHT - SUGGEST_ICON_SIZE) / 2)),
 				UDim2.fromOffset(SUGGEST_ICON_SIZE, SUGGEST_ICON_SIZE)
 			)
 			slot.label = UI.label(
 				row,
 				"",
-				UDim2.fromOffset(labelX, 2),
-				UDim2.fromOffset(rowWidth - labelX - 6, SUGGEST_ROW_HEIGHT - 4),
-				fontSize("small"),
+				UDim2.fromOffset(labelX, 0),
+				UDim2.fromOffset(rowWidth - labelX - 6, SUGGEST_ROW_HEIGHT),
+				CODE_TEXT_SIZE,
 				C("text")
 			)
 			pcall(function()
@@ -6373,10 +5983,10 @@ function CodeEditor:renderSuggestions()
 			slot.detailLabel = UI.label(
 				row,
 				"",
-				UDim2.fromOffset(rowWidth - SUGGEST_DETAIL_WIDTH - 22, 2),
-				UDim2.fromOffset(SUGGEST_DETAIL_WIDTH, SUGGEST_ROW_HEIGHT - 4),
-				fontSize("caption"),
-				C("muted")
+				UDim2.fromOffset(labelX, 0),
+				UDim2.fromOffset(100, SUGGEST_ROW_HEIGHT),
+				12,
+				C("subtext")
 			)
 			pcall(function()
 				slot.detailLabel.TextXAlignment = Enum.TextXAlignment.Right
@@ -6398,28 +6008,37 @@ function CodeEditor:renderSuggestions()
 		slot.row.Visible = true
 		slot.row.Position = UDim2.fromOffset(SUGGEST_PADDING, SUGGEST_PADDING + offset * SUGGEST_ROW_HEIGHT)
 		slot.row.Size = UDim2.fromOffset(rowWidth, SUGGEST_ROW_HEIGHT)
-		slot.record.defaultColor = isSelected and C("selection") or C("surface")
-		UI.setButtonState(slot.record, isSelected and "selected" or nil)
+		slot.record.defaultColor = isSelected and C("hover") or C("panelRaised")
+		slot.row.BackgroundColor3 = slot.record.defaultColor
+		UI.setButtonState(slot.record, nil)
 
 		slot.icon.Image = iconRoot .. (KIND_ICONS[suggestion.kind] or "codicon-symbol-misc.svg")
 		slot.icon.ImageColor3 = kindIconColor(suggestion.kind)
 
 		local showDetail = isSelected and not details
-		local reserve = showDetail and (SUGGEST_DETAIL_WIDTH + 24) or 6
-		local text = highlightMatches(suggestion.name, suggestion.matches, highlight)
+		local labelSpace = rowWidth - labelX - (showDetail and 24 or 14)
+		local name = fitText(suggestion.name, CODE_TEXT_SIZE, labelSpace - 4)
+		local nameWidth = math.ceil(textWidth(name, CODE_TEXT_SIZE) * 1.06) + 4
+		local text = highlightMatches(name, suggestion.matches, isSelected and focusedHighlight() or colorHex(C("accent")))
 		if suggestion.deprecated then
 			text = "<s>" .. text .. "</s>"
 		end
 
 		slot.label.Text = text
 		slot.label.TextColor3 = suggestion.deprecated and C("muted") or C("text")
-		slot.label.Size = UDim2.fromOffset(rowWidth - labelX - reserve, SUGGEST_ROW_HEIGHT - 4)
+		slot.label.Size = UDim2.fromOffset(labelSpace, SUGGEST_ROW_HEIGHT)
 
 		slot.detailLabel.Visible = showDetail
 		slot.chevron.Visible = showDetail
 		if showDetail then
-			slot.detailLabel.Text = (suggestion.deprecated and "deprecated " or "")
-				.. (suggestion.detail or suggestion.kind or "")
+			local space = labelSpace - nameWidth - 12
+			slot.detailLabel.Text = fitText(
+				(suggestion.deprecated and "deprecated " or "") .. (suggestion.detail or suggestion.kind or ""),
+				12,
+				space
+			)
+			slot.detailLabel.Position = UDim2.fromOffset(labelX + nameWidth + 12, 0)
+			slot.detailLabel.Size = UDim2.fromOffset(math.max(space, 0), SUGGEST_ROW_HEIGHT)
 		end
 
 		table.insert(self.rows, slot.row)
@@ -6434,13 +6053,14 @@ function CodeEditor:renderSuggestions()
 	if total > count then
 		if self.suggestThumb == nil then
 			self.suggestThumb =
-				UI.frame(self.PopupRows, UDim2.new(1, -3, 0, SUGGEST_PADDING), UDim2.fromOffset(2, 18), C("subtext"), 1)
+				UI.frame(self.PopupRows, UDim2.new(1, -10, 0, 0), UDim2.fromOffset(10, 20), Color3.fromRGB(121, 121, 121), 0)
+			self.suggestThumb.BackgroundTransparency = 0.6
 		end
 		local track = count * SUGGEST_ROW_HEIGHT
-		local thumb = math.max(18, math.floor(track * (count / total)))
+		local thumb = math.max(20, math.floor(track * (count / total)))
 		self.suggestThumb.Visible = true
-		self.suggestThumb.Position = UDim2.new(1, -3, 0, SUGGEST_PADDING + (track - thumb) * (first / (total - count)))
-		self.suggestThumb.Size = UDim2.fromOffset(2, thumb)
+		self.suggestThumb.Position = UDim2.new(1, -10, 0, (track - thumb) * (first / (total - count)))
+		self.suggestThumb.Size = UDim2.fromOffset(10, thumb)
 	elseif self.suggestThumb ~= nil then
 		self.suggestThumb.Visible = false
 	end
@@ -6479,10 +6099,10 @@ function CodeEditor:renderSuggestionDetails()
 
 	local title = UI.label(
 		panel,
-		heading,
+		fitText(heading, CODE_TEXT_SIZE, SUGGEST_DETAILS_WIDTH - 24),
 		UDim2.fromOffset(10, 6),
 		UDim2.new(1, -20, 0, SUGGEST_ROW_HEIGHT),
-		fontSize("small"),
+		CODE_TEXT_SIZE,
 		C("text")
 	)
 	pcall(function()
@@ -6502,7 +6122,7 @@ function CodeEditor:renderSuggestionDetails()
 		body,
 		UDim2.fromOffset(10, 6 + SUGGEST_ROW_HEIGHT),
 		UDim2.new(1, -20, 1, -(12 + SUGGEST_ROW_HEIGHT)),
-		fontSize("caption"),
+		12,
 		C("subtext")
 	)
 	pcall(function()
@@ -6540,8 +6160,6 @@ function CodeEditor:acceptSuggestion(index)
 
 	self.applyingSuggestion = true
 
-	local closerPosition = nil
-
 	if suggestion.snippet ~= nil then
 		local text = self.TextBox.Text
 		local lineStart = lineBounds(text, range.start)
@@ -6549,7 +6167,7 @@ function CodeEditor:acceptSuggestion(index)
 		local body = (string.gsub(suggestion.snippet, "\n", "\n" .. indent))
 		local clean, stops = parseSnippet(body)
 
-		self.TextBox:ReplaceRange(range.start, range.finish, clean)
+		self:replaceRange(range.start, range.finish, clean)
 		self:startSnippet(range.start, clean, stops)
 	else
 		local insert = suggestion.insert or suggestion.name
@@ -6563,24 +6181,22 @@ function CodeEditor:acceptSuggestion(index)
 		local cursorOffset = #insert
 		local callable = suggestion.kind == "Method" or suggestion.kind == "Function"
 
-		if callable and string.sub(self.TextBox.Text, range.finish, range.finish) ~= "(" then
+		if callable and string.match(string.sub(self.TextBox.Text, range.finish, range.finish), "[%w_%(]") == nil then
 			insert ..= "()"
 
 			-- Known zero-argument callables put the cursor after the parens, everything else between them.
 			if suggestion.params == nil or #suggestion.params > 0 then
 				cursorOffset = #insert - 1
-				closerPosition = range.start + cursorOffset
 			else
 				cursorOffset = #insert
 			end
 		end
 
-		self.TextBox:ReplaceRange(range.start, range.finish, insert)
-		self.TextBox.CursorPosition = range.start + cursorOffset
+		self:replaceRange(range.start, range.finish, insert)
+		self:setCaret(range.start + cursorOffset)
 	end
 
 	self.applyingSuggestion = false
-	self.pendingCloser = closerPosition
 
 	self.TextBox:CaptureFocus()
 
@@ -6625,7 +6241,7 @@ function CodeEditor:snippetJump(delta)
 				stop.finish += change
 			end
 		end
-		local cursor = self.TextBox.CursorPosition or 0
+		local cursor = self:caret()
 		if cursor < current.first or cursor > current.finish then
 			self.snippetSession = nil
 			return false
@@ -6646,821 +6262,22 @@ function CodeEditor:snippetJump(delta)
 end
 
 function CodeEditor:forceSuggestions()
-	if self:monacoActive() then
-		return
-	end
-
 	self.forceSuggest = true
 	self:refreshSuggestions()
 end
 
-local function paintToggle(entry, active)
-	if not entry or not UI.isAlive(entry.gui) then
-		return
-	end
-
-	local color = active and C("selection") or C("panel")
-
-	if entry.record then
-		entry.record.color = color
-	end
-
-	entry.gui.BackgroundColor3 = color
-end
-
-function CodeEditor:buildFindButtons()
-	local host = self.findButtonHost
-
-	UI.clear(host)
-
-	self.findButtons = {}
-	self.replaceButtons = {}
-
-	local findOrder = { "prev", "next", "case", "word", "close" }
-	local findIcons = {
-		prev = "builtin://global-icons/chevron-up.svg",
-		next = "builtin://global-icons/chevron-down.svg",
-		close = "builtin://global-icons/x.svg",
-	}
-	local findText = { case = "Aa", word = "ab" }
-	local findTooltips = {
-		prev = "Previous match",
-		next = "Next match",
-		case = "Match case",
-		word = "Match whole word",
-		close = "Close find bar",
-	}
-
-	local findX = FIND_WIDTH - 8
-
-	for index = #findOrder, 1, -1 do
-		local id = findOrder[index]
-		findX = findX - 24
-
-		local callback = function()
-			self:findAction(id)
-		end
-
-		local button, label, record
-
-		if findIcons[id] then
-			button, record =
-				UI.iconButton(host, findIcons[id], UDim2.fromOffset(findX, 4), UDim2.fromOffset(22, 20), callback, {
-					color = C("panel"),
-					hoverColor = C("hover"),
-					radius = cornerRadius("xs"),
-					border = false,
-					iconSize = 12,
-				})
-		else
-			button, label, record =
-				UI.button(host, findText[id], UDim2.fromOffset(findX, 4), UDim2.fromOffset(22, 20), callback, {
-					color = C("panel"),
-					hoverColor = C("hover"),
-					textColor = C("muted"),
-					textSize = fontSize("caption"),
-					textY = 3,
-					radius = cornerRadius("xs"),
-					border = false,
-					paddingX = 3,
-				})
-		end
-
-		UI.tooltip(button, findTooltips[id], { placement = "below" })
-		self.findButtons[id] = { gui = button, label = label, record = record, text = findText[id] }
-	end
-
-	local toggle, _, toggleRecord = UI.button(
-		host,
-		self.replaceMode and "v" or ">",
-		UDim2.fromOffset(4, 4),
-		UDim2.fromOffset(18, 20),
-		function()
-			self:setReplaceMode(not self.replaceMode)
-		end,
-		{
-			color = C("panel"),
-			hoverColor = C("hover"),
-			textColor = C("muted"),
-			textSize = fontSize("caption"),
-			textY = 3,
-			radius = cornerRadius("xs"),
-			border = false,
-			paddingX = 3,
-		}
-	)
-
-	self.findButtons.expand = { gui = toggle, record = toggleRecord }
-
-	local allX = FIND_WIDTH - 8 - 36
-	local oneX = allX - 4 - 56
-
-	local function replaceButton(text, x, width, callback)
-		local button, _, record = UI.button(
-			host,
-			text,
-			UDim2.fromOffset(x, FIND_HEIGHT),
-			UDim2.fromOffset(width, FIND_HEIGHT - 8),
-			callback,
-			{
-				color = C("surfaceAlt"),
-				hoverColor = C("hover"),
-				textColor = C("text"),
-				textSize = fontSize("caption"),
-				textY = 3,
-				radius = cornerRadius("xs"),
-				border = false,
-				paddingX = 3,
-			}
-		)
-
-		button.Visible = self.replaceMode
-
-		table.insert(self.replaceButtons, { gui = button, record = record })
-	end
-
-	replaceButton("Replace", oneX, 56, function()
-		self:replaceCurrent()
-	end)
-	replaceButton("All", allX, 36, function()
-		self:replaceAll()
-	end)
-
-	paintToggle(self.findButtons.case, self.findCaseSensitive)
-	paintToggle(self.findButtons.word, self.findWholeWord)
-end
-
-function CodeEditor:setReplaceMode(on)
-	self.replaceMode = on == true
-	self.replaceInput.Visible = self.replaceMode
-	self.Find.Size = UDim2.fromOffset(FIND_WIDTH, self.replaceMode and FIND_HEIGHT_REPLACE or FIND_HEIGHT)
-
-	self:buildFindButtons()
-end
-
-function CodeEditor:isWordCharacter(char)
-	return char ~= nil and char:match("[%a_0-9]") ~= nil
-end
-
-function CodeEditor:scanFindMatches()
-	local query = self.findInput.Text
-	self.findMatches = {}
-
-	if query == "" then
-		self.findIndex = 0
-
-		return
-	end
-
-	local haystack = self.TextBox.Text
-	local needle = query
-
-	if not self.findCaseSensitive then
-		haystack = string.lower(haystack)
-		needle = string.lower(needle)
-	end
-
-	local cursor = 1
-	local pattern = escapePattern(needle)
-
-	while cursor <= #haystack and #self.findMatches < MAX_FIND_MATCHES do
-		local start, finish = string.find(haystack, pattern, cursor)
-
-		if not start then
-			break
-		end
-
-		local boundary = true
-
-		if self.findWholeWord then
-			local before = haystack:sub(start - 1, start - 1)
-			local after = haystack:sub(finish + 1, finish + 1)
-
-			boundary = not self:isWordCharacter(before) and not self:isWordCharacter(after)
-		end
-
-		if boundary then
-			table.insert(self.findMatches, { start, finish })
-		end
-
-		cursor = finish + 1
-	end
-
-	self.findIndex = 0
-end
-
-function CodeEditor:selectFindMatch()
-	local match = self.findMatches[self.findIndex]
-
-	if not match then
-		return
-	end
-
-	self:setSelection(match[1], match[2] + 1)
-
-	local line, column = lineColumn(self.TextBox.Text, match[1])
-	local moved = pcall(function()
-		self.TextBox:GoToLine(line, column, match[2] - match[1] + 1)
-	end)
-
-	if not moved then
-		self.TextBox.CursorPosition = match[2] + 1
-	end
-end
-
-function CodeEditor:refreshFoldScan(document, immediate)
-	if self:monacoActive() then
-		return
-	end
-	if document ~= self.activeDocument or not UI.isAlive(self.TextBox) then
-		return
-	end
-
-	local function scan()
-		if self.destroyed or document ~= self.activeDocument or not UI.isAlive(self.TextBox) then
-			return
-		end
-		document.foldEntries = scanTableFolds(self.lastText or self.TextBox.Text)
-	end
-
-	if immediate then
-		scan()
-		return
-	end
-
-	self.foldScanSerial = (self.foldScanSerial or 0) + 1
-	local serial = self.foldScanSerial
-
-	task.delay(#(self.lastText or "") > 500000 and 0.5 or 0.15, function()
-		if serial == self.foldScanSerial then
-			scan()
-		end
-	end)
-end
-
-function CodeEditor:unfoldAllFolds(document)
-	if document == nil or document.folds == nil or #document.folds == 0 then
-		return
-	end
-
-	local unfolded = document.foldSource
-	document.folds = nil
-	document.foldSource = nil
-	document.lastFoldedText = nil
-
-	if unfolded == nil then
-		return
-	end
-
-	document.source = unfolded
-
-	if self.activeDocument == document and UI.isAlive(self.TextBox) then
-		self.suppressTextSync = true
-		self.foldingOperation = true
-		pcall(function()
-			self.TextBox:ReplaceRange(1, #self.TextBox.Text + 1, unfolded)
-		end)
-		self.suppressTextSync = false
-		self.foldingOperation = false
-		self.lastText = unfolded
-	end
-end
-
-function CodeEditor:restoreFoldedEdit(document)
-	local box = self.TextBox
-	local foldedBefore = document.lastFoldedText
-	local unfolded = document.foldSource
-
-	if foldedBefore == nil or unfolded == nil then
-		document.folds = nil
-		document.foldSource = nil
-		document.lastFoldedText = nil
-		return
-	end
-
-	local current = box.Text
-	local maxPrefix = math.min(#foldedBefore, #current)
-	local prefix = 0
-	while prefix < maxPrefix do
-		local blockEnd = math.min(maxPrefix, prefix + 8192)
-		if string.sub(foldedBefore, prefix + 1, blockEnd) ~= string.sub(current, prefix + 1, blockEnd) then
-			while prefix < blockEnd and string.byte(foldedBefore, prefix + 1) == string.byte(current, prefix + 1) do
-				prefix += 1
-			end
-			break
-		end
-		prefix = blockEnd
-	end
-
-	local suffix = 0
-	local maxSuffix = math.min(#foldedBefore - prefix, #current - prefix)
-	while suffix < maxSuffix do
-		local chunk = math.min(8192, maxSuffix - suffix)
-		local foldedFrom = #foldedBefore - suffix - chunk + 1
-		local currentFrom = #current - suffix - chunk + 1
-		if
-			string.sub(foldedBefore, foldedFrom, #foldedBefore - suffix)
-			~= string.sub(current, currentFrom, #current - suffix)
-		then
-			while
-				suffix < maxSuffix
-				and string.byte(foldedBefore, #foldedBefore - suffix) == string.byte(current, #current - suffix)
-			do
-				suffix += 1
-			end
-			break
-		end
-		suffix += chunk
-	end
-
-	local function mapPos(count)
-		local foldedCursor = 0
-		local unfoldedCursor = 0
-
-		for _, fold in ipairs(document.folds or {}) do
-			local foldStartCount = fold.start - 1
-
-			if count <= foldStartCount then
-				return unfoldedCursor + (count - foldedCursor)
-			elseif count <= foldStartCount + 5 then
-				return unfoldedCursor + math.min(count - foldedCursor, #fold.original)
-			end
-
-			foldedCursor += 5
-			unfoldedCursor += #fold.original
-		end
-
-		return unfoldedCursor + (count - foldedCursor)
-	end
-
-	local editStart = mapPos(prefix)
-	local editEnd = mapPos(#foldedBefore - suffix)
-	local inserted = string.sub(current, prefix + 1, #current - suffix)
-	local newUnfolded = string.sub(unfolded, 1, editStart) .. inserted .. string.sub(unfolded, editEnd + 1)
-	local caret = math.clamp(editStart + #inserted + 1, 1, #newUnfolded + 1)
-
-	document.folds = nil
-	document.foldSource = nil
-	document.lastFoldedText = nil
-	document.source = newUnfolded
-
-	self.suppressTextSync = true
-	self.foldingOperation = true
-	pcall(function()
-		box:ReplaceRange(1, #current + 1, newUnfolded)
-	end)
-	self.suppressTextSync = false
-	self.foldingOperation = false
-
-	pcall(function()
-		box.CursorPosition = caret
-	end)
-	self.lastText = newUnfolded
-end
-
-function CodeEditor:foldTable(document, entry)
-	local box = self.TextBox
-
-	if document.foldSource == nil then
-		document.foldSource = box.Text
-	end
-
-	local segment = string.sub(box.Text, entry.startPos, entry.endPos)
-	if segment == "" then
-		return
-	end
-
-	local delta = 5 - #segment
-
-	self.suppressTextSync = true
-	self.foldingOperation = true
-	pcall(function()
-		box:ReplaceRange(entry.startPos, entry.endPos + 1, "{...}")
-	end)
-	self.suppressTextSync = false
-	self.foldingOperation = false
-
-	document.folds = document.folds or {}
-	for _, fold in ipairs(document.folds) do
-		if fold.start > entry.startPos then
-			fold.start += delta
-		end
-	end
-	table.insert(document.folds, { start = entry.startPos, original = segment })
-	table.sort(document.folds, function(a, b)
-		return a.start < b.start
-	end)
-
-	document.lastFoldedText = box.Text
-	self.lastText = box.Text
-	self:hideDiagnosticPopup()
-	self:refreshFoldScan(document, true)
-end
-
-function CodeEditor:unfoldFold(document, fold)
-	local box = self.TextBox
-
-	if string.sub(box.Text, fold.start, fold.start + 4) ~= "{...}" then
-		self:restoreFoldedEdit(document)
-		return
-	end
-
-	local delta = #fold.original - 5
-
-	self.suppressTextSync = true
-	self.foldingOperation = true
-	pcall(function()
-		box:ReplaceRange(fold.start, fold.start + 5, fold.original)
-	end)
-	self.suppressTextSync = false
-	self.foldingOperation = false
-
-	document.folds = document.folds or {}
-
-	for _, other in ipairs(document.folds) do
-		if other.start > fold.start then
-			other.start += delta
-		end
-	end
-
-	local foldIndex = table.find(document.folds, fold)
-	if foldIndex then
-		table.remove(document.folds, foldIndex)
-	end
-
-	if #document.folds == 0 then
-		document.folds = nil
-		document.foldSource = nil
-		document.lastFoldedText = nil
-	else
-		document.lastFoldedText = box.Text
-	end
-
-	self.lastText = box.Text
-	self:hideDiagnosticPopup()
-	self:refreshFoldScan(document, true)
-end
-
-function CodeEditor:toggleFoldAtLine(line)
-	local document = self.activeDocument
-
-	if document == nil or not UI.isAlive(self.TextBox) then
-		return
-	end
-
-	for _, fold in ipairs(document.folds or {}) do
-		if lineColumn(self.TextBox.Text, fold.start) == line then
-			self:unfoldFold(document, fold)
-			return
-		end
-	end
-
-	self:refreshFoldScan(document, true)
-
-	for _, entry in ipairs(document.foldEntries or {}) do
-		if entry.startLine == line then
-			self:foldTable(document, entry)
-			return
-		end
-	end
-end
-
-function CodeEditor:updateFoldArrows()
-	local document = self.activeDocument
-	local box = self.TextBox
-
-	if document == nil or not UI.isAlive(box) or not box.Visible then
-		if self.FoldArrows then
-			for _, button in ipairs(self.FoldArrows) do
-				button.Visible = false
-			end
-			self._foldShown = {}
-		end
-		return
-	end
-
-	if self.FoldArrows == nil then
-		self.FoldArrows = {}
-		self.FoldArrowImages = {}
-		self.FoldArrowLines = {}
-		self._foldShown = {}
-
-		for slot = 1, 40 do
-			local slotIndex = slot
-			local button, _, image = UI.iconButton(
-				self.SuggestionLayer,
-				"builtin://icons/ArrowDown.svg",
-				UDim2.fromOffset(0, 0),
-				UDim2.fromOffset(14, 14),
-				function()
-					local foldLine = self.FoldArrowLines[slotIndex]
-					if foldLine ~= nil then
-						self:toggleFoldAtLine(foldLine)
-					end
-				end,
-				{ variant = "ghost", size = "xs", iconSize = 10, paddingX = 0, accessibleLabel = "Toggle fold" }
-			)
-			button.Visible = false
-			self.FoldArrows[slot] = button
-			self.FoldArrowImages[slot] = image
-		end
-	end
-
-	local lineHeight = math.max(box.TextSize * 1.35, box.TextSize + 4)
-	local padding = 8
-	pcall(function()
-		padding = box.EditorPadding or padding
-	end)
-
-	local scrollY = 0
-	pcall(function()
-		scrollY = box.ScrollY or 0
-	end)
-
-	local topY = box.AbsolutePosition.Y
-	local bottomY = topY + box.AbsoluteSize.Y
-	local text = self.lastText or box.Text
-
-	if
-		document.foldLinesText ~= text
-		or document.foldLinesFolds ~= document.folds
-		or document.foldLinesEntries ~= document.foldEntries
-	then
-		local starts = { 1 }
-		local scanPos = 1
-		while true do
-			local newline = string.find(text, "\n", scanPos, true)
-			if newline == nil then
-				break
-			end
-			table.insert(starts, newline + 1)
-			scanPos = newline + 1
-		end
-
-		local function lineOfPos(position)
-			local lo, hi = 1, #starts
-			while lo < hi do
-				local mid = math.floor((lo + hi + 1) / 2)
-				if starts[mid] <= position then
-					lo = mid
-				else
-					hi = mid - 1
-				end
-			end
-			return lo
-		end
-
-		local byLine = {}
-		for _, fold in ipairs(document.folds or {}) do
-			byLine[lineOfPos(fold.start)] = true
-		end
-		for _, entry in ipairs(document.foldEntries or {}) do
-			if byLine[entry.startLine] == nil then
-				byLine[entry.startLine] = false
-			end
-		end
-
-		local lines = {}
-		for line in pairs(byLine) do
-			table.insert(lines, { line = line, folded = byLine[line] })
-		end
-		table.sort(lines, function(a, b)
-			return a.line < b.line
-		end)
-
-		document.foldLines = lines
-		document.foldLinesText = text
-		document.foldLinesFolds = document.folds
-		document.foldLinesEntries = document.foldEntries
-	end
-
-	local lines = document.foldLines or {}
-	local used = 0
-
-	local firstIndex = 1
-	if #lines > 0 then
-		local lo, hi = 1, #lines
-		while lo < hi do
-			local mid = math.floor((lo + hi) / 2)
-			local yMid = topY + padding + (lines[mid].line - 1) * lineHeight - scrollY
-			if yMid + lineHeight >= topY then
-				hi = mid
-			else
-				lo = mid + 1
-			end
-		end
-		firstIndex = lo
-	end
-
-	for index = firstIndex, #lines do
-		local item = lines[index]
-		local y = topY + padding + (item.line - 1) * lineHeight - scrollY
-
-		if y > bottomY then
-			break
-		end
-
-		if y + lineHeight >= topY then
-			used += 1
-
-			local button = self.FoldArrows[used]
-			if button ~= nil then
-				local previous = self._foldShown[used]
-				if
-					previous == nil
-					or previous.line ~= item.line
-					or previous.folded ~= item.folded
-					or previous.y ~= y
-				then
-					self._foldShown[used] = { line = item.line, folded = item.folded, y = y }
-					self.FoldArrowLines[used] = item.line
-					button.Visible = true
-					button.Position = UDim2.fromOffset(box.AbsolutePosition.X + 2, y + 2)
-					self.FoldArrowImages[used].Image = item.folded and "builtin://icons/ArrowRight.svg"
-						or "builtin://icons/ArrowDown.svg"
-				end
-			end
-		end
-	end
-
-	for slot = used + 1, #self.FoldArrows do
-		if self.FoldArrows[slot].Visible then
-			self.FoldArrows[slot].Visible = false
-		end
-		self.FoldArrowLines[slot] = nil
-		self._foldShown[slot] = nil
-	end
-end
-
-function CodeEditor:updateFindCount()
-	local total = #self.findMatches
-
-	if total == 0 then
-		self.findCount.Text = self.findInput.Text == "" and "" or "No results"
-
-		return
-	end
-
-	local index = math.max(self.findIndex, 1)
-	local suffix = total >= MAX_FIND_MATCHES and "+" or ""
-
-	self.findCount.Text = ("%d of %d%s"):format(index, total, suffix)
-end
-
-function CodeEditor:runFind(direction)
-	local currentIndex = self.findIndex
-	self:scanFindMatches()
-
-	local total = #self.findMatches
-
-	if total == 0 then
-		self:updateFindCount()
-
-		return
-	end
-
-	local from = self:getSelection()
-	local chosen
-
-	if direction < 0 and currentIndex > 0 then
-		chosen = currentIndex - 1
-
-		if chosen < 1 then
-			chosen = total
-		end
-	elseif direction < 0 then
-		for index = total, 1, -1 do
-			if self.findMatches[index][1] < from then
-				chosen = index
-
-				break
-			end
-		end
-
-		chosen = chosen or total
-	else
-		local threshold = direction == 0 and from or from + 1
-
-		for index = 1, total do
-			if self.findMatches[index][1] >= threshold then
-				chosen = index
-
-				break
-			end
-		end
-
-		chosen = chosen or 1
-	end
-
-	self.findIndex = chosen
-
-	self:updateFindCount()
-	self:selectFindMatch()
-end
-
-function CodeEditor:replaceCurrent()
+function CodeEditor:runCommand(id)
 	if not self:hasDocument() then
-		return
+		return false
 	end
 
-	self:scanFindMatches()
-
-	if #self.findMatches == 0 then
-		self:updateFindCount()
-
-		return
-	end
-
-	local first, finish, hasSelection = self:getSelection()
-	local target
-
-	for _, match in ipairs(self.findMatches) do
-		if hasSelection and match[1] == first and match[2] + 1 == finish then
-			target = match
-
-			break
-		end
-	end
-
-	if target == nil then
-		self:runFind(0)
-
-		return
-	end
-
-	local replacement = self.replaceInput.Text
-
-	self.TextBox:ReplaceRange(target[1], target[2] + 1, replacement)
-	self.TextBox.CursorPosition = target[1] + #replacement
-
-	self:runFind(0)
-end
-
-function CodeEditor:replaceAll()
-	if not self:hasDocument() then
-		return
-	end
-
-	self:scanFindMatches()
-
-	local total = #self.findMatches
-
-	if total == 0 then
-		return
-	end
-
-	local text = self.TextBox.Text
-	local replacement = self.replaceInput.Text
-	local pieces = {}
-	local cursor = 1
-
-	for _, match in ipairs(self.findMatches) do
-		table.insert(pieces, string.sub(text, cursor, match[1] - 1))
-		table.insert(pieces, replacement)
-
-		cursor = match[2] + 1
-	end
-
-	table.insert(pieces, string.sub(text, cursor))
-
-	self.TextBox:ReplaceRange(1, #text + 1, table.concat(pieces))
-
-	self:scanFindMatches()
-	self:updateFindCount()
-	self:notify(("Replaced %d occurrence%s"):format(total, total == 1 and "" or "s"))
+	self.TextBox:CaptureFocus()
+	return self.TextBox:RunCommand(id)
 end
 
 function CodeEditor:openFind(withReplace)
-	if self:monacoActive() or not self:hasDocument() then
-		return
-	end
-
 	self:closeGoTo(true)
-
-	if withReplace and not self.replaceMode then
-		self:setReplaceMode(true)
-	end
-
-	local box = self.TextBox
-	local text = box.Text
-	local first, finish, hasSelection = self:getSelection()
-
-	if hasSelection then
-		local selected = string.sub(text, first, finish - 1)
-
-		if selected ~= "" and not selected:find("\n") and #selected <= 200 then
-			self.findInput.Text = selected
-		end
-	elseif #self.findInput.Text > 200 then
-		self.findInput.Text = ""
-	end
-
-	self.findVisible = true
-	self.Find.Visible = true
-	self:placeFindWidget()
-	self.findInput:CaptureFocus()
-	selectAllText(self.findInput)
-	self:runFind(0)
+	self:runCommand(withReplace and "editor.action.startFindReplaceAction" or "actions.find")
 end
 
 function CodeEditor:viewportRect()
@@ -7487,640 +6304,39 @@ function CodeEditor:viewportRect()
 	}
 end
 
-function CodeEditor:placeFindWidget()
+function CodeEditor:placeGoTo()
 	local rect = self:viewportRect()
-	local screen = workspace:GetWindowDimensions()
-	local right = rect ~= nil and rect.right or screen.X
-	local top = rect ~= nil and rect.y or 0
-	local y = top + TAB_STRIP_HEIGHT + 12
-
-	if self.findVisible and UI.isAlive(self.Find) then
-		self.Find.Position = UDim2.fromOffset(math.max((rect ~= nil and rect.x or 8), right - FIND_WIDTH - 16), y)
-	end
-
-	if self.goToVisible and UI.isAlive(self.GoTo) then
-		self.GoTo.Position = UDim2.fromOffset(math.max((rect ~= nil and rect.x or 8), right - GOTO_WIDTH - 16), y)
-	end
-end
-
-function CodeEditor:closeFind(skipFocus)
-	if not self.findVisible then
+	if rect == nil or not self.goToVisible or not UI.isAlive(self.GoTo) then
 		return
 	end
 
-	local cursor = self.TextBox.CursorPosition
-	local selectionStart = self.TextBox.SelectionStart
-	local selectionEnd = self.TextBox.SelectionEnd
-	local hasSelection = type(selectionStart) == "number"
-		and type(selectionEnd) == "number"
-		and selectionStart >= 0
-		and selectionEnd >= 0
-		and selectionStart ~= selectionEnd
-	local hasMatch = self.findMatches[self.findIndex] ~= nil
-
-	self.findVisible = false
-	self.Find.Visible = false
-
-	if not skipFocus then
-		self.TextBox:CaptureFocus()
-
-		if hasMatch then
-			self:selectFindMatch()
-		else
-			self.TextBox.CursorPosition = cursor
-
-			if hasSelection then
-				self.TextBox.SelectionStart = selectionStart
-				self.TextBox.SelectionEnd = selectionEnd
-			end
-
-			self:invalidateCursor()
-		end
-	end
-
-	self.findMatches = {}
-	self.findIndex = 0
-end
-
-function CodeEditor:findAction(id)
-	if id == "close" then
-		self:closeFind()
-
-		return
-	end
-
-	if id == "case" then
-		self.findCaseSensitive = not self.findCaseSensitive
-		self:markFindToggle("case", self.findCaseSensitive)
-	elseif id == "word" then
-		self.findWholeWord = not self.findWholeWord
-		self:markFindToggle("word", self.findWholeWord)
-	else
-		self:runFind(id == "prev" and -1 or 1)
-
-		return
-	end
-
-	self:runFind(0)
-end
-
-function CodeEditor:markFindToggle(id, on)
-	paintToggle(self.findButtons[id], on)
-end
-
-function CodeEditor:selectedBlock()
-	local text = self.TextBox.Text
-	local first, finish, hasSelection = self:getSelection()
-	local last = (hasSelection and finish > first) and (finish - 1) or first
-
-	local blockStart = lineBounds(text, first)
-	local _, blockEnd = lineBounds(text, last)
-
-	return text, blockStart, blockEnd, first, finish, hasSelection
-end
-
-function CodeEditor:duplicateLines()
-	if not self:hasDocument() then
-		return
-	end
-
-	local text, blockStart, blockEnd, first, finish, hasSelection = self:selectedBlock()
-	local block = string.sub(text, blockStart, blockEnd - 1)
-
-	self.TextBox:ReplaceRange(blockEnd, blockEnd, "\n" .. block)
-
-	local shift = #block + 1
-
-	if hasSelection then
-		self:setSelection(first + shift, finish + shift)
-	else
-		self.TextBox.CursorPosition = first + shift
-	end
-end
-
-function CodeEditor:deleteLines()
-	if not self:hasDocument() then
-		return
-	end
-
-	local text, blockStart, blockEnd = self:selectedBlock()
-	local removeStart, removeEnd = blockStart, blockEnd
-
-	if blockEnd <= #text then
-		removeEnd = blockEnd + 1
-	elseif blockStart > 1 then
-		removeStart = blockStart - 1
-	end
-
-	self.TextBox:ReplaceRange(removeStart, removeEnd, "")
-	self.TextBox.CursorPosition = math.min(removeStart, #self.TextBox.Text + 1)
-end
-
-function CodeEditor:moveLines(direction)
-	if not self:hasDocument() then
-		return
-	end
-
-	local text, blockStart, blockEnd, first, finish, hasSelection = self:selectedBlock()
-	local block = string.sub(text, blockStart, blockEnd - 1)
-	local shift
-
-	if direction < 0 then
-		if blockStart <= 1 then
-			return
-		end
-
-		local previousStart = lineBounds(text, blockStart - 1)
-		local previous = string.sub(text, previousStart, blockStart - 2)
-
-		self.TextBox:ReplaceRange(previousStart, blockEnd, block .. "\n" .. previous)
-
-		shift = -(#previous + 1)
-	else
-		if blockEnd > #text then
-			return
-		end
-
-		local _, nextEnd = lineBounds(text, blockEnd + 1)
-		local following = string.sub(text, blockEnd + 1, nextEnd - 1)
-
-		self.TextBox:ReplaceRange(blockStart, nextEnd, following .. "\n" .. block)
-
-		shift = #following + 1
-	end
-
-	if hasSelection then
-		self:setSelection(first + shift, finish + shift)
-	else
-		self.TextBox.CursorPosition = first + shift
-	end
+	local width = math.floor(math.min(rect.width * 0.62, GOTO_WIDTH))
+	self.GoTo.Size = UDim2.fromOffset(width, GOTO_HEIGHT)
+	self.GoTo.Position = UDim2.fromOffset(math.floor(rect.x + (rect.width - width) / 2), math.floor(rect.y))
 end
 
 function CodeEditor:toggleComment()
-	local marker = self.activeDocument and self.activeDocument.language.lineComment
-	if not marker then
-		return
-	end
-
-	local text, blockStart, blockEnd, first, finish, hasSelection = self:selectedBlock()
-	local pattern = escapePattern(marker)
-	local block = string.sub(text, blockStart, blockEnd - 1)
-	local lines = string.split(block, "\n")
-
-	local anyCode = false
-	local allCommented = true
-
-	for _, line in ipairs(lines) do
-		if string.match(line, "%S") then
-			anyCode = true
-
-			if not string.match(line, "^%s*" .. pattern) then
-				allCommented = false
-
-				break
-			end
-		end
-	end
-
-	local uncomment = anyCode and allCommented
-	local out = {}
-
-	for index, line in ipairs(lines) do
-		if not string.match(line, "%S") then
-			out[index] = line
-		elseif uncomment then
-			out[index] = (string.gsub(line, "^(%s*)" .. pattern .. " ?", "%1", 1))
-		else
-			local indent = string.match(line, "^%s*")
-
-			out[index] = indent .. marker .. " " .. string.sub(line, #indent + 1)
-		end
-	end
-
-	local replaced = table.concat(out, "\n")
-
-	self.TextBox:ReplaceRange(blockStart, blockEnd, replaced)
-
-	if hasSelection or #lines > 1 then
-		self:setSelection(blockStart, blockStart + #replaced)
-	else
-		self.TextBox.CursorPosition = math.max(blockStart, first + (#replaced - #block))
-	end
-end
-
-function CodeEditor:selectLine()
-	if not self:hasDocument() then
-		return
-	end
-
-	local text, blockStart, blockEnd, first, finish, hasSelection = self:selectedBlock()
-	local target = math.min(blockEnd + 1, #text + 1)
-
-	if hasSelection and first == blockStart and finish == target and blockEnd <= #text then
-		local _, nextEnd = lineBounds(text, target)
-
-		target = math.min(nextEnd + 1, #text + 1)
-	end
-
-	self:setSelection(blockStart, target)
+	self:runCommand("editor.action.commentLine")
 end
 
 function CodeEditor:insertLine(above)
-	if not self:hasDocument() then
-		return
-	end
-
-	local text, blockStart, blockEnd = self:selectedBlock()
-
-	if above then
-		local indent = string.match(string.sub(text, blockStart, blockEnd - 1), "^[ \t]*") or ""
-
-		self.TextBox:ReplaceRange(blockStart, blockStart, indent .. "\n")
-		self.TextBox.CursorPosition = blockStart + #indent
-	else
-		local lastStart = lineBounds(text, blockEnd)
-		local indent = string.match(string.sub(text, lastStart, blockEnd - 1), "^[ \t]*") or ""
-
-		self.TextBox:ReplaceRange(blockEnd, blockEnd, "\n" .. indent)
-		self.TextBox.CursorPosition = blockEnd + 1 + #indent
-	end
-end
-
-function CodeEditor:joinLines()
-	if not self:hasDocument() then
-		return
-	end
-
-	local text, blockStart, blockEnd = self:selectedBlock()
-	local rangeEnd = blockEnd
-
-	if string.find(string.sub(text, blockStart, blockEnd - 1), "\n", 1, true) == nil then
-		if blockEnd > #text then
-			return
-		end
-
-		local _, nextEnd = lineBounds(text, blockEnd + 1)
-
-		rangeEnd = nextEnd
-	end
-
-	local lines = string.split(string.sub(text, blockStart, rangeEnd - 1), "\n")
-	local joined = (string.gsub(lines[1], "%s+$", ""))
-	local joinPoint = #joined
-
-	for index = 2, #lines do
-		local trimmed = string.match(lines[index], "^%s*(.-)%s*$")
-
-		if trimmed ~= "" then
-			joined ..= (joined == "" and "" or " ") .. trimmed
-		end
-	end
-
-	self.TextBox:ReplaceRange(blockStart, rangeEnd, joined)
-	self.TextBox.CursorPosition = blockStart + joinPoint
-end
-
-function CodeEditor:shiftIndent(direction)
-	if not self:hasDocument() then
-		return
-	end
-
-	local text, blockStart, blockEnd = self:selectedBlock()
-	local lines = string.split(string.sub(text, blockStart, blockEnd - 1), "\n")
-	local out = {}
-
-	for index, line in ipairs(lines) do
-		if direction > 0 then
-			out[index] = string.match(line, "%S") and ("\t" .. line) or line
-		elseif string.sub(line, 1, 1) == "\t" then
-			out[index] = string.sub(line, 2)
-		else
-			out[index] = (string.gsub(line, "^ ? ? ? ?", ""))
-		end
-	end
-
-	local replaced = table.concat(out, "\n")
-
-	self.TextBox:ReplaceRange(blockStart, blockEnd, replaced)
-	self:setSelection(blockStart, blockStart + #replaced)
-end
-
-function CodeEditor:jumpToMatchingBracket()
-	if not self:hasDocument() then
-		return
-	end
-
-	local box = self.TextBox
-	local cursor = math.max(box.CursorPosition or 1, 1)
-	local map = bracketPairs(box.Text)
-
-	local index = map[cursor] ~= nil and cursor or (map[cursor - 1] ~= nil and cursor - 1 or nil)
-
-	if index == nil then
-		self:notify("No matching bracket")
-
-		return
-	end
-
-	local partner = map[index]
-
-	box.CursorPosition = partner > index and (partner + 1) or partner
-end
-
-function CodeEditor:autoEnd(text, cursor)
-	local box = self.TextBox
-	local lineStart = lineBounds(text, cursor - 1)
-	local prevLine = string.sub(text, lineStart, cursor - 2)
-	local _, lineEnd = lineBounds(text, cursor)
-
-	if string.match(string.sub(text, cursor, lineEnd - 1), "%S") ~= nil then
-		return
-	end
-
-	local trimmed = string.match(prevLine, "^%s*(.-)%s*$")
-	local closer = "end"
-
-	if string.match(trimmed, "%f[%w_]then$") ~= nil then
-		if string.match(trimmed, "^elseif%f[^%w_]") ~= nil then
-			return
-		end
-	elseif string.match(trimmed, "%f[%w_]do$") ~= nil then
-	elseif string.match(trimmed, "%f[%w_]function%f[^%w_].*%)$") ~= nil then
-		local _, openCount = string.gsub(trimmed, "%(", "")
-		local _, closeCount = string.gsub(trimmed, "%)", "")
-
-		if openCount > closeCount then
-			closer = "end)"
-		end
-	else
-		return
-	end
-
-	if blockBalance(text) <= 0 then
-		return
-	end
-
-	local indent = string.match(prevLine, "^[ \t]*") or ""
-
-	local prevSuppress = self.suppressTextSync
-	self.suppressTextSync = true
-	box:GroupUndoWithPrevious()
-	box:ReplaceRange(cursor, cursor, "\n" .. indent .. closer)
-	box.CursorPosition = cursor
-	self.suppressTextSync = prevSuppress
-	self._cursorCache = cursor
-	self._cursorAt = os.clock()
-	self._selCacheAt = nil
-	self.lastText = box.Text
-end
-
-function CodeEditor:autoEdit(newText, oldText, cursorParam)
-	local closeBrackets = Preferences.get("autoClosingBrackets")
-	local closeQuotes = Preferences.get("autoClosingQuotes")
-	local autoEnd = self:isLuauDocument() and Preferences.get("autoIndent") and AUTO_END_BLOCKS
-	if self.applyingSuggestion or self:monacoActive() or not (closeBrackets or closeQuotes or autoEnd) then
-		return false
-	end
-
-	local box = self.TextBox
-	local old = oldText or self.lastText or ""
-	local text = newText or box.Text
-	local cursor = math.max(cursorParam or self:cursorPosition() or 1, 1)
-	local _, _, hasSelection = self:getSelection()
-
-	if hasSelection then
-		self.pendingCloser = nil
-
-		return
-	end
-
-	if #text == #old + 1 and cursor >= 2 then
-		local windowFrom = math.max(1, cursor - 66)
-		local suffixEnd = math.min(#text, cursor + 63)
-		if
-			string.sub(text, windowFrom, cursor - 2) ~= string.sub(old, windowFrom, cursor - 2)
-			or string.sub(text, cursor, suffixEnd) ~= string.sub(old, cursor - 1, suffixEnd - 1)
-		then
-			self.pendingCloser = nil
-
-			return
-		end
-
-		local typed = string.sub(text, cursor - 1, cursor - 1)
-		local before = string.sub(text, cursor - 2, cursor - 2)
-		local after = string.sub(text, cursor, cursor)
-
-		if self.pendingCloser == cursor - 1 and after == typed then
-			if (closeBrackets and CLOSE_BRACKETS[typed] ~= nil) or (closeQuotes and QUOTES[typed]) then
-				self.pendingCloser = nil
-				local prevSuppress = self.suppressTextSync
-				self.suppressTextSync = true
-				box:GroupUndoWithPrevious()
-				box:ReplaceRange(cursor, cursor + 1, "")
-				box.CursorPosition = cursor
-				self.suppressTextSync = prevSuppress
-				self._cursorCache = cursor
-				self._cursorAt = os.clock()
-				self._selCacheAt = nil
-				self.lastText = box.Text
-
-				return true
-			end
-		end
-
-		self.pendingCloser = nil
-
-		if typed == "\n" then
-			if autoEnd then
-				self:autoEnd(text, cursor)
-			end
-
-			return
-		end
-
-		if not ((closeBrackets and OPEN_BRACKETS[typed] ~= nil) or (closeQuotes and QUOTES[typed])) then
-			return
-		end
-
-		local comment = self.activeDocument and self.activeDocument.language.lineComment
-		if insideCommentOrString(old, cursor - 1, comment or "") then
-			return
-		end
-
-		if QUOTES[typed] and (string.match(before, "[%w_]") ~= nil or string.match(after, "[%w_]") ~= nil) then
-			return
-		end
-
-		if after ~= "" and string.match(after, "[%s%)%]%},;]") == nil then
-			return
-		end
-
-		local prevSuppress = self.suppressTextSync
-		self.suppressTextSync = true
-		box:GroupUndoWithPrevious()
-		box:ReplaceRange(cursor, cursor, OPEN_BRACKETS[typed] or typed)
-		box.CursorPosition = cursor
-		self.suppressTextSync = prevSuppress
-		self._cursorCache = cursor
-		self._cursorAt = os.clock()
-		self._selCacheAt = nil
-		self.pendingCloser = cursor
-		self.lastText = box.Text
-
-		return true
-	elseif #text == #old - 1 then
-		self.pendingCloser = nil
-
-		if not (closeBrackets or closeQuotes) then
-			return
-		end
-
-		local windowFrom = math.max(1, cursor - 66)
-		local suffixEnd = math.min(#text, cursor + 63)
-		if
-			string.sub(text, windowFrom, cursor - 1) ~= string.sub(old, windowFrom, cursor - 1)
-			or string.sub(text, cursor, suffixEnd) ~= string.sub(old, cursor + 1, suffixEnd + 1)
-		then
-			return
-		end
-
-		local removed = string.sub(old, cursor, cursor)
-		local after = string.sub(text, cursor, cursor)
-
-		if
-			after ~= ""
-			and (
-				(closeBrackets and OPEN_BRACKETS[removed] == after)
-				or (closeQuotes and QUOTES[removed] and removed == after)
-			)
-		then
-			local prevSuppress = self.suppressTextSync
-			self.suppressTextSync = true
-			box:GroupUndoWithPrevious()
-			box:ReplaceRange(cursor, cursor + 1, "")
-			box.CursorPosition = cursor
-			self.suppressTextSync = prevSuppress
-			self._cursorCache = cursor
-			self._cursorAt = os.clock()
-			self._selCacheAt = nil
-			self.lastText = box.Text
-
-			return true
-		end
-	else
-		self.pendingCloser = nil
-	end
-end
-
-function CodeEditor:selectEnclosing()
-	if not self:hasDocument() then
-		return
-	end
-
-	local first, finish = self:getSelection()
-	local map = bracketPairs(self.TextBox.Text)
-	local bestStart, bestFinish, bestSize
-
-	for open, close in pairs(map) do
-		if open < close then
-			for _, range in ipairs({ { open + 1, close }, { open, close + 1 } }) do
-				local rangeStart, rangeFinish = range[1], range[2]
-
-				if
-					rangeFinish > rangeStart
-					and rangeStart <= first
-					and rangeFinish >= finish
-					and (rangeStart < first or rangeFinish > finish)
-				then
-					local size = rangeFinish - rangeStart
-
-					if bestSize == nil or size < bestSize then
-						bestStart, bestFinish, bestSize = rangeStart, rangeFinish, size
-					end
-				end
-			end
-		end
-	end
-
-	if bestStart == nil then
-		self:notify("No enclosing brackets")
-
-		return
-	end
-
-	self:setSelection(bestStart, bestFinish)
-end
-
-function CodeEditor:sortLines(descending)
-	if not self:hasDocument() then
-		return
-	end
-
-	local text, blockStart, blockEnd = self:selectedBlock()
-	local lines = string.split(string.sub(text, blockStart, blockEnd - 1), "\n")
-
-	if #lines < 2 then
-		self:notify("Select multiple lines to sort")
-
-		return
-	end
-
-	table.sort(lines, function(a, b)
-		if descending then
-			return a > b
-		end
-
-		return a < b
-	end)
-
-	local replaced = table.concat(lines, "\n")
-
-	self.TextBox:ReplaceRange(blockStart, blockEnd, replaced)
-	self:setSelection(blockStart, blockStart + #replaced)
+	self:runCommand(above and "editor.action.insertLineBefore" or "editor.action.insertLineAfter")
 end
 
 function CodeEditor:toggleCase()
-	if not self:hasDocument() then
-		return
-	end
-
-	local text = self.TextBox.Text
 	local first, finish, hasSelection = self:getSelection()
-
 	if not hasSelection then
-		first, finish = identifierAt(text, first)
-
-		if first == nil then
-			return
-		end
-	end
-
-	local selected = string.sub(text, first, finish - 1)
-	local converted = selected == string.upper(selected) and string.lower(selected) or string.upper(selected)
-
-	if converted == selected then
 		return
 	end
 
-	self.TextBox:ReplaceRange(first, finish, converted)
-	self:setSelection(first, finish)
+	local selected = string.sub(self.TextBox.Text, first, finish - 1)
+	self:runCommand(
+		selected == string.upper(selected) and "editor.action.transformToLowercase"
+			or "editor.action.transformToUppercase"
+	)
 end
 
 function CodeEditor:findWordUnderCursor()
-	if not self:hasDocument() then
-		return
-	end
-
-	local first, _, hasSelection = self:getSelection()
-
-	if not hasSelection then
-		local start, finish = identifierAt(self.TextBox.Text, first)
-
-		if start ~= nil then
-			self:setSelection(start, finish)
-		end
-	end
-
 	self:openFind(false)
 end
 
@@ -8163,8 +6379,6 @@ end
 
 function CodeEditor:hideDiagnosticPopup()
 	self.diagnosticShown = nil
-	self.diagnosticBounds = nil
-	self.diagnosticAutomatic = false
 	self.diagnosticPinned = false
 
 	if UI.isAlive(self.DiagnosticPopup) then
@@ -8172,136 +6386,112 @@ function CodeEditor:hideDiagnosticPopup()
 	end
 end
 
-function CodeEditor:diagnosticAnchor(diagnostic)
-	if diagnostic.Hover then
-		return self.lastMouse
-	end
-	local box = self.TextBox
-	local caret = box.CaretScreenPosition
-
-	if caret == nil then
-		return self.lastMouse
-	end
-
-	local caretLine, caretColumn = lineColumn(box.Text, math.max(box.CursorPosition or 1, 1))
-	local lineHeight = math.max(box.TextSize * 1.35, box.TextSize + 4)
-
-	return Vector2.new(
-		caret.X + (diagnostic.Column - caretColumn) * CODE_CHAR_WIDTH,
-		caret.Y + (diagnostic.Line - caretLine) * lineHeight
-	)
-end
-
 function CodeEditor:placeDiagnosticPopup()
 	local diagnostic = self.diagnosticShown
-
 	if diagnostic == nil or diagnostic.Column == nil or not UI.isAlive(self.DiagnosticPopup) then
 		return
 	end
 
 	local box = self.TextBox
-	local anchor = self:diagnosticAnchor(diagnostic)
-	local top = box.AbsolutePosition.Y
-	local bottom = top + box.AbsoluteSize.Y
+	local rect = self:viewportRect()
+	local text = self.lastText or box.Text
+	local position = diagnostic.Position and toCharacter(text, diagnostic.Position)
+		or toCharacter(text, positionOfLine(text, math.max(1, math.floor(tonumber(diagnostic.Line) or 1))))
+			+ math.max(0, diagnostic.Column - 1)
+	local anchor, lineHeight = box:PointAtPosition(position)
 
-	if anchor == nil or anchor.Y < top - SUGGEST_LINE_HEIGHT or anchor.Y > bottom then
-		self.diagnosticBounds = nil
+	if rect == nil or anchor.Y < rect.y - lineHeight or anchor.Y > rect.bottom then
 		self.DiagnosticPopup.Visible = false
-
 		return
 	end
 
-	local rect = self:viewportRect()
-	local viewLeft = rect ~= nil and rect.x or 8
-	local viewTop = rect ~= nil and rect.y or 8
-	local viewRight = rect ~= nil and rect.right or workspace:GetWindowDimensions().X
-	local viewBottom = rect ~= nil and rect.bottom or workspace:GetWindowDimensions().Y
-	local width = self.diagnosticSize.X
-	local reserved = self.Popup.Visible and (self.popupSize.Y + 3) or 0
-	local height = math.min(self.diagnosticSize.Y, math.max(1, viewBottom - viewTop - 16 - reserved))
-	local x = math.clamp(anchor.X, viewLeft, math.max(viewLeft, viewRight - width - 8))
-	local maxY = math.max(viewTop + 8, viewBottom - 8 - height - reserved)
-	local y = anchor.Y + SUGGEST_LINE_HEIGHT + 2
-	if y > maxY then
-		y = math.clamp(anchor.Y - height - 4, viewTop + 8, maxY)
+	local size = self.diagnosticSize
+	local x = math.clamp(anchor.X, rect.x, math.max(rect.x, rect.right - size.X))
+	local y = anchor.Y - size.Y
+	if y < rect.y then
+		y = anchor.Y + lineHeight
 	end
-	x, y = math.floor(x), math.floor(math.max(viewTop + 8, y))
-	self.diagnosticBounds = { x = x, y = y, bottom = y + height }
-	self.DiagnosticPopup.Size = UDim2.fromOffset(width, height)
-	self.DiagnosticPopup.Position = UDim2.fromOffset(x, y)
+	self.DiagnosticPopup.Size = UDim2.fromOffset(size.X, size.Y)
+	self.DiagnosticPopup.Position = UDim2.fromOffset(math.floor(x), math.floor(y))
 	self.DiagnosticPopup.Visible = true
 end
 
 local function diagnosticMessages(diagnostics, selected)
 	local messages, seen = {}, {}
-	local function add(diagnostic)
-		local message = tostring(diagnostic.Message or "Syntax error")
-		if not seen[message] then
+	local function add(message)
+		if message ~= "" and not seen[message] then
 			seen[message] = true
 			table.insert(messages, message)
 		end
 	end
-	add(selected)
+	if selected.Hover then
+		add(selected.Title)
+		add(selected.Message)
+		return messages
+	end
+	add(tostring(selected.Message or "Syntax error"))
 	for _, diagnostic in ipairs(diagnostics or {}) do
 		if
 			diagnostic.Line == selected.Line
 			and diagnostic.Column < math.max(selected.EndColumn or 0, selected.Column + 1)
 			and selected.Column < math.max(diagnostic.EndColumn or 0, diagnostic.Column + 1)
 		then
-			add(diagnostic)
+			add(tostring(diagnostic.Message or "Syntax error"))
 		end
 	end
-	return table.concat(messages, "\n\n")
+	return messages
 end
 
-function CodeEditor:updateAutomaticDiagnostic()
-	if self.diagnosticPinned or (self.diagnosticShown ~= nil and not self.diagnosticAutomatic) then
-		return
-	end
-	local box = self.TextBox
-	local cursor = math.max(self:cursorPosition() or 1, 1)
-	local text = self.lastText or box.Text
-	if cursor == self.autoDiagCursor and text == self.autoDiagText and self.diagnostics == self.autoDiagList then
-		return
-	end
-	self.autoDiagCursor = cursor
-	self.autoDiagText = text
-	self.autoDiagList = self.diagnostics
-	if UI.isAlive(self.Popup) and self.Popup.Visible and UI.shared().scriptDiagnostics then
-		local line = lineColumn(text, cursor)
-		for _, diagnostic in ipairs(self.diagnostics or {}) do
-			if diagnostic.Line == line and diagnostic.Kind ~= "Lint warning" then
-				self:showDiagnosticPopup(diagnostic, true)
-				return
-			end
-		end
-	end
-	if self.diagnosticAutomatic then
-		self:hideDiagnosticPopup()
-	end
-end
-
-function CodeEditor:showDiagnosticPopup(diagnostic, automatic)
+function CodeEditor:showDiagnosticPopup(diagnostic)
 	if not UI.isAlive(self.DiagnosticPopup) then
 		return
 	end
-
-	self.diagnosticAutomatic = automatic == true
 	if self.diagnosticShown == diagnostic and self.DiagnosticPopup.Visible then
 		return
 	end
 
-	local line = math.max(1, math.floor(tonumber(diagnostic.Line) or 1))
-	local message = diagnosticMessages(self.diagnostics, diagnostic)
-	self.DiagnosticTitle.Text = (diagnostic.Hover or diagnostic.Shader) and diagnostic.Kind
-		or (diagnostic.Kind or "Syntax error") .. " · Ln " .. line .. ", Col " .. diagnostic.Column
-	self.DiagnosticText.Text = message
+	local rect = self:viewportRect()
+	local limit = math.max(120, math.min(DIAGNOSTIC_WIDTH, (rect and rect.width or DIAGNOSTIC_WIDTH) * 0.66))
+	local messages = diagnosticMessages(self.diagnostics, diagnostic)
+	local footer = diagnostic.Hover and 0 or DIAGNOSTIC_FOOTER_HEIGHT
+	local width, y = 0, 0
 
-	local screen = workspace:GetWindowDimensions()
-	local width = math.max(1, math.min(DIAGNOSTIC_WIDTH, screen.X - 16))
-	local measured =
-		TextService:GetTextSize(message, fontSize("small"), DIAGNOSTIC_FONT, Vector2.new(math.max(1, width - 24), 2000))
-	self.diagnosticSize = Vector2.new(width, math.max(36, math.ceil(measured.Y) + 18) + DIAGNOSTIC_FOOTER_HEIGHT)
+	UI.clear(self.DiagnosticContent)
+	for index, message in ipairs(messages) do
+		if index > 1 and not diagnostic.Hover then
+			UI.separator(self.DiagnosticContent, UDim2.fromOffset(0, y), UDim2.new(1, 0, 0, 1), C("border"))
+			y += 1
+		end
+		local measured = TextService:GetTextSize(message, CODE_TEXT_SIZE, codeFont(), Vector2.new(limit - 18, 2000))
+		local height = math.max(1, math.ceil(measured.Y / 19)) * 19
+		local label = UI.label(
+			self.DiagnosticContent,
+			message,
+			UDim2.fromOffset(8, y + 4),
+			UDim2.new(1, -16, 0, height),
+			CODE_TEXT_SIZE,
+			C("text")
+		)
+		label.TextWrapped = true
+		label.TextTruncate = Enum.TextTruncate.None
+		label.TextYAlignment = Enum.TextYAlignment.Top
+		width = math.max(width, math.ceil(measured.X) + 18)
+		y += height + 8
+	end
+
+	self.DiagnosticFooter.Visible = footer > 0
+	if footer > 0 then
+		local title = diagnostic.Shader and diagnostic.Kind
+			or (diagnostic.Kind or "Syntax error")
+				.. " · Ln "
+				.. math.max(1, math.floor(tonumber(diagnostic.Line) or 1))
+				.. ", Col "
+				.. diagnostic.Column
+		self.DiagnosticTitle.Text = title
+		width = math.max(width, TextService:GetTextSize(title, 12, codeFont(), Vector2.new(2000, 100)).X + 18)
+	end
+
+	self.diagnosticSize = Vector2.new(math.ceil(math.min(width, limit)), math.min(y, 250) + footer)
 	self.diagnosticShown = diagnostic
 	self:placeDiagnosticPopup()
 end
@@ -8422,31 +6612,12 @@ function CodeEditor:refreshDiagnostics()
 	end)
 end
 
--- Monaco's default keybindings (the Windows/Linux keymap; Ctrl stands for Cmd
--- on macOS). Cursor, selection, clipboard and undo keys are handled by the
--- engine TextBox itself; this table covers everything the editor implements.
--- Returns true when the key was used.
 function CodeEditor:handleShortcut(keyCode)
 	local K = Enum.KeyCode
 	local ctrl, shift, alt = modifierHeld(), shiftHeld(), altHeld()
-	local box = self.TextBox
 
-	-- Ctrl+K chords.
-	if self.pendingChord == "K" then
-		self.pendingChord = nil
-		if ctrl and keyCode == K.C then
-			self:setLineComment(true)
-		elseif ctrl and keyCode == K.U then
-			self:setLineComment(false)
-		elseif ctrl and keyCode == K.D then
-			box:MoveToNextOccurrence()
-		elseif ctrl and keyCode == K.X then
-			self:trimTrailingWhitespace()
-		elseif ctrl and keyCode == K.I then
-			self:showHoverAtCursor()
-		elseif ctrl and keyCode == K.F then
-			self:formatDocument()
-		elseif
+	if self.pendingChord then
+		if
 			keyCode == K.LeftControl
 			or keyCode == K.RightControl
 			or keyCode == K.LeftShift
@@ -8456,41 +6627,31 @@ function CodeEditor:handleShortcut(keyCode)
 			or keyCode == K.LeftSuper
 			or keyCode == K.RightSuper
 		then
-			self.pendingChord = "K"
 			return false
-		else
-			self:notify("The key combination (Ctrl+K, " .. keyCode.Name .. ") is not a command.")
 		end
-		return true
+		self.pendingChord = false
+		if ctrl and keyCode == K.I then
+			self:showHoverAtCursor()
+		elseif ctrl and keyCode == K.F then
+			self:formatDocument()
+		end
+		return false
 	end
 
 	if ctrl and not shift and not alt and keyCode == K.K then
-		self.pendingChord = "K"
-		self:notify("(Ctrl+K) was pressed. Waiting for second key of chord...")
-		return true
+		self.pendingChord = true
+		return false
 	end
 
-	-- Function keys.
 	if keyCode == K.F1 then
 		return self:showCommandPalette()
 	elseif keyCode == K.F2 and not ctrl then
 		self:renameSymbol()
 		return true
-	elseif keyCode == K.F3 then
-		if self:monacoActive() then
-			return false
-		end
-
-		if self.findVisible then
-			self:runFind(shift and -1 or 1)
-		else
-			self:openFind(false)
-		end
-		return true
 	elseif keyCode == K.F8 then
 		self:goToDiagnostic(shift and -1 or 1)
 		return true
-	elseif keyCode == K.F12 then
+	elseif keyCode == K.F12 and not ctrl and not alt then
 		if shift then
 			self:findReferences()
 		else
@@ -8499,27 +6660,8 @@ function CodeEditor:handleShortcut(keyCode)
 		return true
 	end
 
-	-- Alt combinations.
-	if alt and not ctrl then
-		if keyCode == K.Up or keyCode == K.Down then
-			self:dismissSuggestions()
-			local direction = keyCode == K.Up and -1 or 1
-			if shift then
-				self:copyLines(direction)
-			else
-				self:moveLines(direction)
-			end
-			return true
-		elseif shift and keyCode == K.Right then
-			self:expandSelection()
-			return true
-		elseif shift and keyCode == K.Left then
-			self:shrinkSelection()
-			return true
-		elseif shift and keyCode == K.A then
-			self:toggleBlockComment()
-			return true
-		elseif shift and keyCode == K.F then
+	if alt then
+		if shift and not ctrl and keyCode == K.F then
 			self:formatDocument()
 			return true
 		end
@@ -8530,19 +6672,25 @@ function CodeEditor:handleShortcut(keyCode)
 		return false
 	end
 
-	if shift and not alt then
-		if keyCode == K.K then
-			self:deleteLines()
-		elseif keyCode == K.Return or keyCode == K.KeypadEnter then
-			self:dismissSuggestions()
-			self:insertLine(true)
-		elseif keyCode == K.BackSlash then
-			self:jumpToMatchingBracket()
-		elseif keyCode == K.O then
+	if keyCode == K.Equals or keyCode == K.Add then
+		self:setZoom(1)
+		return true
+	elseif keyCode == K.Minus or keyCode == K.Subtract then
+		self:setZoom(-1)
+		return true
+	elseif not shift and (keyCode == K.Zero or keyCode == K.ZeroPad) then
+		self:setZoom(0)
+		return true
+	end
+
+	if shift then
+		if keyCode == K.O then
 			self:showSymbols()
 		elseif keyCode == K.P then
 			return self:showCommandPalette()
-		elseif keyCode == K.Space and not self:monacoActive() then
+		elseif keyCode == K.I then
+			self:formatDocument()
+		elseif keyCode == K.Space then
 			self:renderArgumentHint()
 		elseif keyCode == K.T then
 			self:reopenClosed()
@@ -8554,29 +6702,12 @@ function CodeEditor:handleShortcut(keyCode)
 		return true
 	end
 
-	if alt then
-		return false
-	end
-
-	if keyCode == K.F and not self:monacoActive() then
-		self:openFind(false)
-	elseif keyCode == K.H and not self:monacoActive() then
-		self:openFind(true)
-	elseif keyCode == K.G and not self:monacoActive() then
+	if keyCode == K.G then
 		self:openGoTo()
-	elseif keyCode == K.Slash then
-		self:toggleComment()
-	elseif keyCode == K.RightBracket then
-		self:shiftIndent(1)
-	elseif keyCode == K.LeftBracket then
-		self:shiftIndent(-1)
-	elseif keyCode == K.Space and #self.suggestions > 0 and not self:monacoActive() then
+	elseif keyCode == K.Space and #self.suggestions > 0 then
 		self:toggleSuggestionDetails()
-	elseif (keyCode == K.Space or keyCode == K.I) and not self:monacoActive() then
+	elseif keyCode == K.Space or keyCode == K.I then
 		self:forceSuggestions()
-	elseif keyCode == K.Return or keyCode == K.KeypadEnter then
-		self:dismissSuggestions()
-		self:insertLine(false)
 	elseif keyCode == K.S then
 		self:saveActive()
 	elseif keyCode == K.W then
@@ -8590,140 +6721,9 @@ function CodeEditor:handleShortcut(keyCode)
 	return true
 end
 
--- Shift+Alt+Up / Shift+Alt+Down: duplicate the selected lines, leaving the
--- cursor on the copy in the direction pressed.
-function CodeEditor:copyLines(direction)
-	if not self:hasDocument() then
-		return
-	end
-	if direction > 0 then
-		self:duplicateLines()
-		return
-	end
-	local text, blockStart, blockEnd, first, finish, hasSelection = self:selectedBlock()
-	local block = string.sub(text, blockStart, blockEnd - 1)
-	self.TextBox:ReplaceRange(blockEnd, blockEnd, "\n" .. block)
-	if hasSelection then
-		self:setSelection(first, finish)
-	else
-		self.TextBox.CursorPosition = first
-	end
-end
-
--- Ctrl+K Ctrl+C / Ctrl+K Ctrl+U: add or remove line comments, unlike Ctrl+/
--- which toggles.
-function CodeEditor:setLineComment(add)
-	local marker = self.activeDocument and self.activeDocument.language.lineComment
-	if not marker then
-		return
-	end
-	local text, blockStart, blockEnd, first, finish, hasSelection = self:selectedBlock()
-	local pattern = escapePattern(marker)
-	local block = string.sub(text, blockStart, blockEnd - 1)
-	local lines = string.split(block, "\n")
-	for index, line in ipairs(lines) do
-		if string.match(line, "%S") then
-			if add then
-				local indent = string.match(line, "^%s*")
-				lines[index] = indent .. marker .. " " .. string.sub(line, #indent + 1)
-			else
-				lines[index] = (string.gsub(line, "^(%s*)" .. pattern .. " ?", "%1", 1))
-			end
-		end
-	end
-	local replaced = table.concat(lines, "\n")
-	if replaced == block then
-		return
-	end
-	self.TextBox:ReplaceRange(blockStart, blockEnd, replaced)
-	if hasSelection or #lines > 1 then
-		self:setSelection(blockStart, blockStart + #replaced)
-	else
-		self.TextBox.CursorPosition = math.max(blockStart, first + (#replaced - #block))
-	end
-end
-
--- Shift+Alt+A: wrap the selection in a block comment, or unwrap it.
-function CodeEditor:toggleBlockComment()
-	local language = self.activeDocument and self.activeDocument.language
-	if not language then
-		return
-	end
-	local open, close = language.blockCommentStart, language.blockCommentEnd
-	if not open and language.lineComment == "--" then
-		open, close = "--[[", "]]"
-	elseif not open and language.lineComment == "//" then
-		open, close = "/*", "*/"
-	end
-	if not open then
-		return
-	end
-	local first, finish = self:getSelection()
-	local text = self.TextBox.Text
-	local selected = string.sub(text, first, finish - 1)
-	local before = string.sub(text, math.max(first - #open, 1), first - 1)
-	local after = string.sub(text, finish, finish + #close - 1)
-	if before == open and after == close then
-		self.TextBox:ReplaceRange(first - #open, finish + #close, selected)
-		self:setSelection(first - #open, finish - #open)
-	elseif string.sub(selected, 1, #open) == open and string.sub(selected, -#close) == close then
-		local inner = string.sub(selected, #open + 1, #selected - #close)
-		self.TextBox:ReplaceRange(first, finish, inner)
-		self:setSelection(first, first + #inner)
-	else
-		self.TextBox:ReplaceRange(first, finish, open .. selected .. close)
-		self:setSelection(first + #open, finish + #open)
-	end
-end
-
--- Shift+Alt+Right / Shift+Alt+Left: smart select, remembering each step so
--- shrinking walks back.
-function CodeEditor:expandSelection()
-	local first, finish = self:getSelection()
-	self.selectionStack = self.selectionStack or {}
-	local top = self.selectionStack[#self.selectionStack]
-	if not (top and top.first == first and top.finish == finish) then
-		self.selectionStack = {}
-	end
-	table.insert(self.selectionStack, { first = first, finish = finish })
-	local text = self.TextBox.Text
-	if first == finish then
-		local wordStart, wordFinish = first, first
-		while wordStart > 1 and string.match(string.sub(text, wordStart - 1, wordStart - 1), "[%w_]") do
-			wordStart -= 1
-		end
-		while wordFinish <= #text and string.match(string.sub(text, wordFinish, wordFinish), "[%w_]") do
-			wordFinish += 1
-		end
-		if wordFinish > wordStart then
-			self:setSelection(wordStart, wordFinish)
-			table.insert(self.selectionStack, { first = wordStart, finish = wordFinish, mark = true })
-			return
-		end
-	end
-	self:selectEnclosing()
-	local newFirst, newFinish = self:getSelection()
-	table.insert(self.selectionStack, { first = newFirst, finish = newFinish, mark = true })
-end
-
-function CodeEditor:shrinkSelection()
-	local stack = self.selectionStack
-	if not stack or #stack < 2 then
-		return
-	end
-	table.remove(stack) -- current
-	local previous = table.remove(stack)
-	if previous then
-		self:setSelection(previous.first, previous.finish)
-		if #stack > 0 then
-			table.insert(stack, { first = previous.first, finish = previous.finish, mark = true })
-		end
-	end
-end
-
 function CodeEditor:wordAtCursor()
 	local text = self.TextBox.Text
-	local cursor = math.max(self.TextBox.CursorPosition or 1, 1)
+	local cursor = self:caret()
 	local wordStart, wordFinish = cursor, cursor
 	while wordStart > 1 and string.match(string.sub(text, wordStart - 1, wordStart - 1), "[%w_]") do
 		wordStart -= 1
@@ -8777,6 +6777,9 @@ function CodeEditor:goToDefinition()
 		return
 	end
 	local line, column = lineColumn(self.TextBox.Text, best - 1)
+	local source = self.TextBox.Text
+	local lineStart = positionOfLine(source, line)
+	column = toCharacter(source, lineStart + column - 1) - toCharacter(source, lineStart) + 1
 	self.TextBox:GoToLine(line, column, #name)
 end
 
@@ -8804,48 +6807,225 @@ function CodeEditor:renameSymbol()
 	)
 end
 
--- Ctrl+K Ctrl+X: remove trailing whitespace.
-function CodeEditor:trimTrailingWhitespace()
-	local box = self.TextBox
-	local text = box.Text
-	local cleaned = string.gsub(text, "[ \t]+(\r?\n)", "%1")
-	cleaned = string.gsub(cleaned, "[ \t]+$", "")
-	if cleaned ~= text then
-		local cursor = box.CursorPosition
-		box:ReplaceRange(1, #text + 1, cleaned)
-		box.CursorPosition = math.min(cursor, #cleaned + 1)
-	end
-end
-
--- Shift+Alt+F: format the document (whitespace clean-up and re-indent).
 function CodeEditor:formatDocument()
-	if not self:hasDocument() then
-		return
-	end
-	self:trimTrailingWhitespace()
+	self:runCommand("editor.action.trimTrailingWhitespace")
 	self:notify("Formatted document")
 end
 
--- Ctrl+K Ctrl+I: show the diagnostic or hover info at the cursor.
 function CodeEditor:showHoverAtCursor()
-	if self:monacoActive() then
-		return
-	end
-
-	local cursor = self.TextBox.CursorPosition
+	local cursor = self:caret()
 	local ok, diagnostic = pcall(function()
 		return self.TextBox:DiagnosticAtCursor()
 	end)
-	if ok and diagnostic then
-		self:showDiagnosticPopup(diagnostic)
+	local shown = ok and diagnostic or self:hoverAt(cursor)
+	if shown then
+		self:showDiagnosticPopup(shown)
 		self.diagnosticPinned = true
 		self.pinnedCursor = cursor
+	end
+end
+
+local function colorText(kind, color)
+	local function unit(value)
+		return string.format("%g", math.floor(math.clamp(value, 0, 1) * 1000 + 0.5) / 1000)
+	end
+	local function byte(value)
+		return math.floor(math.clamp(value, 0, 1) * 255 + 0.5)
+	end
+
+	if kind == "new" then
+		return ("Color3.new(%s, %s, %s)"):format(unit(color.R), unit(color.G), unit(color.B))
+	elseif kind == "fromHSV" then
+		local h, s, v = color:ToHSV()
+		return ("Color3.fromHSV(%s, %s, %s)"):format(unit(h), unit(s), unit(v))
+	elseif kind == "fromHex" then
+		return ('Color3.fromHex("#%02X%02X%02X")'):format(byte(color.R), byte(color.G), byte(color.B))
+	end
+	return ("Color3.fromRGB(%d, %d, %d)"):format(byte(color.R), byte(color.G), byte(color.B))
+end
+
+local function parseColor(kind, arguments)
+	local ok, color = pcall(function()
+		if kind == "fromHex" then
+			return Color3.fromHex(string.match(arguments, "%x%x%x%x%x%x"))
+		end
+		local values = {}
+		for part in string.gmatch(arguments, "[^,%s]+") do
+			table.insert(values, tonumber(part))
+		end
+		return Color3[kind](values[1] or 0, values[2] or 0, values[3] or 0)
+	end)
+	return ok and color or Color3.new(0, 0, 0)
+end
+
+function CodeEditor:closeColorPicker()
+	local popup = self.colorPopup
+	if popup == nil then
 		return
 	end
-	local name = self:wordAtCursor()
-	if name and self.showHoverFor then
-		self:showHoverFor(name)
+	self.colorPopup = nil
+	popup.connection:Disconnect()
+	if UI.isAlive(popup.root) then
+		UI.forgetButtons(popup.root)
+		popup.root:Destroy()
 	end
+end
+
+function CodeEditor:openValuePopup(start, finish, width, height, build)
+	self:closeColorPicker()
+	self:dismissSuggestions()
+	self:hideDiagnosticPopup()
+
+	local box = self.TextBox
+	local text = box.Text
+	local from, to = utf8.offset(text, start), utf8.offset(text, finish)
+	if from == nil or to == nil then
+		return
+	end
+	local original = string.sub(text, from, to - 1)
+
+	local popup = { current = original, edited = false, document = self.activeDocument }
+	local function replace(value)
+		if self.colorPopup ~= popup or self.activeDocument ~= popup.document or not box.TextEditable then
+			return
+		end
+		if value == popup.current then
+			return
+		end
+		local length = utf8.len(popup.current)
+		if popup.edited then
+			box:GroupUndoWithPrevious()
+		end
+		box:ReplaceRange(start, start + length, value)
+		popup.current = value
+		popup.edited = true
+	end
+
+	popup.root = UI.create("Frame", {
+		Name = "CodeColorPopup",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 99999,
+	}, UI.contextMenuOverlay())
+	local outside = UI.create("TextButton", {
+		Name = "Dismiss",
+		Text = "",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Active = true,
+		Selectable = false,
+		InputSink = true,
+		AutoButtonColor = false,
+		ZIndex = 99999,
+	}, popup.root)
+	outside.Activated:Connect(function()
+		self:closeColorPicker()
+	end)
+
+	local bounds = self.SuggestionLayer.AbsoluteSize
+	local anchor, lineHeight = box:PointAtPosition(start)
+	local y = anchor.Y + lineHeight + 2
+	if y + height > bounds.Y - 4 then
+		y = anchor.Y - height - 2
+	end
+	local position = UDim2.fromOffset(
+		math.floor(math.clamp(anchor.X, 4, math.max(4, bounds.X - width - 4))),
+		math.floor(math.clamp(y, 4, math.max(4, bounds.Y - height - 4)))
+	)
+	local frame, controller = build(popup.root, position, original, replace, function()
+		self:closeColorPicker()
+		box:CaptureFocus()
+	end, function()
+		replace(original)
+		self:closeColorPicker()
+		box:CaptureFocus()
+	end)
+	if frame == nil then
+		popup.root:Destroy()
+		return
+	end
+	frame.Active, frame.InputSink, frame.Visible = true, true, true
+	popup.controller = controller
+	popup.connection = UserInputService.InputBegan:Connect(function(input)
+		if input.KeyCode == Enum.KeyCode.Escape then
+			self:closeColorPicker()
+		end
+	end)
+	self.colorPopup = popup
+end
+
+function CodeEditor:openColorPicker(start, finish)
+	local size = UI.colorPickerSize and UI.colorPickerSize() or UDim2.fromOffset(252, 458)
+	self:openValuePopup(
+		start,
+		finish,
+		size.X.Offset,
+		size.Y.Offset,
+		function(root, position, original, replace, confirm, cancel)
+			local kind, arguments = string.match(original, "^Color3%s*%.%s*(%w+)%s*%((.*)%)$")
+			if kind == nil then
+				return nil
+			end
+			return UI.colorPicker(root, position, size, parseColor(kind, arguments), function(color)
+				replace(colorText(kind, color))
+			end, { onConfirm = confirm, onCancel = cancel })
+		end
+	)
+end
+
+function CodeEditor:openValueWidget(start, finish, kind)
+	local width, height = CodeWidgets.size(kind)
+	local text = self.TextBox.Text
+	local from = utf8.offset(text, start)
+	if width == nil or from == nil then
+		return
+	end
+	local line = string.match(string.sub(text, math.max(1, from - 200), from - 1), "[^\n]*$")
+	self:openValuePopup(start, finish, width, height, function(root, position, original, replace, confirm, cancel)
+		return CodeWidgets.open(kind, root, position, original, {
+			editable = self.TextBox.TextEditable,
+			sizing = string.match(line, "[Ss]ize%s*=%s*$") ~= nil,
+			context = line,
+			onChanged = replace,
+			onConfirm = confirm,
+			onCancel = cancel,
+		})
+	end)
+end
+
+function CodeEditor:hoverAt(position)
+	if not self:isLuauDocument() then
+		return nil
+	end
+
+	local text = self.lastText or self.TextBox.Text
+	local first, finish = identifierAt(text, position)
+	if not first then
+		return nil
+	end
+
+	local word = string.sub(text, first, finish - 1)
+	local receiver = string.match(string.sub(text, 1, first - 1), "([%w_%.:]+[%.:])$") or ""
+	local params, returns = lookupSignature(receiver .. word, self:ensureAliases(), self.activeDocument, text)
+	if not params then
+		return nil
+	end
+
+	return {
+		Hover = true,
+		Position = first,
+		Line = 1,
+		Column = 1,
+		Title = word,
+		Message = word .. "(" .. table.concat(params, ", ") .. ")" .. (returns and ": " .. returns or ""),
+	}
+end
+
+function CodeEditor:setZoom(step)
+	local size = step == 0 and CODE_TEXT_SIZE or self.TextBox.TextSize + step
+	Preferences.set("editorTextSize", math.clamp(size, CodeTheme.MinTextSize, CodeTheme.MaxTextSize))
 end
 
 function CodeEditor:showCommandPalette()
@@ -8952,7 +7132,7 @@ function CodeEditor:handleVim(key)
 		return false
 	end
 	local box = self.TextBox
-	local cursor = math.max(1, box.CursorPosition)
+	local cursor = self:caret()
 	local first, last = lineBounds(box.Text, cursor)
 	local function moveLine(direction)
 		local line, column = lineColumn(box.Text, cursor)
@@ -8964,23 +7144,23 @@ function CodeEditor:handleVim(key)
 		self:notify("-- INSERT --")
 	elseif key == K.H then
 		if cursor > first then
-			box.CursorPosition = utf8.offset(box.Text, -1, cursor) or first
+			self:setCaret(utf8.offset(box.Text, -1, cursor) or first)
 		end
 	elseif key == K.L then
 		if cursor < last then
-			box.CursorPosition = utf8.offset(box.Text, 2, cursor) or last
+			self:setCaret(utf8.offset(box.Text, 2, cursor) or last)
 		end
 	elseif key == K.J then
 		moveLine(1)
 	elseif key == K.K then
 		moveLine(-1)
 	elseif key == K.Zero then
-		box.CursorPosition = first
+		self:setCaret(first)
 	elseif key == K.Four and shiftHeld() then
-		box.CursorPosition = last
+		self:setCaret(last)
 	elseif key == K.X and cursor < last then
 		box.TextEditable = true
-		box:ReplaceRange(cursor, utf8.offset(box.Text, 2, cursor) or last, "")
+		self:replaceRange(cursor, utf8.offset(box.Text, 2, cursor) or last, "")
 		box.TextEditable = false
 	elseif key == K.O then
 		box.TextEditable = true
@@ -9003,54 +7183,16 @@ function CodeEditor:wireEditor()
 
 		local previousText = self.lastText
 		self.lastText = text
-		local cursorPos = nil
-		local cachedCursor = self._cursorCache
-		if cachedCursor ~= nil and previousText ~= nil then
-			local windowFrom = math.max(1, cachedCursor - 66)
-			if #text == #previousText + 1 then
-				local windowEnd = math.min(#text, cachedCursor + 63)
-				if
-					string.sub(text, windowFrom, cachedCursor - 1)
-						== string.sub(previousText, windowFrom, cachedCursor - 1)
-					and string.sub(text, cachedCursor + 1, windowEnd)
-						== string.sub(previousText, cachedCursor, windowEnd - 1)
-				then
-					cursorPos = cachedCursor + 1
-				end
-			elseif #text == #previousText - 1 and cachedCursor >= 2 then
-				local windowEnd = math.min(#text, cachedCursor + 62)
-				if
-					string.sub(text, windowFrom, cachedCursor - 2)
-						== string.sub(previousText, windowFrom, cachedCursor - 2)
-					and string.sub(text, cachedCursor - 1, windowEnd)
-						== string.sub(previousText, cachedCursor, windowEnd + 1)
-				then
-					cursorPos = cachedCursor - 1
-				end
-			end
-		end
-		if cursorPos == nil then
-			cursorPos = self.TextBox.CursorPosition
-		end
-		self._cursorCache = cursorPos
-		self._cursorAt = os.clock()
-		self._selCacheAt = nil
+		self:invalidateCursor()
+		self.hoverSerial += 1
+		self:hideDiagnosticPopup()
 
-		if
-			self.activeDocument ~= nil
-			and self.activeDocument.folds ~= nil
-			and #self.activeDocument.folds > 0
-			and not self.foldingOperation
-		then
-			self:restoreFoldedEdit(self.activeDocument)
-			text = self.lastText
+		local inserted = #text - #(previousText or "")
+		local typed = false
+		if previousText ~= nil and inserted > 0 and inserted <= 4 * math.max(self.TextBox.CursorCount or 1, 1) then
+			local before = math.max(self:cursorPosition() - 1 - inserted, 0)
+			typed = string.sub(text, 1, before) == string.sub(previousText, 1, before)
 		end
-
-		local actualCursor = self.TextBox.CursorPosition
-		self._cursorCache = actualCursor
-		self._cursorAt = os.clock()
-		self._selCacheAt = nil
-		local autoChanged = self:autoEdit(text, previousText, actualCursor)
 
 		if self.activeDocument ~= nil then
 			self.activeDocument.source = text
@@ -9063,66 +7205,16 @@ function CodeEditor:wireEditor()
 
 		if self.applyingSuggestion then
 			self:renderArgumentHint()
-		else
+		elseif typed or self.forceSuggest or #self.suggestions > 0 then
 			self:refreshSuggestions()
-		end
-
-		if self.findVisible then
-			self:scanFindMatches()
-			self:updateFindCount()
+		else
+			self:renderArgumentHint()
 		end
 
 		if self.goToVisible then
 			self:updateGoToHint()
 		end
 
-		if self.activeDocument ~= nil then
-			self:refreshFoldScan(self.activeDocument)
-		end
-
-		if autoChanged then
-			self.lastText = self.TextBox.Text
-			if self.activeDocument ~= nil then
-				self.activeDocument.source = self.lastText
-			end
-		end
-	end)
-
-	self:connect(self.findInput.TextChanged, function()
-		self:runFind(0)
-	end)
-
-	self:connect(self.findInput.KeyDown, function(input)
-		local keyCode = input and input.KeyCode
-
-		if keyCode == Enum.KeyCode.Escape then
-			self.findInput.KeyHandled = true
-			self:closeFind()
-		elseif keyCode == Enum.KeyCode.Return or keyCode == Enum.KeyCode.KeypadEnter then
-			self:runFind(shiftHeld() and -1 or 1)
-			self.findInput.KeyHandled = true
-		elseif keyCode == Enum.KeyCode.H and modifierHeld() then
-			self:setReplaceMode(true)
-			self.replaceInput:CaptureFocus()
-			self.findInput.KeyHandled = true
-		end
-	end)
-
-	self:connect(self.replaceInput.KeyDown, function(input)
-		local keyCode = input and input.KeyCode
-
-		if keyCode == Enum.KeyCode.Escape then
-			self.replaceInput.KeyHandled = true
-			self:closeFind()
-		elseif keyCode == Enum.KeyCode.Return or keyCode == Enum.KeyCode.KeypadEnter then
-			if modifierHeld() then
-				self:replaceAll()
-			else
-				self:replaceCurrent()
-			end
-
-			self.replaceInput.KeyHandled = true
-		end
 	end)
 
 	self:connect(self.goToInput.TextChanged, function()
@@ -9136,12 +7228,12 @@ function CodeEditor:wireEditor()
 			self:closeGoTo()
 			self.goToInput.KeyHandled = true
 		elseif keyCode == Enum.KeyCode.Return or keyCode == Enum.KeyCode.KeypadEnter then
-			local requested = tonumber(self.goToInput.Text)
+			local requested, column = self:goToRequest()
 
 			self:closeGoTo(true)
 
 			if requested ~= nil then
-				self:GoToLine(requested)
+				self:GoToLine(requested, column)
 			else
 				self.TextBox:CaptureFocus()
 			end
@@ -9149,6 +7241,27 @@ function CodeEditor:wireEditor()
 			self.goToInput.KeyHandled = true
 		end
 	end)
+
+	self:connect(self.TextBox.ColorActivated, function(start, finish)
+		task.defer(function()
+			if not self.destroyed and UI.isAlive(self.TextBox) then
+				self:openColorPicker(start, finish)
+			end
+		end)
+	end)
+
+	local ok, valueActivated = pcall(function()
+		return self.TextBox.ValueActivated
+	end)
+	if ok and valueActivated ~= nil then
+		self:connect(valueActivated, function(start, finish, kind)
+			task.defer(function()
+				if not self.destroyed and UI.isAlive(self.TextBox) then
+					self:openValueWidget(start, finish, kind)
+				end
+			end)
+		end)
+	end
 
 	self:connect(self.TextBox.FocusLost, function()
 		task.defer(function()
@@ -9162,36 +7275,41 @@ function CodeEditor:wireEditor()
 		self:invalidateCursor()
 		self.lastMouse = Vector2.new(x, y)
 
-		if self:monacoActive() then
+		if self.diagnosticPinned then
 			return
 		end
 
 		local absolute = self.TextBox.AbsolutePosition
 		local point = Vector2.new(x - absolute.X, y - absolute.Y)
-
 		local positionOk, position = pcall(function()
 			return self.TextBox:PositionAtPoint(point.X, point.Y)
 		end)
-		if not positionOk then
-			position = nil
+		position = positionOk and toByte(self.TextBox.Text, position) or nil
+
+		local hit = UI.shared().scriptDiagnostics and self.TextBox:DiagnosticAtPoint(point.X, point.Y) or nil
+		local word = position and identifierAt(self.lastText or self.TextBox.Text, position) or nil
+		local key = hit and (hit.Line .. ":" .. hit.Column .. ":" .. hit.Message) or word
+		if key ~= nil and key == self.hoverKey then
+			return
 		end
-		if position ~= nil then
-			if position == self.lastHoverPosition then
+
+		self.hoverKey = key
+		self.hoverSerial += 1
+		self:hideDiagnosticPopup()
+		if key == nil or not Preferences.get("hoverDocumentation") then
+			return
+		end
+
+		local serial = self.hoverSerial
+		task.delay(HOVER_DELAY, function()
+			if self.destroyed or serial ~= self.hoverSerial or not UI.isAlive(self.TextBox) then
 				return
 			end
-			self.lastHoverPosition = position
-		end
-
-		local hit = self.TextBox:DiagnosticAtPoint(point.X, point.Y)
-		local current = self.currentDiagnostic
-
-		if
-			Preferences.get("hoverDocumentation")
-			and hit ~= nil
-			and current ~= nil
-			and UI.shared().scriptDiagnostics
-		then
-			for _, diagnostic in ipairs(self.diagnostics or {}) do
+			if #self.suggestions > 0 then
+				self.hoverKey = nil
+				return
+			end
+			for _, diagnostic in ipairs(hit and self.diagnostics or {}) do
 				if
 					diagnostic.Line == hit.Line
 					and diagnostic.Column == hit.Column
@@ -9201,63 +7319,16 @@ function CodeEditor:wireEditor()
 					break
 				end
 			end
-			self:showDiagnosticPopup(hit)
-		elseif not self.diagnosticPinned then
-			if not (self:isLuauDocument() and Preferences.get("hoverDocumentation")) or position == nil then
-				self:hideDiagnosticPopup()
-				return
+			local shown = hit or self:hoverAt(position)
+			if shown then
+				self:showDiagnosticPopup(shown)
 			end
-
-			local text = self.lastText or self.TextBox.Text
-			local first, finish = identifierAt(text, position)
-			if not first then
-				self.lastHoverKey = nil
-				self.lastHoverDiagnostic = nil
-				self:hideDiagnosticPopup()
-				return
-			end
-
-			local word = string.sub(text, first, finish - 1)
-			local receiver = string.match(string.sub(text, 1, first - 1), "([%w_%.:]+[%.:])$") or ""
-			local hoverKey = receiver .. word .. "\0" .. (self.aliasSource or "")
-
-			if hoverKey == self.lastHoverKey then
-				if self.lastHoverDiagnostic ~= nil then
-					self:showDiagnosticPopup(self.lastHoverDiagnostic)
-				end
-				return
-			end
-
-			self.lastHoverKey = hoverKey
-			self.lastHoverDiagnostic = nil
-
-			local params, returns = lookupSignature(
-				receiver .. word,
-				self:ensureAliases(),
-				self.activeDocument,
-				self.lastText or self.TextBox.Text
-			)
-			if params then
-				local diagnostic = {
-					Kind = "API documentation",
-					Line = 1,
-					Column = 1,
-					Message = word
-						.. "("
-						.. table.concat(params, ", ")
-						.. ")"
-						.. (returns and " → " .. returns or ""),
-					Hover = true,
-				}
-				self.lastHoverDiagnostic = diagnostic
-				self:showDiagnosticPopup(diagnostic)
-			else
-				self:hideDiagnosticPopup()
-			end
-		end
+		end)
 	end)
 
 	self:connect(self.TextBox.MouseLeave, function()
+		self.hoverKey = nil
+		self.hoverSerial += 1
 		if not self.diagnosticPinned then
 			self:hideDiagnosticPopup()
 		end
@@ -9292,7 +7363,7 @@ function CodeEditor:wireEditor()
 			local currentScript = self:ActiveScript()
 			local toggleBreakpoint = UI.shared().toggleDebugBreakpoint
 			if currentScript and type(toggleBreakpoint) == "function" then
-				local currentLine = lineColumn(self.TextBox.Text, math.max(self.TextBox.CursorPosition or 1, 1))
+				local currentLine = lineColumn(self.TextBox.Text, self:caret())
 				if toggleBreakpoint(currentScript, currentLine) then
 					self:notify("Breakpoint toggled · line " .. tostring(currentLine))
 				else
@@ -9314,13 +7385,6 @@ function CodeEditor:wireEditor()
 				return
 			end
 
-			if self.findVisible then
-				self:closeFind()
-				self.TextBox.KeyHandled = true
-
-				return
-			end
-
 			if #self.suggestions > 0 or self.Hint.Visible or leftSnippet then
 				self:dismissSuggestions()
 				self.TextBox.KeyHandled = true
@@ -9333,7 +7397,6 @@ function CodeEditor:wireEditor()
 			keyCode == Enum.KeyCode.Tab
 			and self.snippetSession ~= nil
 			and #self.suggestions == 0
-			and not self:monacoActive()
 			and not modifierHeld()
 			and not altHeld()
 		then
@@ -9344,20 +7407,39 @@ function CodeEditor:wireEditor()
 			end
 		end
 
-		if enter and self:monacoActive() then
-			return
-		end
-		if enter and Preferences.get("enterNewline") then
+		if self.popupsOffscreen and #self.suggestions > 0 then
 			self:dismissSuggestions()
+		end
+
+		if enter and #self.suggestions == 0 and self.TextBox.FindVisible then
 			return
 		end
-		if enter and #self.suggestions == 0 and not shiftHeld() then
+		if enter and #self.suggestions == 0 and not shiftHeld() and not Preferences.get("enterNewline") then
 			self.TextBox.KeyHandled = true
 			self:saveActive()
 			return
 		end
-		if #self.suggestions == 0 or self:monacoActive() then
+		if #self.suggestions == 0 then
 			return
+		end
+
+		if modifierHeld() or altHeld() then
+			return
+		end
+
+		if enter then
+			local current = self.suggestions[self.suggestionIndex]
+			if
+				current
+				and current.name == self.suggestPrefix
+				and current.snippet == nil
+				and current.insert == nil
+				and current.kind ~= "Function"
+				and current.kind ~= "Method"
+			then
+				self:dismissSuggestions()
+				return
+			end
 		end
 
 		if keyCode == Enum.KeyCode.Up then

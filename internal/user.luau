@@ -39,6 +39,7 @@ local ICONS = {
 
 local Preferences = require("@internal/preferences")
 local BuildThemeEditor = require("@internal/theme_editor")
+local CodeTheme = require("@internal/code_theme")
 
 local function SetImage(session, image)
 	if
@@ -86,13 +87,206 @@ local function dropdownItems(values)
 	local result = {}
 
 	for _, value in ipairs(values) do
-		table.insert(result, {
+		table.insert(result, type(value) == "table" and value or {
 			value = value,
 			label = value,
 		})
 	end
 
 	return result
+end
+
+local function buildPluginSections()
+	local sections = {}
+	local nativeLoader
+	pcall(function()
+		nativeLoader = game:GetService("NativePluginLoader")
+	end)
+	if nativeLoader then
+		local ok, extensions = pcall(function()
+			return nativeLoader:GetNativePlugins()
+		end)
+		if ok and type(extensions) == "table" then
+			for _, extension in ipairs(extensions) do
+				local rows = {}
+				for _, setting in ipairs(extension.Settings or {}) do
+					local extensionId = tostring(extension.Id or "")
+					local settingKey = tostring(setting.Key or "")
+					local settingType = tostring(setting.Type or "")
+					local row = {
+						key = "native-plugin:" .. extensionId .. ":" .. settingKey,
+						title = tostring(setting.Label or settingKey),
+						description = tostring(setting.Description or ""),
+						valueType = settingType,
+						width = 166,
+						getValue = function()
+							local readOk, value = pcall(function()
+								local current = nativeLoader:GetPluginSetting(extensionId, settingKey)
+								return current
+							end)
+							if readOk and value ~= nil then
+								return value
+							end
+							return setting.Value
+						end,
+						setValue = function(value)
+							local writeOk, stored, err = pcall(function()
+								return nativeLoader:SetPluginSetting(extensionId, settingKey, value)
+							end)
+							if not writeOk or stored ~= true then
+								UI.toast("native-plugin-setting", {
+									type = "error",
+									title = "Could not save plugin setting",
+									message = tostring(writeOk and err or stored),
+								})
+								return false
+							end
+							return true
+						end,
+					}
+					if settingType == "boolean" then
+						row.kind = "switch"
+					elseif settingType == "select" then
+						row.kind = "dropdown"
+						row.items = setting.Options or {}
+					else
+						row.kind = "input"
+						row.minimum = setting.Min
+						row.maximum = setting.Max
+						row.step = setting.Step
+					end
+					table.insert(rows, row)
+				end
+				if #rows == 0 then
+					table.insert(rows, {
+						kind = "value",
+						title = "No settings",
+						value = "This extension does not declare editable settings.",
+						valueWidth = 250,
+					})
+				end
+				table.insert(sections, {
+					title = tostring(extension.Name or extension.Id or "Native extension"),
+					rows = rows,
+				})
+			end
+		end
+	end
+	local pluginService
+	pcall(function()
+		pluginService = game:GetService("Plugin")
+	end)
+	if pluginService then
+		local ok, registeredSettings = pcall(function()
+			return pluginService:GetRegisteredSettings()
+		end)
+		if ok and type(registeredSettings) == "table" then
+			table.sort(registeredSettings, function(left, right)
+				local leftPlugin, rightPlugin = tostring(left.PluginId), tostring(right.PluginId)
+				if leftPlugin ~= rightPlugin then
+					return leftPlugin < rightPlugin
+				end
+				return tostring(left.Label) < tostring(right.Label)
+			end)
+			local sectionsByPlugin = {}
+			local sectionOrder = {}
+			for _, setting in ipairs(registeredSettings) do
+				local pluginId = tostring(setting.PluginId or "")
+				local pluginName = tostring(setting.PluginName or pluginId or "Luau plugin")
+				local settingKey = tostring(setting.Key or "")
+				local settingType = tostring(setting.Type or "string")
+				if pluginId ~= "" and settingKey ~= "" then
+					local section = sectionsByPlugin[pluginId]
+					if not section then
+						section = {
+							title = pluginName,
+							rows = {},
+						}
+						sectionsByPlugin[pluginId] = section
+						table.insert(sectionOrder, pluginId)
+					end
+					local row = {
+						key = "luau-plugin:" .. pluginId .. ":" .. settingKey,
+						title = tostring(setting.Label or settingKey),
+						description = tostring(setting.Description or ""),
+						valueType = settingType,
+						getValue = function()
+							local readOk, value = pcall(function()
+								return pluginService:GetPluginSetting(pluginId, settingKey)
+							end)
+							if readOk and value ~= nil then
+								return value
+							end
+							return setting.Value
+						end,
+						setValue = function(value)
+							local writeOk, stored, err = pcall(function()
+								return pluginService:SetPluginSetting(pluginId, settingKey, value)
+							end)
+							if not writeOk or stored ~= true then
+								UI.toast("luau-plugin-setting", {
+									type = "error",
+									title = "Could not save plugin setting",
+									message = tostring(writeOk and err or stored),
+								})
+								return false
+							end
+							return true
+						end,
+					}
+					if settingType == "boolean" then
+						row.kind = "switch"
+					elseif settingType == "select" then
+						row.kind = "dropdown"
+						row.items = setting.Options or {}
+					else
+						row.kind = "input"
+						row.minimum = setting.HasMin and setting.Min or nil
+						row.maximum = setting.HasMax and setting.Max or nil
+						row.step = setting.HasStep and setting.Step or nil
+					end
+					table.insert(section.rows, row)
+				end
+			end
+			for _, pluginId in ipairs(sectionOrder) do
+				table.insert(sections, sectionsByPlugin[pluginId])
+			end
+		end
+	end
+	if #sections == 0 then
+		table.insert(sections, {
+			title = "Plugins",
+			rows = {
+				{
+					kind = "value",
+					title = "No plugin settings registered",
+					value = "Luau plugins register settings through Plugin:RegisterSetting(); native extensions declare them in extension.json.",
+					valueWidth = 300,
+				},
+			},
+		})
+	end
+	return sections
+end
+
+local function codeColorRows()
+	local rows = {}
+	for _, entry in ipairs(CodeTheme.colors) do
+		table.insert(rows, {
+			kind = "color",
+			key = entry.key,
+			title = entry.label,
+			colorName = entry.name,
+		})
+	end
+	table.insert(rows, {
+		kind = "button",
+		title = "Reset Code Colors",
+		description = "Go back to the colors of the current theme.",
+		buttonText = "Reset All",
+		callback = CodeTheme.resetColors,
+	})
+	return rows
 end
 
 local function buildCategories()
@@ -312,6 +506,40 @@ local function buildCategories()
 			description = "Code editing, formatting, and scripting preferences.",
 			sections = {
 				{
+					title = "Code Font",
+					rows = {
+						{
+							kind = "dropdown",
+							key = "editorFont",
+							title = "Font",
+							description = "Font used for code. Theme Default follows the interface font.",
+							items = CodeTheme.fonts,
+							format = CodeTheme.fontLabel,
+							setValue = function(value)
+								if value == CodeTheme.ChooseFile then
+									CodeTheme.chooseFont()
+									return false
+								end
+								return Preferences.set("editorFont", value)
+							end,
+						},
+						{
+							kind = "input",
+							key = "editorTextSize",
+							title = "Font Size",
+							description = "Text size of code, from 8 to 40.",
+							valueType = "number",
+							width = 90,
+							setValue = function(value)
+								local size =
+									math.clamp(math.floor(value + 0.5), CodeTheme.MinTextSize, CodeTheme.MaxTextSize)
+								Preferences.set("editorTextSize", size)
+								return size == value
+							end,
+						},
+					},
+				},
+				{
 					title = "Text Editor",
 					rows = {
 						{
@@ -359,6 +587,12 @@ local function buildCategories()
 							kind = "switch",
 							key = "highlightCurrentLine",
 							title = "Highlight Current Line",
+						},
+						{
+							kind = "switch",
+							key = "smoothCaret",
+							title = "Smooth Caret",
+							description = "Glide the caret between positions and fade it as it blinks.",
 						},
 						{
 							kind = "switch",
@@ -415,6 +649,10 @@ local function buildCategories()
 							description = "Trim trailing whitespace and ensure a final newline when saving a script.",
 						},
 					},
+				},
+				{
+					title = "Code Colors",
+					rows = codeColorRows(),
 				},
 			},
 		},
@@ -729,175 +967,14 @@ local function buildCategories()
 		},
 	}
 
-	local pluginSettingsCategory = {
+	table.insert(categories, {
 		name = "Plugins",
 		icon = "builtin://global-icons/package.svg",
 		group = "Advanced",
 		description = "Configure settings registered by Luau plugins and installed native extensions.",
-		sections = {},
-	}
-	local nativeLoader
-	pcall(function()
-		nativeLoader = game:GetService("NativePluginLoader")
-	end)
-	if nativeLoader then
-		local ok, extensions = pcall(function()
-			return nativeLoader:GetNativePlugins()
-		end)
-		if ok and type(extensions) == "table" then
-			for _, extension in ipairs(extensions) do
-				local rows = {}
-				for _, setting in ipairs(extension.Settings or {}) do
-					local extensionId = tostring(extension.Id or "")
-					local settingKey = tostring(setting.Key or "")
-					local settingType = tostring(setting.Type or "")
-					local row = {
-						key = "native-plugin:" .. extensionId .. ":" .. settingKey,
-						title = tostring(setting.Label or settingKey),
-						description = tostring(setting.Description or ""),
-						valueType = settingType,
-						width = 166,
-						getValue = function()
-							local readOk, value = pcall(function()
-								local current = nativeLoader:GetPluginSetting(extensionId, settingKey)
-								return current
-							end)
-							if readOk and value ~= nil then
-								return value
-							end
-							return setting.Value
-						end,
-						setValue = function(value)
-							local writeOk, stored, err = pcall(function()
-								return nativeLoader:SetPluginSetting(extensionId, settingKey, value)
-							end)
-							if not writeOk or stored ~= true then
-								UI.toast("native-plugin-setting", {
-									type = "error",
-									title = "Could not save plugin setting",
-									message = tostring(writeOk and err or stored),
-								})
-								return false
-							end
-							return true
-						end,
-					}
-					if settingType == "boolean" then
-						row.kind = "switch"
-					elseif settingType == "select" then
-						row.kind = "dropdown"
-						row.items = setting.Options or {}
-					else
-						row.kind = "input"
-						row.minimum = setting.Min
-						row.maximum = setting.Max
-						row.step = setting.Step
-					end
-					table.insert(rows, row)
-				end
-				if #rows == 0 then
-					table.insert(rows, {
-						kind = "value",
-						title = "No settings",
-						value = "This extension does not declare editable settings.",
-						valueWidth = 250,
-					})
-				end
-				table.insert(pluginSettingsCategory.sections, {
-					title = tostring(extension.Name or extension.Id or "Native extension"),
-					rows = rows,
-				})
-			end
-		end
-	end
-	local pluginService
-	pcall(function()
-		pluginService = game:GetService("Plugin")
-	end)
-	if pluginService then
-		local ok, registeredSettings = pcall(function()
-			return pluginService:GetRegisteredSettings()
-		end)
-		if ok and type(registeredSettings) == "table" then
-			local sectionsByPlugin = {}
-			local sectionOrder = {}
-			for _, setting in ipairs(registeredSettings) do
-				local pluginId = tostring(setting.PluginId or "")
-				local pluginName = tostring(setting.PluginName or pluginId or "Luau plugin")
-				local settingKey = tostring(setting.Key or "")
-				local settingType = tostring(setting.Type or "string")
-				if pluginId ~= "" and settingKey ~= "" then
-					local section = sectionsByPlugin[pluginId]
-					if not section then
-						section = {
-							title = pluginName,
-							rows = {},
-						}
-						sectionsByPlugin[pluginId] = section
-						table.insert(sectionOrder, pluginId)
-					end
-					local row = {
-						key = "luau-plugin:" .. pluginId .. ":" .. settingKey,
-						title = tostring(setting.Label or settingKey),
-						description = tostring(setting.Description or ""),
-						valueType = settingType,
-						getValue = function()
-							local readOk, value = pcall(function()
-								return pluginService:GetPluginSetting(pluginId, settingKey)
-							end)
-							if readOk and value ~= nil then
-								return value
-							end
-							return setting.Value
-						end,
-						setValue = function(value)
-							local writeOk, stored, err = pcall(function()
-								return pluginService:SetPluginSetting(pluginId, settingKey, value)
-							end)
-							if not writeOk or stored ~= true then
-								UI.toast("luau-plugin-setting", {
-									type = "error",
-									title = "Could not save plugin setting",
-									message = tostring(writeOk and err or stored),
-								})
-								return false
-							end
-							return true
-						end,
-					}
-					if settingType == "boolean" then
-						row.kind = "switch"
-					elseif settingType == "select" then
-						row.kind = "dropdown"
-						row.items = setting.Options or {}
-					else
-						row.kind = "input"
-						row.minimum = setting.HasMin and setting.Min or nil
-						row.maximum = setting.HasMax and setting.Max or nil
-						row.step = setting.HasStep and setting.Step or nil
-					end
-					table.insert(section.rows, row)
-				end
-			end
-			for _, pluginId in ipairs(sectionOrder) do
-				table.insert(pluginSettingsCategory.sections, sectionsByPlugin[pluginId])
-			end
-		end
-	end
-	if #pluginSettingsCategory.sections == 0 then
-		table.insert(pluginSettingsCategory.sections, {
-			title = "Plugins",
-			rows = {
-				{
-					kind = "value",
-					title = "No plugin settings registered",
-					value = "Luau plugins register settings through Plugin:RegisterSetting(); native extensions declare them in extension.json.",
-					valueWidth = 300,
-				},
-			},
-		})
-	end
-	table.insert(categories, pluginSettingsCategory)
+		sections = buildPluginSections(),
+		refresh = buildPluginSections,
+	})
 	return categories
 end
 
@@ -1084,11 +1161,26 @@ return function(parent, createProfileButton)
 
 		local navReserved = UI.metrics.inputHeight + 16 + 30 + 4 * 3
 
-		local navList = box(sidebar, UDim2.new(1, -INSET * 2, 1, -(navReserved + INSET * 2)), {
+		local navList = UI.create("ScrollingFrame", {
 			Name = "NavList",
+			Size = UDim2.new(1, -INSET * 2, 1, -(navReserved + INSET * 2)),
 			LayoutOrder = 3,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			CanvasSize = UDim2.new(),
+			AutomaticCanvasSize = Enum.AutomaticSize.Y,
+			ScrollingDirection = Enum.ScrollingDirection.Y,
+			ScrollingEnabled = true,
+			ScrollSpeed = 38,
+			SmoothScrollingEnabled = true,
+			ScrollSmoothness = 18,
+			ScrollBarThickness = 5,
+			ScrollBarImageColor3 = colors.subtext,
+			ScrollBarImageTransparency = 0.4,
+			ScrollBarAutoHide = true,
 			ClipsDescendants = true,
-		})
+			Active = true,
+		}, sidebar)
 		list(navList, { Padding = UDim.new(0, 3) })
 
 		local logoutButton = UI.button(sidebar, "Log out", ORIGIN, UDim2.new(1, -INSET * 2, 0, 30), function()
@@ -1177,6 +1269,8 @@ return function(parent, createProfileButton)
 				return row.width or 152
 			elseif row.kind == "input" then
 				return row.width or 166
+			elseif row.kind == "color" then
+				return 152
 			elseif row.kind == "button" then
 				return row.width or 90
 			elseif row.kind == "value" then
@@ -1237,6 +1331,140 @@ return function(parent, createProfileButton)
 			return Preferences.set(row.key, value)
 		end
 
+		local closeColorPicker
+
+		local function createColorControl(holder, row)
+			local inputHeight = UI.metrics.inputHeight
+			local swatch, swatchRecord, picker, pending
+			local saveSerial = 0
+
+			local group = box(holder, UDim2.fromOffset(152, inputHeight))
+			local field = UI.input(group, "#RRGGBB", ORIGIN, UDim2.fromOffset(88, inputHeight), {
+				text = CodeTheme.toHex(CodeTheme.color(row.colorName)),
+				maxLength = 7,
+				focusColor = colors.focus,
+			})
+
+			local function reflect()
+				if not UI.isAlive(swatch) then
+					return
+				end
+				local color = CodeTheme.color(row.colorName)
+				field.Text = CodeTheme.toHex(color)
+				swatch.BackgroundColor3 = color
+				swatchRecord.color = color
+				swatchRecord.defaultColor = color
+				swatchRecord.hoverColor = color
+				swatchRecord.defaultHoverColor = color
+				swatchRecord.pressedColor = color
+			end
+
+			local function store(value)
+				saveSerial += 1
+				pending = nil
+				controlValues[row.key] = value
+				if Preferences.get(row.key) ~= value then
+					Preferences.set(row.key, value)
+				end
+				reflect()
+			end
+
+			local function storeSoon(value)
+				saveSerial += 1
+				pending = value
+				local serial = saveSerial
+				task.delay(0.1, function()
+					if serial == saveSerial and pending then
+						store(pending)
+					end
+				end)
+			end
+
+			local function closePicker()
+				if picker then
+					local closing = picker
+					picker = nil
+					closeColorPicker = nil
+					closing:Destroy()
+					if pending then
+						store(pending)
+					end
+				end
+			end
+			table.insert(dropdowns, { Close = closePicker })
+
+			local function openPicker()
+				if picker then
+					closePicker()
+					return
+				end
+				if closeColorPicker then
+					closeColorPicker()
+				end
+				closeColorPicker = closePicker
+
+				local original = Preferences.get(row.key)
+				local size = UI.colorPickerSize()
+				local overlay = UI.widgetOverlay()
+				local window = overlay.AbsoluteSize
+				local position = swatch.AbsolutePosition
+				picker = UI.colorPicker(
+					overlay,
+					UDim2.fromOffset(
+						math.clamp(position.X - size.X.Offset - 8, 0, math.max(0, window.X - size.X.Offset)),
+						math.clamp(position.Y, 0, math.max(0, window.Y - size.Y.Offset))
+					),
+					size,
+					CodeTheme.color(row.colorName),
+					function(color)
+						storeSoon(CodeTheme.toHex(color))
+					end,
+					{
+						onConfirm = closePicker,
+						onCancel = function()
+							store(original)
+							closePicker()
+						end,
+					}
+				)
+				picker.Visible = true
+			end
+
+			local _
+			swatch, _, swatchRecord = UI.button(
+				group,
+				"",
+				UDim2.fromOffset(94, 0),
+				UDim2.fromOffset(26, inputHeight),
+				openPicker,
+				{ radius = tokens.radius.xs, border = true, accessibleLabel = row.title }
+			)
+			reflect()
+
+			field.FocusLost:Connect(function()
+				local color = CodeTheme.parseHex(field.Text)
+				if color and CodeTheme.toHex(color) ~= CodeTheme.toHex(CodeTheme.color(row.colorName)) then
+					closePicker()
+					store(CodeTheme.toHex(color))
+				else
+					reflect()
+				end
+			end)
+
+			local reset = UI.iconButton(
+				group,
+				"builtin://global-icons/x.svg",
+				UDim2.fromOffset(126, 0),
+				UDim2.fromOffset(26, inputHeight),
+				function()
+					closePicker()
+					store("")
+				end,
+				{ iconSize = 12 }
+			)
+			UI.tooltip(reset, "Use the theme color", { placement = "below" })
+		end
+
 		local function createControl(rowFrame, row)
 			if row.key then
 				controlValues[row.key] = readRowValue(row)
@@ -1294,6 +1522,7 @@ return function(parent, createProfileButton)
 					"builtin://global-icons/chevron-down.svg",
 					{
 						items = dropdownItems(row.items),
+						format = row.format,
 						showSearch = false,
 						menuWidth = width,
 						maxVisibleItems = 8,
@@ -1337,6 +1566,11 @@ return function(parent, createProfileButton)
 					label.TextColor3 = colors.muted
 				end
 
+				return
+			end
+
+			if row.kind == "color" then
+				createColorControl(holder, row)
 				return
 			end
 
@@ -1512,6 +1746,10 @@ return function(parent, createProfileButton)
 			closeDropdowns()
 			clearKeepingLayout(scroller)
 
+			if category.refresh then
+				category.sections = category.refresh()
+			end
+
 			if category.themeEditor then
 				BuildThemeEditor(scroller)
 			else
@@ -1620,6 +1858,12 @@ return function(parent, createProfileButton)
 
 		layoutNavigation(false)
 		renderCategory(selectedCategory)
+
+		return function()
+			if selectedCategory.refresh and UI.isAlive(scroller) then
+				renderCategory(selectedCategory, true)
+			end
+		end
 	end
 
 	-- Embedded mode: no profile button, no window. Build the settings straight into `parent`.
@@ -1627,9 +1871,7 @@ return function(parent, createProfileButton)
 		settingsPage = parent
 		settingsOpen = true
 
-		buildSettings(settingsPage)
-
-		return
+		return buildSettings(settingsPage)
 	end
 
 	local function ensureWindow()
