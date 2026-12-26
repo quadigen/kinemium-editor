@@ -1731,6 +1731,10 @@ local classParents = {}
 local classMemberCache = {}
 local customClassSource = nil
 local customClassCache = {}
+local customClassBuiltAt = 0
+local projectScriptList = nil
+local projectScriptsBuiltAt = 0
+local scriptClassCache = setmetatable({}, { __mode = "k" })
 local apiCache
 
 local function skipTrivia(source, position, limit)
@@ -1970,20 +1974,15 @@ local function functionParameters(source, code, brackets, valueStart)
 	return params, returns
 end
 
-local function collectCustomClasses(source)
-	source = type(source) == "string" and source or ""
-	if customClassSource == source then
-		return customClassCache
-	end
-	customClassSource = source
-	customClassCache = {}
-	if source == "" then
-		return customClassCache
+local function parseCustomClasses(source)
+	local classes = {}
+	if string.find(source, "Classes%s*%.%s*define") == nil then
+		return classes
 	end
 
 	local brackets, code = bracketPairs(source, true)
 	if code == nil then
-		return customClassCache
+		return classes
 	end
 	local position = 1
 	while position <= #code do
@@ -2056,12 +2055,70 @@ local function collectCustomClasses(source)
 					end
 				end
 			end
-			customClassCache[name] = spec
+			classes[name] = spec
 		end
 		position = open + 1
 	end
+	return classes
+end
+
+local function projectScripts()
+	local now = os.clock()
+	if projectScriptList ~= nil and now - projectScriptsBuiltAt < 5 then
+		return projectScriptList
+	end
+	projectScriptList = {}
+	projectScriptsBuiltAt = now
+	for _, service in ipairs(game:GetChildren()) do
+		pcall(function()
+			if service:IsA("CoreGui") then
+				return
+			end
+			for _, object in ipairs(service:GetDescendants()) do
+				if object:IsA("BaseScript") or object:IsA("ModuleScript") then
+					table.insert(projectScriptList, object)
+				end
+			end
+		end)
+	end
+	return projectScriptList
+end
+
+local function scriptCustomClasses(object)
+	local ok, source = pcall(function()
+		return object.Parent ~= nil and object.Source or nil
+	end)
+	if not ok or type(source) ~= "string" then
+		return nil
+	end
+	local cached = scriptClassCache[object]
+	if cached == nil or cached.source ~= source then
+		cached = { source = source, classes = parseCustomClasses(source) }
+		scriptClassCache[object] = cached
+	end
+	return cached.classes
+end
+
+local function collectCustomClasses(source)
+	source = type(source) == "string" and source or ""
+	local now = os.clock()
+	if customClassSource == source and now - customClassBuiltAt < 2 then
+		return customClassCache
+	end
+	customClassSource = source
+	customClassBuiltAt = now
+	customClassCache = {}
+	for _, object in ipairs(projectScripts()) do
+		for name, spec in pairs(scriptCustomClasses(object) or {}) do
+			customClassCache[name] = spec
+		end
+	end
+	for name, spec in pairs(parseCustomClasses(source)) do
+		customClassCache[name] = spec
+	end
 	return customClassCache
 end
+
 local function apiDefinitions()
 	if apiCache then
 		return apiCache
@@ -4006,6 +4063,13 @@ function CodeEditor:update(delta)
 	end
 end
 
+function CodeEditor:reloadDocument(document)
+	document.cursor = self.TextBox.CursorPosition
+	document.scrollX = self.TextBox.ScrollX
+	document.scrollY = self.TextBox.ScrollY
+	self:loadDocument(document)
+end
+
 function CodeEditor:pollDocuments()
 	local renamed = false
 
@@ -4039,7 +4103,7 @@ function CodeEditor:pollDocuments()
 							document.source = source
 							document.committed = source
 							if document == self.activeDocument then
-								self:loadDocument(document)
+								self:reloadDocument(document)
 							end
 						end
 					end
@@ -4067,7 +4131,7 @@ function CodeEditor:pollDocuments()
 							document.source = source
 							document.committed = source
 							if document == self.activeDocument then
-								self:loadDocument(document)
+								self:reloadDocument(document)
 							end
 						end
 					end)

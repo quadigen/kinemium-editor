@@ -1,5 +1,5 @@
 local Project = game:GetService("Project")
-local Filesystem = require("@internal/filesystem_async")
+local AsyncFilesystem = require("@internal/filesystem_async")
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 local UI = require("@internal/editor_ui")
@@ -12,6 +12,22 @@ local active
 local scheduled
 local bootstrapConnection
 local scheduleGeneration = 0
+local stepThread
+local stepState
+
+local Filesystem = setmetatable({}, {
+	__index = function(methods, name)
+		local function call(_, ...)
+			local result = AsyncFilesystem[name](AsyncFilesystem, ...)
+			if stepThread == coroutine.running() and stepState ~= active then
+				error("The project was closed while syncing", 0)
+			end
+			return result
+		end
+		rawset(methods, name, call)
+		return call
+	end,
+})
 
 local function stopPolling()
 	scheduleGeneration += 1
@@ -1357,7 +1373,19 @@ local function remember(mapping, key, record)
 	active.dirty = true
 end
 
+local function importSource(mapping, key, file, object)
+	if object and object.object.Source ~= object.source then
+		mapping.modelDirty = true
+		return false
+	end
+	applyModel(mapping.root, file, object)
+	remember(mapping, key, file)
+	return true
+end
+
 local function reconcile(mapping, conflicts, mappedSources)
+	mapping.settled = mapping.settled or {}
+	local settled = mapping.settled
 	local disk, model = scanPair(mapping, mappedSources)
 	local keys, ordered = {}, {}
 	for key in pairs(disk) do
@@ -1381,27 +1409,27 @@ local function reconcile(mapping, conflicts, mappedSources)
 	for _, key in ipairs(ordered) do
 		local file, object = disk[key], model[key]
 		local baseline = mapping.previous[key]
-		if mapping.recovering and file then
-			if not same(file, object) then
-				applyModel(mapping.root, file, object)
+		local fresh = not settled[key]
+		if fresh and mapping.recovering and file then
+			if same(file, object) then
+				remember(mapping, key, file)
+			else
+				importSource(mapping, key, file, object)
 			end
-			remember(mapping, key, file)
-		elseif mapping.opening and file and not same(file, object) then
+		elseif fresh and mapping.opening and file and not same(file, object) then
 			-- On opening a disk-backed project, the serialized .kine snapshot can
 			-- be older than both the on-disk source and the sync journal. Always
 			-- import the on-disk source here instead of overwriting external edits
 			-- with a stale snapshot (including after a previous successful sync).
-			applyModel(mapping.root, file, object)
-			remember(mapping, key, file)
+			importSource(mapping, key, file, object)
 		elseif same(file, object) then
 			if file and object.isInit and not file.isInit and not file.sourcemapped and not mapping.opening then
 				applyDisk(mapping.path, file, object)
 			end
 			remember(mapping, key, file)
-		elseif not mapping.initialized then
+		elseif fresh and not mapping.initialized then
 			if file then
-				applyModel(mapping.root, file, object)
-				remember(mapping, key, file)
+				importSource(mapping, key, file, object)
 			elseif mapping.path then
 				applyDisk(mapping.path, nil, object)
 				remember(mapping, key, object)
@@ -1415,14 +1443,14 @@ local function reconcile(mapping, conflicts, mappedSources)
 			end
 		elseif same(object, baseline) then
 			if file then
-				applyModel(mapping.root, file, object)
-				remember(mapping, key, file)
+				importSource(mapping, key, file, object)
 			else
 				table.insert(removals, { key = key, object = object })
 			end
 		else
 			table.insert(conflicts, { mapping = mapping, key = key, file = file, object = object })
 		end
+		settled[key] = true
 	end
 	for index = #removals, 1, -1 do
 		local removal = removals[index]
@@ -1437,10 +1465,10 @@ local function reconcile(mapping, conflicts, mappedSources)
 		if not blocked then
 			if removal.file then
 				applyDisk(mapping.path, removal.file, nil)
+				remember(mapping, removal.key, nil)
 			else
-				applyModel(mapping.root, nil, removal.object)
+				importSource(mapping, removal.key, nil, removal.object)
 			end
-			remember(mapping, removal.key, nil)
 		end
 	end
 	if not mapping.initialized then
@@ -1941,7 +1969,8 @@ local function ensureSceneFolders(scenes, sourcemapPresent)
 	end
 end
 
-function Sync.step()
+local function runStep()
+	local state = active
 	if not active then
 		return true
 	end
@@ -2059,6 +2088,9 @@ function Sync.step()
 		end
 		check(#conflicts == 0, tostring(#conflicts) .. " source conflicts. Open File > Sync Conflicts to review.")
 	end)
+	if active ~= state then
+		return false
+	end
 	if not ok and message ~= active.error then
 		UI.toast(
 			"project-sync",
@@ -2067,6 +2099,19 @@ function Sync.step()
 	end
 	active.error = not ok and message or nil
 	return ok
+end
+
+function Sync.step()
+	while stepThread do
+		task.wait()
+	end
+	stepThread, stepState = coroutine.running(), active
+	local ok, result = pcall(runStep)
+	stepThread, stepState = nil, nil
+	if not ok then
+		error(result, 0)
+	end
+	return result
 end
 
 local function commitMappings(state, manifest, manifestPath, original, created, committed)

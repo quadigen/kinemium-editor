@@ -20,6 +20,7 @@ local MAX_RAY_DISTANCE = 2000
 local MAX_RAY_SKIPS = 8
 local DRAG_THRESHOLD = 4
 local DOUBLE_CLICK_TIME = 0.3
+local DOUBLE_CLICK_DISTANCE = 6
 local GRID_SIZES = { 0.25, 0.5, 1, 2, 4, 8 }
 local DRAG_COLOR = Color3.fromRGB(255, 180, 60)
 
@@ -396,13 +397,17 @@ local function gizmoCapturesMouse(point: Vector2?): boolean
 	for _, name in ipairs(GIZMO_ADORNMENT_NAMES) do
 		local adornment = editor_ui.findSceneHelper(name)
 		if adornment and adornment.Visible then
-			if adornment.Dragging or adornment.Hovered then
+			if adornment.Dragging then
 				return true
 			end
 			local success, hit = pcall(function()
 				return adornment:HitTest(point.X, point.Y)
 			end)
-			if success and hit then
+			if success then
+				if hit then
+					return true
+				end
+			elseif adornment.Hovered then
 				return true
 			end
 		end
@@ -1210,7 +1215,21 @@ RunService.RenderStepped:Connect(function(dt)
 	setHover(pickPart(false, point))
 end)
 
-local function handleClick(target: Instance?)
+local function doubleClickedModel(target: Instance?, point: Vector2): Instance?
+	local previous = state.lastClickPoint
+	if
+		not target
+		or target ~= state.lastClickPart
+		or os.clock() - state.lastClickTime > DOUBLE_CLICK_TIME
+		or not previous
+		or (point - previous).Magnitude > DOUBLE_CLICK_DISTANCE
+	then
+		return nil
+	end
+	return getSelectableModel(target)
+end
+
+local function handleClick(target: Instance?, point: Vector2)
 	local additive = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
 		or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
 		or UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
@@ -1228,17 +1247,14 @@ local function handleClick(target: Instance?)
 		return
 	end
 
-	local now = os.clock()
-	local isDoubleClick = state.lastClickPart == target and (now - state.lastClickTime) <= DOUBLE_CLICK_TIME
+	local model = doubleClickedModel(target, point)
 	state.lastClickPart = target
-	state.lastClickTime = now
+	state.lastClickTime = os.clock()
+	state.lastClickPoint = point
 
-	if isDoubleClick then
-		local model = getSelectableModel(target)
-		if model then
-			Selection:Set({ model })
-			return
-		end
+	if model then
+		Selection:Set({ model })
+		return
 	end
 
 	if additive then
@@ -1277,6 +1293,11 @@ UserInputService.InputBegan:Connect(function(input, processed)
 			return
 		end
 		if gizmoCapturesMouse(point) then
+			local model = viewport.GetSelectionTool() == nil and doubleClickedModel(pickPart(false, point), point)
+			if model then
+				state.lastClickPart = nil
+				Selection:Set({ model })
+			end
 			gizmoPointerCaptured = true
 			drag.pending = false
 			return
@@ -1288,7 +1309,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		end
 
 		local target = pickPart(false, point)
-		handleClick(target)
+		handleClick(target, point)
 
 		if state.moveMode and target and target:IsA("BasePart") and isSelected(target) then
 			drag.pending = true

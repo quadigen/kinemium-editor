@@ -13,6 +13,8 @@ local CollectionService = game:GetService("CollectionService")
 local docker = require("@internal/docker")
 local picker = require("@internal/picker")
 local objectPreview = require("@internal/inspector_preview")
+local FontPicker = require("@internal/font_widget")
+local Values = require("@internal/code_values")
 
 local colors = UI.tokens.color
 local tokens = UI.tokens
@@ -158,6 +160,7 @@ local readonlyProperties = {
 	AbsolutePosition = true,
 	AbsoluteSize = true,
 	SelectedText = true,
+	CurrentPhysicalProperties = true,
 }
 
 local panel, content = UI.window(
@@ -3043,6 +3046,152 @@ end
 registerAdapter("NumberSequence", sequenceAdapter(false))
 
 registerAdapter("ColorSequence", sequenceAdapter(true))
+
+local function fontSource(font)
+	if font.FromMemory or string.find(font.Family, "[\"\\\n]") then
+		return 'Font.new("")'
+	end
+	local source = 'Font.new("' .. font.Family .. '"'
+	if font.Weight ~= Enum.FontWeight.Regular or font.Style ~= Enum.FontStyle.Normal then
+		source ..= ", Enum.FontWeight." .. font.Weight.Name .. ", Enum.FontStyle." .. font.Style.Name
+	end
+	return source .. ")"
+end
+
+local function fontLabel(font)
+	if font.FromMemory then
+		return "Embedded font"
+	end
+	local name = string.match(font.Family, "([^/\\]+)$") or font.Family
+	return string.gsub(name, "%.%w+$", "")
+end
+
+local function openInspectorFontEditor(anchor, object, property)
+	closeInspectorColorPicker()
+	closeInspectorSequenceEditor()
+	UI.closeDropdown(true)
+	local root = UI.create("Frame", {
+		Name = "InspectorFontPopup",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 99999,
+	}, UI.contextMenuOverlay())
+	local connections = {}
+	local popup = { anchor = anchor }
+	function popup.close()
+		if inspectorSequencePopup ~= popup then
+			return
+		end
+		inspectorSequencePopup = nil
+		for _, connection in ipairs(connections) do
+			connection:Disconnect()
+		end
+		UI.forgetButtons(root)
+		root:Destroy()
+	end
+	inspectorSequencePopup = popup
+	UI.create("TextButton", {
+		Name = "Dismiss",
+		Text = "",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Active = true,
+		Selectable = false,
+		InputSink = true,
+		AutoButtonColor = false,
+		ZIndex = 99999,
+	}, root).Activated:Connect(popup.close)
+
+	local targets = type(object) == "table" and object.__inspectorTargets or { object }
+	local originals = {}
+	for _, target in ipairs(targets) do
+		originals[target] = propertyValue(target, property.name)
+	end
+	local changed = false
+	local function cancel()
+		if changed then
+			if type(object) == "table" and object.__inspectorTargets then
+				setMergedProperty(object, property.name, function(target)
+					return originals[target]
+				end)
+			else
+				setProperty(object, property.name, originals[object])
+			end
+		end
+		popup.close()
+	end
+
+	local width, height = FontPicker.size()
+	local bounds = workspace:GetWindowDimensions()
+	local x = math.clamp(anchor.AbsolutePosition.X, 4, math.max(4, bounds.X - width - 4))
+	local y = anchor.AbsolutePosition.Y + anchor.AbsoluteSize.Y + 6
+	if y + height > bounds.Y - 4 then
+		y = anchor.AbsolutePosition.Y - height - 6
+	end
+	y = math.clamp(y, 4, math.max(4, bounds.Y - height - 4))
+	local current = originals[targets[1]]
+	local frame, controller = FontPicker.open(root, UDim2.fromOffset(x, y), fontSource(current), {
+		onChanged = function(source)
+			local font = Values.parse(source)
+			if typeof(font) == "Font" and setProperty(object, property.name, font) then
+				changed = true
+			end
+		end,
+		onConfirm = popup.close,
+		onCancel = cancel,
+	})
+	if frame == nil then
+		popup.close()
+		return
+	end
+	frame.Active, frame.InputSink = true, true
+	popup.controller = controller
+	table.insert(connections, game:GetService("UserInputService").InputBegan:Connect(function(input)
+		if input.KeyCode == Enum.KeyCode.Escape then
+			popup.close()
+		end
+	end))
+	table.insert(connections, anchor.Destroying:Connect(popup.close))
+end
+
+registerAdapter("Font", {
+	height = PROPERTY_HEIGHT,
+	render = function(row, object, property)
+		if readonlyProperties[property.name] or (type(object) == "table" and object.Id) then
+			return textFieldController(readonlyField(row, property.value), displayValue)
+		end
+		local button
+		button = UI.button(
+			row,
+			"",
+			UDim2.new(0.45, 6, 0, 2),
+			UDim2.new(0.55, -12, 0, 18),
+			function()
+				openInspectorFontEditor(button, object, property)
+			end,
+			{
+				color = tokens.color.input,
+				hoverColor = tokens.color.hover,
+				textSize = tokens.type.caption,
+				radius = tokens.radius.xs,
+				border = false,
+			}
+		)
+		button.Name = "FontEditor"
+		local label = button:FindFirstChildOfClass("TextLabel")
+		UI.tooltip(button, "Choose a font, or browse for a .ttf or .otf file", { placement = "below" })
+		local function refresh(value, current)
+			local text = current and current.mixed and "Mixed" or fontLabel(value)
+			if label.Text ~= text then
+				label.Text = text
+			end
+		end
+		refresh(property.value, property)
+		return { refresh = refresh }
+	end,
+})
 
 registerAdapter("TweenInfo", readonlyAdapter())
 

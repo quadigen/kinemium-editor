@@ -78,6 +78,10 @@ function Filesystem:WriteFileAtomic(path, content)
 	return request("WriteFileAtomic", path, "", content)
 end
 
+function Filesystem:HashSource(source)
+	return NativeFilesystem:HashSource(source)
+end
+
 function Filesystem:ExtractZip(path, destination)
 	return request("ExtractZip", path, destination)
 end
